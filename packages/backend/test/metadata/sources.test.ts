@@ -2,7 +2,7 @@
 // fetches, their health and Issues, and the syncs they start.
 import { runToCompletion } from '@convex-dev/migrations';
 import migrationsComponent from '@convex-dev/migrations/test';
-import { afterEach, beforeEach, describe, expect, test, vi } from 'vite-plus/test';
+import { afterEach, assert, beforeEach, describe, expect, test, vi } from 'vite-plus/test';
 
 import { api, components, internal } from '../../convex/_generated/api';
 import type { Id } from '../../convex/_generated/dataModel';
@@ -50,6 +50,14 @@ const syncing = (workId: Id<'works'>) =>
           .unique()
       )?.syncWorkId !== undefined,
   );
+const onlyAttemptTime = async (): Promise<number> => {
+  const states = await t.run((ctx) => ctx.db.query('mappingSourceState').collect());
+  const attempts = new Set(states.map((state) => state.lastAttemptAt));
+  expect(attempts.size).toBe(1);
+  const [attemptedAt] = attempts;
+  assert(attemptedAt !== undefined, 'the sources record when they were last attempted');
+  return attemptedAt;
+};
 const openIssues = () =>
   t.run(async (ctx) =>
     (
@@ -70,12 +78,13 @@ describe('the first tick', () => {
       lastSuccessAt: expect.any(Number),
     });
     expect(settings.sources.find((s) => s.name === 'xem')).toMatchObject({ version: expect.any(String), lastSuccessAt: expect.any(Number) });
+    const attemptedAt = await onlyAttemptTime();
     const count = requests.length;
-    vi.advanceTimersByTime(23 * HOUR);
+    vi.setSystemTime(attemptedAt + 23 * HOUR);
     await t.mutation(internal.metadata.schedule.tick, {});
     await runPool();
     expect(requests.length).toBe(count);
-    vi.advanceTimersByTime(2 * HOUR);
+    vi.setSystemTime(attemptedAt + 25 * HOUR);
     await t.mutation(internal.metadata.schedule.tick, {});
     await runPool();
     const daily = ['raw.githubusercontent.com', 'services.sonarr.tv/v1/scenemapping', 'thexem.info/map/allNames', 'thexem.info/map/havemap'];

@@ -13,7 +13,6 @@ export type CheckFilesDeps = {
   layout: DataLayout;
   backend: Pick<WorkerBackend, 'fileCheckPage' | 'fileCheckReport'>;
   lstat?: (path: string) => Promise<unknown>;
-  statTimeoutMs?: number;
   pendingStats?: PendingStatsByRoot;
 };
 
@@ -48,12 +47,7 @@ async function resultOrHungAfter<T>(promise: Promise<T>, ms: number, onHung?: On
   }
 }
 
-export async function rootState(
-  local: string,
-  staging: string,
-  timeoutMs: number = DEFAULT_LIMITS.fileStatTimeoutMs,
-  onHung?: OnHung,
-): Promise<LibraryRootState> {
+export async function rootState(local: string, staging: string, onHung?: OnHung): Promise<LibraryRootState> {
   const presentNonEmptyFolderOnStagingDevice = async (): Promise<LibraryRootState> => {
     const info = await stat(local);
     if (!info.isDirectory()) return 'missing';
@@ -66,7 +60,7 @@ export async function rootState(
     return 'available';
   };
   try {
-    const state = await resultOrHungAfter(presentNonEmptyFolderOnStagingDevice(), timeoutMs, onHung);
+    const state = await resultOrHungAfter(presentNonEmptyFolderOnStagingDevice(), DEFAULT_LIMITS.fileStatTimeoutMs, onHung);
     return state === HUNG ? 'unreadable' : state;
   } catch (error) {
     return isGoneError(error) ? 'missing' : 'unreadable';
@@ -76,11 +70,10 @@ export async function rootState(
 async function verdictOrNothingOrHung(
   local: string,
   look: (path: string) => Promise<unknown>,
-  timeoutMs: number,
   onHung: OnHung,
 ): Promise<Verdict['verdict'] | undefined | typeof HUNG> {
   try {
-    return (await resultOrHungAfter(look(local), timeoutMs, onHung)) === HUNG ? HUNG : 'present';
+    return (await resultOrHungAfter(look(local), DEFAULT_LIMITS.fileStatTimeoutMs, onHung)) === HUNG ? HUNG : 'present';
   } catch (error) {
     return isGoneError(error) ? 'missing' : undefined;
   }
@@ -137,7 +130,6 @@ export async function checkLibraryFiles(
 ): Promise<{ checked: number; missing: number; roots: RootResult[] }> {
   const lease = { jobId: job.jobId, leaseEpoch: job.leaseEpoch };
   const look = deps.lstat ?? lstat;
-  const timeoutMs = deps.statTimeoutMs ?? DEFAULT_LIMITS.fileStatTimeoutMs;
   const pending = deps.pendingStats ?? statsStillHangingByRoot;
   let checked = 0;
   let missing = 0;
@@ -150,7 +142,7 @@ export async function checkLibraryFiles(
       continue;
     }
     const onHung = (stillRunning: Promise<unknown>) => holdUntilSettled(root.path, stillRunning, pending);
-    const state = await rootState(toLocal(deps.layout, root.path), deps.layout.staging, timeoutMs, onHung);
+    const state = await rootState(toLocal(deps.layout, root.path), deps.layout.staging, onHung);
     if (state !== 'available') {
       roots.push({ libraryId: root.libraryId, state });
       continue;
@@ -162,7 +154,7 @@ export async function checkLibraryFiles(
       ctx.signal.throwIfAborted();
       const page = await deps.backend.fileCheckPage({ ...lease, root: root.path, cursor });
       for (const file of page.files) {
-        const verdict = await verdictOrNothingOrHung(toLocal(deps.layout, file.path), look, timeoutMs, onHung);
+        const verdict = await verdictOrNothingOrHung(toLocal(deps.layout, file.path), look, onHung);
         if (verdict === HUNG) {
           hung = true;
           break pages;
