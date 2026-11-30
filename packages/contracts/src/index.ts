@@ -9,6 +9,7 @@ export * from './dto/scan.ts';
 export * from './dto/settings.ts';
 export * from './dto/system.ts';
 export * from './dto/timeline.ts';
+export * from './dto/titleDetails.ts';
 export * from './dto/viewers.ts';
 export * from './devices.ts';
 export * from './downloadClients.ts';

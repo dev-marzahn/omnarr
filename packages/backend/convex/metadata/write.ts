@@ -12,6 +12,7 @@ import {
   Ordering,
   SeasonName,
   UnitKind,
+  WorkDetails,
 } from '@omnarr/contracts';
 import { compactTitle } from '@omnarr/parser';
 import { zid, zodToConvex, zodToConvexFields } from 'convex-helpers/server/zod4';
@@ -449,6 +450,7 @@ export const WorkFields = z.object({
   originCountry: z.array(z.string()),
   originalLanguage: z.string().optional(),
   tmdbStatus: z.string().optional(),
+  details: WorkDetails,
   numberingSuggestion: z.object({ scheme: NumberingScheme, reason: NumberingReason }),
   mappingStatus: MappingStatus,
   mappingNotes: z.array(z.string()),

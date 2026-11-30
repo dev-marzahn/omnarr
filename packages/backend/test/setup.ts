@@ -78,11 +78,14 @@ export const POOL_STEP_MS = 30_000;
  */
 export const drainPool = (t: Backend) => t.finishAllScheduledFunctions(() => vi.advanceTimersByTime(POOL_STEP_MS));
 
+export const STEP_WITHIN_SEARCH_BUDGET_MS = 1_000;
+
 /**
  * Lets the searches subscribe starts run to their end. Without
  * an indexer each ends `failed`, so its Units show "wanted" again.
  */
-export const settleSearches = (t: Backend) => t.finishAllScheduledFunctions(() => (vi.isFakeTimers() ? vi.advanceTimersByTime(POOL_STEP_MS) : undefined));
+export const settleSearches = (t: Backend, stepMs = POOL_STEP_MS) =>
+  t.finishAllScheduledFunctions(() => (vi.isFakeTimers() ? vi.advanceTimersByTime(stepMs) : undefined));
 
 /**
  * A Nyaa indexer at `https://<host>`, as createSite saves it.

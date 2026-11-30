@@ -123,6 +123,7 @@ import type * as pipeline_upgrades from "../pipeline/upgrades.js";
 import type * as pipeline_workflow from "../pipeline/workflow.js";
 import type * as playback_profiles from "../playback/profiles.js";
 import type * as playback_target from "../playback/target.js";
+import type * as player_details from "../player/details.js";
 import type * as player_library from "../player/library.js";
 import type * as player_play from "../player/play.js";
 import type * as player_watch from "../player/watch.js";
@@ -270,6 +271,7 @@ declare const fullApi: ApiFromModules<{
   "pipeline/workflow": typeof pipeline_workflow;
   "playback/profiles": typeof playback_profiles;
   "playback/target": typeof playback_target;
+  "player/details": typeof player_details;
   "player/library": typeof player_library;
   "player/play": typeof player_play;
   "player/watch": typeof player_watch;

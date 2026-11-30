@@ -3,6 +3,7 @@
 // schemas below, which mark TMDB's nullable fields nullable. Errors are
 // ConvexErrors whose message names the endpoint path, never the URL, the
 // token or TMDB's text.
+import { type CastMember, type Certification, type CrewJob, type CrewMember, TOP_BILLED_CAST } from '@omnarr/contracts';
 import { ConvexError } from 'convex/values';
 import { z } from 'zod';
 
@@ -18,7 +19,16 @@ export const TMDB_LIMITS = { inFlight: 4, timeoutMs: 10_000, attempts: 3, retryA
 const ABSOLUTE_GROUP = 2;
 
 const str = z.string().nullable().optional();
-const Genre = z.object({ id: z.number() });
+const Genre = z.object({ id: z.number(), name: z.string() });
+const CastCredit = z.object({ name: z.string(), profile_path: str, order: z.number() });
+const SeriesCredits = z.object({
+  cast: z.array(CastCredit.extend({ roles: z.array(z.object({ character: str, episode_count: z.number() })) })),
+});
+const MovieCredits = z.object({
+  cast: z.array(CastCredit.extend({ character: str })),
+  crew: z.array(z.object({ name: z.string(), job: z.string() })),
+});
+const ContentRatings = z.object({ results: z.array(z.object({ iso_3166_1: z.string(), rating: z.string() })) });
 const AlternativeTitle = z.object({ title: z.string() });
 /** `translations[].data`: `name` for series, `title` for movies. */
 const Translations = z.object({
@@ -60,6 +70,9 @@ const TvDetails = z.object({
   alternative_titles: z.object({ results: z.array(AlternativeTitle) }),
   translations: Translations,
   episode_groups: z.object({ results: z.array(z.object({ id: z.string(), type: z.number() })) }),
+  created_by: z.array(z.object({ name: z.string() })),
+  aggregate_credits: SeriesCredits,
+  content_ratings: ContentRatings,
 });
 const TvSeason = z.object({
   episodes: z.array(
@@ -92,8 +105,56 @@ const MovieDetails = z.object({
   external_ids: z.object({ imdb_id: str }),
   alternative_titles: z.object({ titles: z.array(AlternativeTitle) }),
   translations: Translations,
-  release_dates: z.object({ results: z.array(z.object({ release_dates: z.array(z.object({ type: z.number(), release_date: z.string() })) })) }),
+  release_dates: z.object({
+    results: z.array(
+      z.object({ iso_3166_1: z.string(), release_dates: z.array(z.object({ type: z.number(), release_date: z.string(), certification: str })) }),
+    ),
+  }),
+  credits: MovieCredits,
 });
+
+const THEATRICAL_RELEASE = 3;
+
+const MOST_COMPLETE_RATINGS_COUNTRY = 'US';
+
+type CountryRating = { country: string; rating: string };
+
+function firstCountryRating(ratings: CountryRating[], countriesInPreference: readonly string[]): Certification | undefined {
+  for (const country of countriesInPreference) {
+    const found = ratings.find((rating) => rating.country === country && rating.rating);
+    if (found) return { country: found.country, rating: found.rating };
+  }
+  return undefined;
+}
+
+const regionOf = (language: string): string | undefined => language.split('-')[1]?.toUpperCase();
+
+const movieRatings = (results: z.infer<typeof MovieDetails>['release_dates']['results']): CountryRating[] =>
+  results.flatMap(({ iso_3166_1, release_dates }) => {
+    const rated = release_dates.flatMap(({ type, certification }) => (certification ? [{ type, rating: certification }] : []));
+    const pick = rated.find((release) => release.type === THEATRICAL_RELEASE) ?? rated[0];
+    return pick ? [{ country: iso_3166_1, rating: pick.rating }] : [];
+  });
+
+const topBilled = <T extends { order: number }>(cast: T[]): T[] => cast.toSorted((a, b) => a.order - b.order).slice(0, TOP_BILLED_CAST);
+
+type CastCreditFields = { name: string; character: string | null | undefined; profilePath: string | null | undefined };
+
+const castMember = ({ name, character, profilePath }: CastCreditFields): CastMember => ({
+  name,
+  ...(character ? { character } : {}),
+  ...(profilePath ? { profilePath } : {}),
+});
+
+const crewMember = (job: CrewJob, name: string): CrewMember => ({ job, name });
+
+const mainRole = (roles: { character?: string | null; episode_count: number }[]) => roles.toSorted((a, b) => b.episode_count - a.episode_count)[0]?.character;
+
+function medianOf(values: number[]): number | undefined {
+  if (values.length === 0) return undefined;
+  const sorted = values.toSorted((a, b) => a - b);
+  return sorted[Math.floor((sorted.length - 1) / 2)];
+}
 
 const opt = <T>(value: T | null | undefined): T | undefined => value ?? undefined;
 const yearOf = (date?: string | null): number | undefined => (date ? Number(date.slice(0, 4)) : undefined);
@@ -122,6 +183,8 @@ const unavailable = (path: string, why: string) => new ConvexError({ code: 'meta
 
 export function tmdbProvider(config: TmdbConfig): MetadataProvider {
   const limit = limiter(TMDB_LIMITS.inFlight);
+  const region = regionOf(config.language);
+  const ratingCountries = [...(region ? [region] : []), MOST_COMPLETE_RATINGS_COUNTRY];
 
   /** One GET with the timeout, retrying a 429 after `Retry-After` (or 2 s), at most 3 attempts in all. */
   async function send(path: string, query: Record<string, string>, token: string): Promise<Response> {
@@ -166,7 +229,9 @@ export function tmdbProvider(config: TmdbConfig): MetadataProvider {
   }
 
   async function lookupSeries(tmdbId: string): Promise<WorkMetadata | null> {
-    const details = await get(TvDetails, `/tv/${tmdbId}`, { append_to_response: 'external_ids,alternative_titles,translations,episode_groups' });
+    const details = await get(TvDetails, `/tv/${tmdbId}`, {
+      append_to_response: 'external_ids,alternative_titles,translations,episode_groups,aggregate_credits,content_ratings',
+    });
     if (!details) return null;
     const absolute = details.episode_groups.results.filter((group) => group.type === ABSOLUTE_GROUP);
     const [group, ...seasons] = await Promise.all([
@@ -208,12 +273,24 @@ export function tmdbProvider(config: TmdbConfig): MetadataProvider {
       aliases: [...englishTitles(details.translations, 'name'), details.original_name, ...details.alternative_titles.results.map((a) => a.title)],
       absoluteGroups: absolute.length ? { count: absolute.length, episodes: groupEpisodes } : undefined,
       seasons: details.seasons.map((season) => ({ season: season.season_number, name: opt(season.name) })),
+      details: {
+        genres: details.genres.map((genre) => genre.name),
+        runtimeMin: medianOf(units.flatMap((unit) => (unit.kind === 'episode' && unit.runtimeMin ? [unit.runtimeMin] : []))),
+        certification: firstCountryRating(
+          details.content_ratings.results.map((result) => ({ country: result.iso_3166_1, rating: result.rating })),
+          ratingCountries,
+        ),
+        cast: topBilled(details.aggregate_credits.cast).map((member) =>
+          castMember({ name: member.name, character: mainRole(member.roles), profilePath: member.profile_path }),
+        ),
+        crew: details.created_by.map((creator) => crewMember('creator', creator.name)),
+      },
       units,
     };
   }
 
   async function lookupMovie(tmdbId: string): Promise<WorkMetadata | null> {
-    const details = await get(MovieDetails, `/movie/${tmdbId}`, { append_to_response: 'external_ids,alternative_titles,translations,release_dates' });
+    const details = await get(MovieDetails, `/movie/${tmdbId}`, { append_to_response: 'external_ids,alternative_titles,translations,release_dates,credits' });
     if (!details) return null;
     const releaseDates = details.release_dates.results.flatMap((country) => country.release_dates.map((r) => ({ type: r.type, releaseDate: r.release_date })));
     return {
@@ -230,6 +307,13 @@ export function tmdbProvider(config: TmdbConfig): MetadataProvider {
       tmdbStatus: opt(details.status),
       imdbId: opt(details.external_ids.imdb_id) || undefined,
       aliases: [...englishTitles(details.translations, 'title'), details.original_title, ...details.alternative_titles.titles.map((a) => a.title)],
+      details: {
+        genres: details.genres.map((genre) => genre.name),
+        runtimeMin: opt(details.runtime) || undefined,
+        certification: firstCountryRating(movieRatings(details.release_dates.results), ratingCountries),
+        cast: topBilled(details.credits.cast).map((member) => castMember({ name: member.name, character: member.character, profilePath: member.profile_path })),
+        crew: details.credits.crew.filter((member) => member.job === 'Director').map((member) => crewMember('director', member.name)),
+      },
       units: [
         {
           kind: 'movie',

@@ -47,6 +47,29 @@ export const SOURCE_LABEL: Record<ShownSourceName, string> = {
 export const SourceHealth = z.object({ firstFailureAt: z.number().optional(), lastSuccessAt: z.number().optional() });
 export type SourceHealth = z.infer<typeof SourceHealth>;
 
+export const TOP_BILLED_CAST = 10;
+
+export const CastMember = z.object({ name: z.string(), character: z.string().optional(), profilePath: z.string().optional() });
+export type CastMember = z.infer<typeof CastMember>;
+
+export const CrewJob = z.enum(['director', 'creator']);
+export type CrewJob = z.infer<typeof CrewJob>;
+
+export const CrewMember = z.object({ job: CrewJob, name: z.string() });
+export type CrewMember = z.infer<typeof CrewMember>;
+
+export const Certification = z.object({ country: z.string(), rating: z.string() });
+export type Certification = z.infer<typeof Certification>;
+
+export const WorkDetails = z.object({
+  genres: z.array(z.string()),
+  runtimeMin: z.number().optional(),
+  certification: Certification.optional(),
+  cast: z.array(CastMember),
+  crew: z.array(CrewMember),
+});
+export type WorkDetails = z.infer<typeof WorkDetails>;
+
 /** Why a numbering scheme is suggested: an Anime-Lists entry, TMDB's genre and origin, or neither. */
 export const NumberingReason = z.enum(['animeLists', 'genreOrigin', 'none']);
 export type NumberingReason = z.infer<typeof NumberingReason>;

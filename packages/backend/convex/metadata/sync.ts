@@ -159,6 +159,7 @@ export async function applySnapshot(ctx: ActionCtx, workId: Id<'works'>, snapsho
     originCountry: snapshot.originCountry,
     originalLanguage: snapshot.originalLanguage,
     tmdbStatus: snapshot.tmdbStatus,
+    details: snapshot.details,
     numberingSuggestion: suggestNumbering(snapshot, input.animeListEntries.length > 0),
     // While XEM is down, the last status stands: its rows are kept.
     mappingStatus: xemDown.rows && input.mappingStatus ? input.mappingStatus : projection.status,

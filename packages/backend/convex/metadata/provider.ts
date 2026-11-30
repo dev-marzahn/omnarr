@@ -2,7 +2,7 @@
 // writes from. v1's adapter is TMDB (tmdb.ts), run in Convex actions; a
 // hosted proxy can be a second adapter. Mapping data comes from
 // TheXEM and Anime-Lists, which are not providers (mapping/).
-import { UnitKind, WorkKind } from '@omnarr/contracts';
+import { UnitKind, WorkDetails, WorkKind } from '@omnarr/contracts';
 import { ConvexError } from 'convex/values';
 import { z } from 'zod';
 
@@ -46,6 +46,7 @@ export const WorkMetadata = z.object({
   absoluteGroups: z.object({ count: z.number(), episodes: z.array(TmdbNumber).optional() }).optional(),
   /** A series' seasons with TMDB's name for each (`Steel Ball Run`, `Season 2`). */
   seasons: z.array(z.object({ season: z.number(), name: z.string().optional() })).optional(),
+  details: WorkDetails,
   /** In TMDB order; a movie has one Unit of kind `movie`. */
   units: z.array(UnitMetadata),
 });

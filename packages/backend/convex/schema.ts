@@ -86,6 +86,7 @@ import {
   UnitKind,
   ExpectedUnit,
   UnitState,
+  WorkDetails,
   WorkKind,
 } from '@omnarr/contracts';
 import { ScanCounts, ScanItemStatus, ScanMatch, ScanRunState, ScanSchedule, ScanSuggestion, ScanTrigger, UnmatchedReason } from '@omnarr/contracts';
@@ -599,6 +600,7 @@ export default defineSchema({
     originCountry: v.optional(v.array(v.string())),
     originalLanguage: v.optional(v.string()),
     tmdbStatus: v.optional(v.string()),
+    details: v.optional(zodToConvex(WorkDetails)),
     buildState: zodToConvex(BuildState),
     // The seasons ticked at subscribe, kept until the first write succeeds, so a retry monitors them.
     initialSeasons: v.optional(v.array(v.number())),
