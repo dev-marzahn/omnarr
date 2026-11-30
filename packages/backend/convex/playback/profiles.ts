@@ -123,9 +123,13 @@ export function draftTarget(draft: PlaybackDraft): TargetFormat {
  * prepare and the scanned ones it leaves alone, and those that would start
  * fitting. At most `previewChangeLimit` versions are read (`truncated`).
  */
-export async function previewChange(ctx: QueryCtx, profileId: Id<'playbackProfiles'>, draft: PlaybackDraft): Promise<ChangePreview> {
+export async function previewChange(
+  ctx: QueryCtx,
+  profileId: Id<'playbackProfiles'>,
+  draft: PlaybackDraft,
+  readLimit: number = DEFAULT_LIMITS.previewChangeLimit,
+): Promise<ChangePreview> {
   const target = draftTarget(draft);
-  const readLimit = DEFAULT_LIMITS.previewChangeLimit;
   const profile = await ctx.db.get(profileId);
   const countsRungs = draft.rungs.length > 0 || (profile?.rungs ?? []).length > 0;
   const readsBeforeDeletes = countsRungs ? 2 : 1;

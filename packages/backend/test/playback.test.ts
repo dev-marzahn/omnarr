@@ -15,7 +15,7 @@ import { afterEach, beforeEach, describe, expect, test, vi } from 'vite-plus/tes
 
 import { api } from '../convex/_generated/api';
 import type { Id } from '../convex/_generated/dataModel';
-import { applyDraft, recomputeForTable } from '../convex/playback/profiles';
+import { applyDraft, previewChange, recomputeForTable } from '../convex/playback/profiles';
 import { HEVC_PROBE, MKV_PROBE, SEASON_1, type SeedFile, seedFile, seedShow, seedUnit, WEBDL_PROBE } from './fakePrepare';
 import { asAdmin, seedLibraries, setup, shippedProfile, worker, type Backend, type Libraries } from './setup';
 
@@ -322,11 +322,15 @@ describe('playback.previewChange (the save dialog)', () => {
     expect(await preview({ ...LOOSE_DRAFT, rungs: [720] })).toMatchObject({ truncated: true, rungs: { prepare: 0, delete: 0 } });
   });
 
+  const READ_LIMIT = 20;
+  const previewWithin = (draft: PlaybackDraft) =>
+    t.run(async (ctx) => previewChange(ctx, (await ctx.db.get(libraries.series))!.playbackProfileId, draft, READ_LIMIT));
+
   test('with Rungs to count, stops at its read limit and says so, and counts each Primary it reads whole', async () => {
     await t.run(async (ctx) => {
       const unitId = await ctx.db.insert('units', { workId, kind: 'episode', monitored: true, derivedState: 'ready' });
       const playbackProfileId = (await ctx.db.get(libraries.series))!.playbackProfileId;
-      for (let n = 0; n < 4_000; n++) {
+      for (let n = 0; n < READ_LIMIT; n++) {
         const fileId = await ctx.db.insert('files', {
           path: `/x/${n}.mkv`,
           sizeBytes: 1,
@@ -338,8 +342,8 @@ describe('playback.previewChange (the save dialog)', () => {
         await ctx.db.insert('fileVersions', { unitId, fileId, kind: 'primary', playbackProfileId, fits: true });
       }
     });
-    const { truncated, rungs } = await preview({ ...LOOSE_DRAFT, rungs: [720] });
-    const primariesRead = 4_000 / 2;
+    const { truncated, rungs } = await previewWithin({ ...LOOSE_DRAFT, rungs: [720] });
+    const primariesRead = READ_LIMIT / 2;
     expect(truncated).toBe(true);
     expect(rungs).toMatchObject({ prepare: primariesRead, addBytes: primariesRead * rungSizeBytes(720, HEVC_PROBE.durationMs!) });
   });
@@ -350,14 +354,14 @@ describe('playback.previewChange (the save dialog)', () => {
       const playbackProfileId = (await ctx.db.get(libraries.series))!.playbackProfileId;
       const insertFile = (n: number) =>
         ctx.db.insert('files', { path: `/x/${n}.mkv`, sizeBytes: 1, inode: `1:${n}`, probe: HEVC_PROBE, origin: 'download', role: 'source' });
-      for (let n = 0; n < 1_999; n++)
+      for (let n = 0; n < READ_LIMIT / 2 - 1; n++)
         await ctx.db.insert('fileVersions', { unitId, fileId: await insertFile(n), kind: 'primary', playbackProfileId, fits: true });
-      const last = await insertFile(1_999);
+      const last = await insertFile(READ_LIMIT);
       await ctx.db.insert('fileVersions', { unitId, fileId: last, kind: 'primary', playbackProfileId, fits: true });
       for (let n = 0; n < 3; n++)
         await ctx.db.insert('fileVersions', {
           unitId,
-          fileId: await insertFile(5_000 + n),
+          fileId: await insertFile(READ_LIMIT + 1 + n),
           kind: 'rung',
           height: 480,
           primaryFileId: last,
@@ -366,7 +370,7 @@ describe('playback.previewChange (the save dialog)', () => {
         });
     });
     await storeRungs([480]);
-    expect(await preview({ ...LOOSE_DRAFT, rungs: [] })).toMatchObject({ truncated: true, rungs: { prepare: 0, delete: 0 } });
+    expect(await previewWithin({ ...LOOSE_DRAFT, rungs: [] })).toMatchObject({ truncated: true, rungs: { prepare: 0, delete: 0 } });
   });
 
   test("Rungs another profile made from the same file are not this profile's", async () => {
