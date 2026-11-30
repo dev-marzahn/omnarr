@@ -44,7 +44,7 @@ async function signIn() {
       </span>
       <div>
         <h1 class="text-xl font-bold text-highlighted">Sign in to omnarr</h1>
-        <p class="text-sm text-muted">Use the admin account you created at setup.</p>
+        <p class="text-sm text-muted">Use the username and password you were given.</p>
       </div>
     </div>
     <UCard>
@@ -77,7 +77,6 @@ async function signIn() {
         <UButton type="submit" block :loading="pending">Sign in</UButton>
       </UForm>
     </UCard>
-    <p class="text-center text-xs text-muted">Jellyfin uses the same username and password.</p>
     <!-- Recovery is a command on the server; there is no reset by email. -->
     <p class="text-center text-xs text-muted">
       {{ FORGOT_PASSWORD.text }} <code class="text-default whitespace-nowrap">{{ FORGOT_PASSWORD.command }}</code> {{ FORGOT_PASSWORD.after }}

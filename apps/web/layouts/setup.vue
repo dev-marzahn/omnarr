@@ -22,12 +22,7 @@ const items = SETUP_STEPS.map((step) => ({ title: step.label, description: step.
   <div class="min-h-svh flex justify-center px-4 py-6 sm:px-6 lg:py-16">
     <div class="w-full max-w-5xl flex flex-col gap-6 lg:flex-row lg:gap-12">
       <aside class="lg:w-56 shrink-0">
-        <div class="flex items-center gap-2.5 mb-4 lg:mb-8">
-          <span class="size-7 rounded-lg bg-inverted text-inverted grid place-items-center">
-            <UIcon name="i-lucide-play" class="size-4" />
-          </span>
-          <span class="font-semibold text-highlighted">omnarr</span>
-        </div>
+        <AppMark class="mb-4 lg:mb-8" />
         <UStepper class="hidden lg:flex" orientation="vertical" size="sm" :items="items" :model-value="current.key" disabled />
         <div class="lg:hidden flex flex-col gap-2">
           <p class="text-sm text-muted">Step {{ index + 1 }} of {{ SETUP_STEPS.length }} · {{ current.label }}{{ current.note ? ` · ${current.note}` : '' }}</p>

@@ -16,6 +16,7 @@ export type NavKey =
   | 'metadata'
   | 'downloads'
   | 'playback'
+  | 'viewers'
   | 'system'
   | 'about';
 
@@ -30,6 +31,7 @@ const PREFIXES: [string, NavKey][] = [
   ['/settings/metadata', 'metadata'],
   ['/settings/downloads', 'downloads'],
   ['/settings/playback', 'playback'],
+  ['/settings/viewers', 'viewers'],
   ['/system', 'system'],
   ['/about', 'about'],
 ];
@@ -103,6 +105,7 @@ export function sidebarItems(active: NavKey | undefined, badges: NavBadges): Sid
       leaf('metadata', 'Metadata', '/settings/metadata'),
       leaf('downloads', 'Downloads', '/settings/downloads'),
       leaf('playback', 'Libraries & playback', '/settings/playback/series'),
+      leaf('viewers', 'Viewers', '/settings/viewers'),
     ]),
     leaf('system', 'System', '/system', 'i-lucide-server'),
     leaf('about', 'About', '/about', 'i-lucide-info'),

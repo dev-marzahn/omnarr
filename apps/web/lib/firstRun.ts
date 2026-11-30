@@ -1,7 +1,4 @@
-// First run: which page a path may show, the finish step's checklist, when
-// the first-run scan starts and Continue unlocks, and the copy of sign-in,
-// the first steps and the password page.
-import type { CreateAdminResult, DownloadClientsDetail, FailureCode, FirstRunStep, ScanStatus, SetupState, SystemStatus } from '@omnarr/contracts';
+import type { CreateAdminResult, DownloadClientsDetail, FailureCode, FirstRunStep, ScanStatus, SystemStatus } from '@omnarr/contracts';
 
 import { type JellyfinAction, jellyfinActions } from './jellyfin';
 import { setupStepRows } from './system';
@@ -18,25 +15,7 @@ export const FRAME_PATH: Record<Exclude<FirstRunStep, 'done'>, string> = {
   finish: '/setup/finish',
   existingMedia: '/setup/existing-media',
 };
-const ORDER = Object.keys(FRAME_PATH) as Exclude<FirstRunStep, 'done'>[];
-const LIBRARY = '/library';
-const isSetupPath = (path: string) => path === '/setup' || path.startsWith('/setup/');
-
-/**
- * Where to send the browser instead of `path`, or undefined to show it. No
- * admin: the account step. An admin and no session: sign-in. A session
- * mid-way: the steps from the address up to its own (Back revisits them);
- * anything else goes to the step's page. Done: the setup pages and sign-in
- * open the library.
- */
-export function routeFor(state: SetupState, signedIn: boolean, path: string): string | undefined {
-  if (!state.adminExists) return path === FRAME_PATH.account ? undefined : FRAME_PATH.account;
-  if (!signedIn) return path === '/login' ? undefined : '/login';
-  const step = state.step ?? 'done';
-  if (step === 'done') return isSetupPath(path) || path === '/login' ? LIBRARY : undefined;
-  const asked = ORDER.findIndex((candidate) => FRAME_PATH[candidate] === path);
-  return asked > 0 && asked <= ORDER.indexOf(step) ? undefined : FRAME_PATH[step];
-}
+export const SETUP_ORDER = Object.keys(FRAME_PATH) as Exclude<FirstRunStep, 'done'>[];
 
 export type ChecklistLine = { key: string; label: string; state: 'done' | 'pending' | 'failed' | 'skipped'; detail?: string };
 export type Checklist = {
@@ -136,7 +115,6 @@ export const COPY = {
   signInHint: 'Jellyfin uses the same username and password.',
   wrongCredentials: 'Wrong username or password.',
   rateLimited: 'Too many attempts. Try again in a few minutes.',
-  forgot: 'Forgot your password? Run `docker compose exec backend reset-admin-password` on the server.',
   accountHint: 'You sign in to omnarr and to Jellyfin with this account.',
   setupPasswordHint: "You'll find it on the server: run `docker compose logs setup`, or use the `OMNARR_SETUP_PASSWORD` you set in `.env`.",
   usenetHint: "You won't need to open NZBGet.",

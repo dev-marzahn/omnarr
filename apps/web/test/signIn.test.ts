@@ -19,5 +19,9 @@ describe('signInErrorText', () => {
 });
 
 test('the recovery line under the form names the reset command', () => {
-  expect(FORGOT_PASSWORD).toEqual({ text: 'Forgot your password? Run', command: 'docker compose exec backend reset-admin-password', after: 'on the server.' });
+  expect(FORGOT_PASSWORD).toEqual({
+    text: "Forgot your password? Ask whoever runs omnarr to reset it. If that's you, run",
+    command: 'docker compose exec backend reset-admin-password',
+    after: 'on the server.',
+  });
 });

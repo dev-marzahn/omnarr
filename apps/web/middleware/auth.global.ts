@@ -1,12 +1,7 @@
-// First run's routing: no admin opens the account step, an admin without a
-// session sign-in, a session mid-way its step's page, and once first run is
-// done every page but the setup pages (lib/firstRun.ts). The backend checks
-// the caller on every call; this only picks the page, from inputs kept
-// between page changes (lib/routeInputs.ts).
 import { api } from '@omnarr/backend/api';
 
-import { routeFor } from '~/lib/firstRun';
-import { createRouteInputs, type RouteInputs } from '~/lib/routeInputs';
+import { createRouteInputs, type RouteInputs, sessionRole } from '~/lib/routeInputs';
+import { routeFor } from '~/lib/routing';
 
 let inputs: RouteInputs | undefined;
 
@@ -17,7 +12,7 @@ function routeInputs(): RouteInputs {
       fetch: async () => {
         const { data, error } = await $auth.getSession();
         if (error) throw new Error(error.message ?? 'getSession failed');
-        return Boolean(data?.user);
+        return sessionRole(data?.user);
       },
       onChange: (listener) => {
         $auth.$store.listen('$sessionSignal', listener);
@@ -46,9 +41,9 @@ export default defineNuxtRouteMiddleware(async (to) => {
   // A session the server ended moves this page on once the check answers, without holding up this click.
   void source.recheck().then((next) => {
     const path = router.currentRoute.value.path;
-    const target = next && routeFor(next.state, next.signedIn, path);
+    const target = next && routeFor(next.state, next.role, path);
     if (target && target !== path) void router.replace(target);
   });
-  const target = routeFor(current.state, current.signedIn, to.path);
+  const target = routeFor(current.state, current.role, to.path);
   if (target && target !== to.path) return navigateTo(target, { replace: true });
 });
