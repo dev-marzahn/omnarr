@@ -19,7 +19,7 @@ import { savePosition as savePositionOf, setWatched as setWatchedOf } from '../p
 export const library = viewerQuery({
   args: PlayerLibraryRequest.shape,
   returns: PlayerLibrary,
-  handler: async (ctx, { kind }) => ({ works: await playerLibrary(ctx, kind) }),
+  handler: async (ctx, { kind }) => ({ works: await playerLibrary(ctx, ctx.viewer.id, kind) }),
 });
 
 export const work = viewerQuery({

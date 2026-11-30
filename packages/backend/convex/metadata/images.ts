@@ -10,6 +10,7 @@ import { v } from 'convex/values';
 import { internal } from '../_generated/api';
 import type { Doc, Id } from '../_generated/dataModel';
 import { internalAction, internalMutation, internalQuery, type QueryCtx } from '../_generated/server';
+import { isPlayable } from '../library/primary';
 
 /** One width per kind: posters for 164 px cards at 2×, backdrops shown faded, stills in rows. */
 export const IMAGE_SIZE = { poster: 'w342', backdrop: 'w780', still: 'w300', searchPoster: 'w92' } as const;
@@ -20,9 +21,6 @@ const FETCH_TIMEOUT_MS = 15_000;
 /** TMDB's image CDN; `TMDB_IMAGE_URL` points the e2e stack and the tests at the fake. */
 export const imageUrlOf = (size: string, path: string): string =>
   `${(process.env.TMDB_IMAGE_URL ?? 'https://image.tmdb.org').replace(/\/+$/, '')}/t/p/${size}${path}`;
-
-/** States in which a Unit has a playable file (library/read.ts): a present Unit's season gets its stills. */
-const PRESENT: ReadonlySet<string> = new Set(['preparing', 'ready', 'notInTargetFormat']);
 
 type Wanted = { path: string; size: string };
 
@@ -46,7 +44,7 @@ export const plan = internalQuery({
       .query('units')
       .withIndex('by_work', (q) => q.eq('workId', workId))
       .collect();
-    const seasons = new Set(units.filter((unit) => unit.monitored || PRESENT.has(unit.derivedState)).map((unit) => unit.tmdbSeason));
+    const seasons = new Set(units.filter((unit) => unit.monitored || isPlayable(unit)).map((unit) => unit.tmdbSeason));
     const stills = await ctx.db
       .query('unitMetadata')
       .withIndex('by_work', (q) => q.eq('workId', workId))

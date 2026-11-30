@@ -44,13 +44,14 @@ function subtitleTracksOf(file: Doc<'files'>, viewerId: string): SubtitleTrack[]
 export async function playInfo(ctx: QueryCtx, viewerId: string, unitId: Id<'units'>, now: number): Promise<PlayResult> {
   const file = await primaryFileOf(ctx, unitId);
   if (!file) return { error: 'notPlayable' };
-  const sign = streamSigner(now);
-  if (!sign) return { error: 'streamNotSetUp' };
+  const signer = streamSigner(now);
+  if (!signer) return { error: 'streamNotSetUp' };
+  const { sign, expiresAt } = signer;
   const [fileUrl, subtitles] = await Promise.all([
     sign({ viewerId, path: file.path, kind: 'file' }),
     Promise.all(subtitleTracksOf(file, viewerId).map(async ({ target, ...track }): Promise<PlaySubtitle> => ({ ...track, url: await sign(target) }))),
   ]);
   const durationSeconds = durationSecondsOf(file);
   const { watched, resumeSeconds } = unitWatch(await watchStateOf(ctx, viewerId, unitId), durationSeconds);
-  return { play: { fileUrl, subtitles, durationSeconds, resumeSeconds, watched } };
+  return { play: { fileUrl, subtitles, linksExpireInMs: expiresAt - now, durationSeconds, resumeSeconds, watched } };
 }

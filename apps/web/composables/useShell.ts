@@ -43,9 +43,11 @@ export function useUrls(): Urls {
       convexUrl: config.convexUrl,
       convexSiteUrl: config.convexSiteUrl,
       jellyfinPublicUrl: config.jellyfinPublicUrl,
+      streamUrl: config.streamUrl,
       convexPort: String(config.convexPort),
       convexSitePort: String(config.convexSitePort),
       jellyfinPort: String(config.jellyfinPort),
+      streamPort: String(config.streamPort),
     },
     window.location,
   );

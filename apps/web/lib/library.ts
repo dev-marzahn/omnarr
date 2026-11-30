@@ -14,13 +14,14 @@ export type LibraryState = { view?: LibraryView; filter: WorkFilter; q: string }
 const FILTERS: readonly WorkFilter[] = ['all', 'missing', 'notInTargetFormat', 'issues'];
 const one = (value: unknown): string | undefined => (typeof value === 'string' ? value : undefined);
 
+export const workFilterOf = (value: unknown): WorkFilter => FILTERS.find((known) => known === value) ?? 'all';
+
 /** The page's state from `?view=`, `?filter=` and `?q=`. No view means the remembered one, or the grid. */
 export function libraryState(query: Record<string, unknown>): LibraryState {
   const view = one(query.view);
-  const filter = one(query.filter);
   return {
     view: view === 'grid' || view === 'list' ? view : undefined,
-    filter: FILTERS.includes(filter as WorkFilter) ? (filter as WorkFilter) : 'all',
+    filter: workFilterOf(query.filter),
     q: one(query.q) ?? '',
   };
 }

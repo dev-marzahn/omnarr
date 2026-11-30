@@ -6,9 +6,7 @@ import type { Doc, Id } from '../_generated/dataModel';
 import type { QueryCtx } from '../_generated/server';
 import { jellyfinItemPath, jellyfinServerId } from '../jellyfin/links';
 import { stillUrlOf } from '../metadata/images';
-
-/** States in which a Unit has a playable file. */
-const PLAYABLE: ReadonlySet<UnitState> = new Set(['preparing', 'ready', 'notInTargetFormat']);
+import { isPlayable } from './primary';
 
 /** Every open unit-scope Issue, by Unit, oldest first. Open Issues are few, so one index read serves a whole page. */
 export async function openIssuesByUnit(ctx: QueryCtx): Promise<OpenIssues> {
@@ -62,7 +60,7 @@ export function summarize(work: Doc<'works'>, units: Doc<'units'>[], openIssues:
     monitorNewUnits: work.monitorNewUnits,
     units: units.length,
     monitored: monitored.length,
-    present: monitored.filter((unit) => PLAYABLE.has(unit.derivedState)).length,
+    present: monitored.filter(isPlayable).length,
     states: UnitState.options.filter((state) => counts.has(state)).map((state) => ({ state, count: counts.get(state)! })),
     openIssues: units.reduce((sum, unit) => sum + (openIssues.get(unit._id)?.length ?? 0), 0),
   };

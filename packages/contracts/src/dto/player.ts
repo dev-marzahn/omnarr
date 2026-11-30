@@ -15,15 +15,31 @@ export const UnitWatch = z
   .strict();
 export type UnitWatch = z.infer<typeof UnitWatch>;
 
-export const PlayerWorkCard = z
+export const WorkWatch = z
+  .object({
+    watched: z.boolean(),
+    progress: z.number().min(0).max(1).nullable(),
+  })
+  .strict();
+export type WorkWatch = z.infer<typeof WorkWatch>;
+
+export const PlayerWorkHead = z
   .object({
     workId: zid('works'),
     kind: WorkKind,
     title: z.string(),
     year: z.number().optional(),
     posterUrl: z.string().optional(),
+    backdropUrl: z.string().optional(),
   })
   .strict();
+export type PlayerWorkHead = z.infer<typeof PlayerWorkHead>;
+
+const cardFields = PlayerWorkHead.omit({ kind: true, backdropUrl: true }).extend({ watch: WorkWatch }).shape;
+
+export const PlayerSeriesCard = z.object({ ...cardFields, kind: z.literal('series'), seasons: z.number() }).strict();
+export const PlayerMovieCard = z.object({ ...cardFields, kind: z.literal('movie'), durationSeconds: z.number().nullable() }).strict();
+export const PlayerWorkCard = z.discriminatedUnion('kind', [PlayerSeriesCard, PlayerMovieCard]);
 export type PlayerWorkCard = z.infer<typeof PlayerWorkCard>;
 
 export const PlayerLibraryRequest = z.object({ kind: LibraryKind });
@@ -50,17 +66,22 @@ export type PlayerUnitRow = z.infer<typeof PlayerUnitRow>;
 export const PlayerWorkRequest = z.object({ workId: zid('works') });
 export type PlayerWorkRequest = z.infer<typeof PlayerWorkRequest>;
 
-export const PlayerWork = PlayerWorkCard.extend({
+const workDetail = {
   overview: z.string().optional(),
   backdropUrl: z.string().optional(),
   units: z.array(PlayerUnitRow),
-}).strict();
+  nextUnitId: zid('units'),
+};
+
+export const PlayerWork = z.discriminatedUnion('kind', [PlayerSeriesCard.extend(workDetail).strict(), PlayerMovieCard.extend(workDetail).strict()]);
 export type PlayerWork = z.infer<typeof PlayerWork>;
 
 export const PlayerUnitRequest = z.object({ unitId: zid('units') });
 export type PlayerUnitRequest = z.infer<typeof PlayerUnitRequest>;
 
-export const PlayerUnit = PlayerUnitRow.extend({ work: PlayerWorkCard.extend({ backdropUrl: z.string().optional() }).strict() }).strict();
+export const PlayerUnit = PlayerUnitRow.extend({
+  work: PlayerWorkHead,
+}).strict();
 export type PlayerUnit = z.infer<typeof PlayerUnit>;
 
 export const PlaySubtitle = z
@@ -78,6 +99,7 @@ export const PlayDto = z
   .object({
     fileUrl: z.string(),
     subtitles: z.array(PlaySubtitle),
+    linksExpireInMs: z.number().positive(),
     durationSeconds: z.number().nullable(),
     resumeSeconds: z.number().nullable(),
     watched: z.boolean(),

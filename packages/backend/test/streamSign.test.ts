@@ -11,9 +11,9 @@ beforeEach(() => vi.stubEnv('STREAM_SIGNING_SECRET', SECRET));
 afterEach(() => vi.unstubAllEnvs());
 
 function streamUrl(target: StreamTarget): Promise<string> {
-  const sign = streamSigner(NOW);
-  if (!sign) throw new Error('the stream service is not set up');
-  return sign(target);
+  const signer = streamSigner(NOW);
+  if (!signer) throw new Error('the stream service is not set up');
+  return signer.sign(target);
 }
 
 const tokenOf = (url: string, kind: string) => url.split(`/v1/${kind}/`)[1]!;
@@ -37,7 +37,7 @@ test('a web URL without a stream URL: the Player is not set up, and nothing is s
   vi.stubEnv('SITE_URL', 'https://omnarr.example.net');
   expect(streamSigner(NOW)).toBeUndefined();
   vi.stubEnv('STREAM_URL', 'https://stream.example.net');
-  expect(streamSigner(NOW)).toBeTypeOf('function');
+  expect(streamSigner(NOW)).toMatchObject({ expiresAt: NOW + STREAM_TOKEN_LIFETIME_MS });
 });
 
 test('no signing secret on the deployment signs nothing', async () => {

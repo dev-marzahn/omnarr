@@ -6,16 +6,16 @@
 -->
 <script setup lang="ts">
 import { api } from '@omnarr/backend/api';
-import type { Id } from '@omnarr/backend/dataModel';
 import { QualityId, type ReleaseProfileContent } from '@omnarr/contracts';
 
 import { qualityLabel } from '~/lib/labels';
 import { pendingBanner, profileBadges, profileErrorText, versionLine } from '~/lib/releaseProfiles';
+import { routeId } from '~/lib/routeId';
 
 const route = useRoute();
 const toast = useToast();
-const id = computed(() => route.params.id as Id<'releaseProfiles'>);
-const { data: detail, error } = useQuery(api.api.releaseProfiles.get, () => ({ id: id.value }));
+const id = computed(() => routeId<'releaseProfiles'>(route.params.id));
+const { data: detail, error } = useQuery(api.api.releaseProfiles.get, () => (id.value ? { id: id.value } : 'skip'));
 const save = useMutation(api.api.releaseProfiles.update);
 const reset = useMutation(api.api.releaseProfiles.resetToShipped);
 
@@ -32,10 +32,11 @@ watch(
 
 const saving = ref(false);
 async function onSave() {
-  if (!draft.value) return;
+  const profileId = id.value;
+  if (!draft.value || !profileId) return;
   saving.value = true;
   try {
-    await save({ id: id.value, profile: draft.value });
+    await save({ id: profileId, profile: draft.value });
     toast.add({ title: 'Saved. Future picks use the new settings.', color: 'success', icon: 'i-lucide-circle-check' });
   } catch (e) {
     toast.add({ title: profileErrorText(e), color: 'error', icon: 'i-lucide-triangle-alert' });
@@ -47,8 +48,10 @@ async function onSave() {
 const confirmReset = ref(false);
 async function onReset() {
   confirmReset.value = false;
+  const profileId = id.value;
+  if (!profileId) return;
   try {
-    const value = await reset({ id: id.value });
+    const value = await reset({ id: profileId });
     const { shippedKey: _k, shippedVersion: _v, pendingShippedVersion: _p, editedByUser: _e, ...content } = value.profile;
     draft.value = structuredClone(content);
     toast.add({ title: 'Reset to the shipped version.', color: 'success' });

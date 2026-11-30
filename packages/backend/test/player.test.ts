@@ -1,11 +1,11 @@
 import type { ProbeStream, ProbeSummary } from '@omnarr/contracts';
-import { verifyStreamToken } from '@omnarr/contracts/stream';
+import { STREAM_TOKEN_LIFETIME_MS, verifyStreamToken } from '@omnarr/contracts/stream';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vite-plus/test';
 
 import { api, components } from '../convex/_generated/api';
 import type { Id } from '../convex/_generated/dataModel';
 import { PAGE_OF_ROWS } from '../convex/lib/limits';
-import { SEASON_1, seedFile, seedShow, seedUnit, WEBDL_PATH } from './fakePrepare';
+import { SEASON_1, seedFile, seedShow, seedUnit, settleUnitStates, WEBDL_PATH } from './fakePrepare';
 import { asAdmin, seedLibraries, settleSearches, setup, type Backend, type Libraries } from './setup';
 
 const SECRET = 'test-stream-signing-secret-0123456789';
@@ -76,6 +76,7 @@ beforeEach(async () => {
     probe: PROBE,
     sidecars: [{ path: SIDECAR, language: 'fr', forced: false, sdh: false, format: 'srt' }],
   });
+  await settleUnitStates(t);
   mara = await signedIn('viewer', 'mara');
 });
 
@@ -86,19 +87,26 @@ const watchRows = () => t.run((ctx) => ctx.db.query('watchStates').collect());
 describe('what a Viewer sees', () => {
   test('only Units with a Primary, with no pipeline fields: a Unit downloading or holding only a staged file is absent', async () => {
     const downloading = await seedUnit(t, workId, 2, 'Downloading');
-    await t.run((ctx) => ctx.db.patch(downloading, { derivedState: 'downloading' }));
     const staged = await seedUnit(t, workId, 3, 'Staged');
     await seedFile(t, { unitIds: [staged], kind: 'staged', path: `${SEASON_1}/Show - S01E03.mkv`, inode: '2049:103' });
     const nothingYet = await seedShow(t, libraries, { title: 'Nothing Yet', folder: 'Nothing Yet' });
     await seedUnit(t, nothingYet, 1);
+    await settleUnitStates(t);
+    await t.run((ctx) => ctx.db.patch(downloading, { derivedState: 'downloading' }));
 
-    expect(await mara.as.query(api.api.player.library, { kind: 'series' })).toEqual({ works: [{ workId, kind: 'series', title: 'Show', year: 2019 }] });
+    const unseen = { watched: false, progress: null };
+    expect(await mara.as.query(api.api.player.library, { kind: 'series' })).toEqual({
+      works: [{ workId, kind: 'series', title: 'Show', year: 2019, seasons: 1, watch: unseen }],
+    });
     expect(await mara.as.query(api.api.player.library, { kind: 'movies' })).toEqual({ works: [] });
     expect(await mara.as.query(api.api.player.work, { workId })).toEqual({
       workId,
       kind: 'series',
       title: 'Show',
       year: 2019,
+      seasons: 1,
+      watch: unseen,
+      nextUnitId: pilot,
       units: [
         {
           unitId: pilot,
@@ -117,11 +125,28 @@ describe('what a Viewer sees', () => {
     expect(await mara.as.query(api.api.player.unit, { unitId: pilot })).toMatchObject({ unitId: pilot, work: { workId, title: 'Show' } });
   });
 
+  test('a Unit preparing on its first import, with no Primary yet, is neither on the card nor on the Work page', async () => {
+    const importing = await seedUnit(t, workId, 1, 'Importing', 2);
+    const { versionIds } = await seedFile(t, { unitIds: [importing], kind: 'staged', path: `${SEASON_1}/Show - S02E01.mkv`, inode: '2049:201' });
+    await t.run((ctx) =>
+      ctx.db.insert('publications', { unitId: importing, fileVersionId: versionIds[0]!, generation: 0, target: 'jellyfin', state: 'pending' }),
+    );
+    await settleUnitStates(t);
+    expect((await t.run((ctx) => ctx.db.get(importing)))?.derivedState).toBe('preparing');
+    await mara.as.mutation(api.api.player.setWatched, { unitId: pilot, watched: true });
+
+    const watched = { watched: true, progress: null };
+    expect((await mara.as.query(api.api.player.library, { kind: 'series' })).works).toMatchObject([{ seasons: 1, watch: watched }]);
+    expect(await mara.as.query(api.api.player.work, { workId })).toMatchObject({ seasons: 1, watch: watched, units: [{ unitId: pilot }] });
+    expect(await mara.as.query(api.api.player.unit, { unitId: importing })).toBeNull();
+  });
+
   test('a Unit whose Primary is missing from disk is gone from the library', async () => {
     await t.run(async (ctx) => {
       const file = (await ctx.db.query('files').collect())[0]!;
       await ctx.db.patch(file._id, { missingSince: Date.now() });
     });
+    await settleUnitStates(t);
     expect(await mara.as.query(api.api.player.library, { kind: 'series' })).toEqual({ works: [] });
     expect(await mara.as.query(api.api.player.unit, { unitId: pilot })).toBeNull();
   });
@@ -138,7 +163,7 @@ describe('play', () => {
     const result = await mara.as.mutation(api.api.player.play, { unitId: pilot });
     if (!('play' in result)) throw new Error(`refused: ${result.error}`);
     const { fileUrl, subtitles, ...rest } = result.play;
-    expect(rest).toEqual({ durationSeconds: DURATION_SECONDS, resumeSeconds: 120, watched: false });
+    expect(rest).toEqual({ linksExpireInMs: STREAM_TOKEN_LIFETIME_MS, durationSeconds: DURATION_SECONDS, resumeSeconds: 120, watched: false });
 
     const claimsOf = (url: string) => verifyStreamToken(url.split('/').pop()!, SECRET, Date.now());
     expect(fileUrl).toMatch(/^https:\/\/stream\.example\.net\/v1\/file\//);
@@ -224,6 +249,65 @@ describe('Watch state', () => {
       expect(await mara.as.mutation(api.api.player.setWatched, { unitId, watched: true })).toEqual({ error: 'notPlayable' });
     }
     expect(await watchRows()).toEqual([]);
+  });
+});
+
+describe("a Work's next episode and progress", () => {
+  let second: Id<'units'>;
+  let third: Id<'units'>;
+
+  beforeEach(async () => {
+    second = await seedUnit(t, workId, 2, 'Second');
+    third = await seedUnit(t, workId, 1, 'Next season', 2);
+    await seedFile(t, { unitIds: [second], probe: PROBE, path: `${SEASON_1}/Show - S01E02.mkv`, inode: '2049:102' });
+    await seedFile(t, { unitIds: [third], probe: PROBE, path: `${SEASON_1}/Show - S02E01.mkv`, inode: '2049:201' });
+    await settleUnitStates(t);
+  });
+
+  const save = (unitId: Id<'units'>, seconds: number) => mara.as.mutation(api.api.player.savePosition, { unitId, seconds });
+  const markWatched = (unitId: Id<'units'>) => mara.as.mutation(api.api.player.setWatched, { unitId, watched: true });
+  const touchedAt = (unitId: Id<'units'>, updatedAt: number) =>
+    t.run(async (ctx) => {
+      const row = (await ctx.db.query('watchStates').collect()).find((state) => state.unitId === unitId)!;
+      await ctx.db.patch(row._id, { updatedAt });
+    });
+  const work = async () => (await mara.as.query(api.api.player.work, { workId }))!;
+  const card = async () => (await mara.as.query(api.api.player.library, { kind: 'series' })).works[0]!;
+
+  test('counts the seasons that hold a playable episode', async () => {
+    await seedUnit(t, workId, 1, 'Not here yet', 3);
+    expect(await card()).toMatchObject({ kind: 'series', seasons: 2 });
+  });
+
+  test('resumes the partway episode watched most recently, with its progress on the card', async () => {
+    await save(pilot, 200);
+    await save(third, 500);
+    await touchedAt(pilot, 2000);
+    await touchedAt(third, 1000);
+    expect((await work()).nextUnitId).toBe(pilot);
+    expect((await card()).watch).toEqual({ watched: false, progress: 0.2 });
+  });
+
+  test('with nothing partway, plays the first unwatched episode in order', async () => {
+    await markWatched(pilot);
+    expect((await work()).nextUnitId).toBe(second);
+    expect((await card()).watch).toEqual({ watched: false, progress: null });
+  });
+
+  test('with every episode watched, plays the first from the start and the card is watched', async () => {
+    for (const unitId of [pilot, second, third]) await markWatched(unitId);
+    expect((await work()).nextUnitId).toBe(pilot);
+    expect((await card()).watch).toEqual({ watched: true, progress: null });
+  });
+
+  test("a movie's card carries its runtime, not seasons", async () => {
+    const movieId = await seedShow(t, libraries, { libraryId: libraries.movies, kind: 'movie', title: 'Film', folder: 'Film (2020)' });
+    const movie = await t.run((ctx) => ctx.db.insert('units', { workId: movieId, kind: 'movie', monitored: true, derivedState: 'wanted' }));
+    await seedFile(t, { unitIds: [movie], probe: PROBE, path: '/data/library/movies/Film (2020)/Film.mkv', inode: '2049:300' });
+    await settleUnitStates(t);
+    expect(await mara.as.query(api.api.player.library, { kind: 'movies' })).toEqual({
+      works: [{ workId: movieId, kind: 'movie', title: 'Film', year: 2019, durationSeconds: DURATION_SECONDS, watch: { watched: false, progress: null } }],
+    });
   });
 });
 

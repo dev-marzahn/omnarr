@@ -19,13 +19,14 @@ import { activeDownloadsLine } from '~/lib/downloads';
 import { jellyfinItemUrl, openInJellyfinItems } from '~/lib/jellyfin';
 import { alreadySearchingToast, seasonKey, workLine, workMenu } from '~/lib/library';
 import { prepareAllDialog, prepareAllLabel, prepareAllToast } from '~/lib/preparation';
+import { routeId } from '~/lib/routeId';
 import { groupBySeason, type SeasonGroup } from '~/lib/seasons';
 import { type RowActionKind, upgradingTag } from '~/lib/unitStates';
 
 const route = useRoute();
 const toast = useToast();
-const workId = computed(() => route.params.workId as Id<'works'>);
-const { data, error, isLoading } = useQuery(api.api.library.detail, () => ({ workId: workId.value }));
+const workId = computed(() => routeId<'works'>(route.params.workId));
+const { data, error, isLoading } = useQuery(api.api.library.detail, () => (workId.value ? { workId: workId.value } : 'skip'));
 const setMonitored = useMutation(api.api.units.setMonitored);
 
 const work = computed(() => data.value?.work);
@@ -68,12 +69,15 @@ async function run(key: string, task: () => Promise<unknown>, failure: string) {
 }
 const change = (key: string, target: SetMonitoredRequest['target'], monitored: boolean) =>
   run(key, () => setMonitored({ target, monitored }), "Monitoring couldn't be changed");
-const toggleSeason = (group: SeasonGroup, on: boolean) =>
-  change(
+function toggleSeason(group: SeasonGroup, on: boolean) {
+  const loaded = work.value;
+  if (!loaded) return;
+  void change(
     seasonKey(group.season),
-    group.season === undefined ? { kind: 'units', unitIds: group.units.map((u) => u.unitId) } : { kind: 'season', workId: workId.value, season: group.season },
+    group.season === undefined ? { kind: 'units', unitIds: group.units.map((u) => u.unitId) } : { kind: 'season', workId: loaded.workId, season: group.season },
     on,
   );
+}
 
 const searchNow = useMutation(api.api.units.searchNow);
 const searchAndPick = useSearchAndPick();
@@ -129,9 +133,11 @@ const allDialog = computed(() =>
 );
 const preparingAll = ref(false);
 async function onPrepareAll() {
+  const loaded = work.value;
+  if (!loaded) return;
   preparingAll.value = true;
   try {
-    const { queued } = await prepareAll({ workId: workId.value });
+    const { queued } = await prepareAll({ workId: loaded.workId });
     confirmPrepareAll.value = false;
     toast.add({ ...prepareAllToast(queued), color: 'success', icon: 'i-lucide-wand-sparkles' });
   } catch {
@@ -163,8 +169,8 @@ const actions = computed(() => {
 });
 // A series' Files and Blocklist tabs, and its "…": Open in Jellyfin once a publish has recorded the series' item,
 // Edit monitoring and Delete series… A movie reads both for its delete confirm.
-const { data: files } = useQuery(api.api.library.files, () => (work.value ? { workId: workId.value } : 'skip'));
-const { data: blocklist } = useQuery(api.api.library.blocklist, () => (work.value ? { workId: workId.value } : 'skip'));
+const { data: files } = useQuery(api.api.library.files, () => (work.value ? { workId: work.value.workId } : 'skip'));
+const { data: blocklist } = useQuery(api.api.library.blocklist, () => (work.value ? { workId: work.value.workId } : 'skip'));
 const editingMonitoring = ref(false);
 const deleting = ref(false);
 const deleteFacts = computed(() => {
@@ -196,7 +202,7 @@ const menu = computed(() => {
     delete: onDelete,
     ...(unit.state === 'notInTargetFormat' ? { prepareNow: () => (preparing.value = unit) } : {}),
     // A movie's Work page is its item page: Search and pick opens its Candidates tab.
-    searchAndPick: () => searchAndPick({ unitId: unit.unitId, workId: workId.value, workKind: 'movie' }),
+    searchAndPick: () => searchAndPick({ unitId: unit.unitId, workId: w.workId, workKind: 'movie' }),
   });
 });
 
@@ -215,13 +221,13 @@ const episodesLine = (group: SeasonGroup) => {
   return `${n} ${n === 1 ? 'episode' : 'episodes'}${aired < n ? `, ${aired} aired` : ''}`;
 };
 
-const tab = ref('episodes');
 const tabs = computed(() => [
   { value: 'episodes', label: 'Episodes', icon: 'i-lucide-list' },
   { value: 'files', label: 'Files', icon: 'i-lucide-file', count: deleteFacts.value?.files ?? 0 },
   { value: 'blocklist', label: 'Blocklist', icon: 'i-lucide-circle-slash', count: blocklist.value?.length ?? 0 },
   { value: 'numbering', label: 'Numbering', icon: 'i-lucide-hash' },
 ]);
+const tab = useQueryChoice('tab', () => tabs.value.map((item) => item.value), 'episodes');
 </script>
 
 <template>
@@ -354,7 +360,7 @@ const tabs = computed(() => [
 
           <WorkNumberingPanel
             v-if="work && (tab === 'numbering' || isMovie)"
-            :work-id="workId"
+            :work-id="work.workId"
             :kind="work.kind"
             :numbering-scheme="work.numberingScheme"
             :units="data?.units ?? []"
@@ -381,14 +387,14 @@ const tabs = computed(() => [
       <WorkMonitoringModal
         v-if="work"
         v-model:open="editingMonitoring"
-        :work-id="workId"
+        :work-id="work.workId"
         :kind="work.kind"
         :seasons="seasons"
         :monitor-new-units="work.monitorNewUnits"
         :pending="pending"
         @season="toggleSeason"
       />
-      <WorkDeleteModal v-if="deleteFacts" v-model:open="deleting" :work-id="workId" :facts="deleteFacts" :back="crumbs[0]?.to ?? '/library'" />
+      <WorkDeleteModal v-if="deleteFacts && work" v-model:open="deleting" :work-id="work.workId" :facts="deleteFacts" :back="crumbs[0]?.to ?? '/library'" />
       <PrepareNowModal v-if="preparing && work" v-model:open="prepareOpen" :unit="preparing" :work-title="work.title" :keep-original="keepOriginal" />
     </template>
   </UDashboardPanel>

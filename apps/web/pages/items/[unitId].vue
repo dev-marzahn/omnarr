@@ -6,16 +6,16 @@
 -->
 <script setup lang="ts">
 import { api } from '@omnarr/backend/api';
-import type { Id } from '@omnarr/backend/dataModel';
 
 import { itemCrumbs } from '~/lib/breadcrumbs';
 import { copyText } from '~/lib/browser';
 import { jellyfinItemUrl } from '~/lib/jellyfin';
+import { routeId } from '~/lib/routeId';
 
 const route = useRoute();
 const toast = useToast();
-const unitId = computed(() => route.params.unitId as Id<'units'>);
-const { data, error, isLoading } = useQuery(api.api.units.timeline, () => ({ unitId: unitId.value }));
+const unitId = computed(() => routeId<'units'>(route.params.unitId));
+const { data, error, isLoading } = useQuery(api.api.units.timeline, () => (unitId.value ? { unitId: unitId.value } : 'skip'));
 const workKind = computed(() => data.value?.workKind);
 usePageWorkKind(workKind);
 watch(
@@ -108,7 +108,7 @@ const menu = computed(() => {
             <USkeleton class="h-10 w-full" />
             <USkeleton class="h-40 w-full" />
           </template>
-          <ItemContent v-else-if="data && workKind === 'series'" :timeline="data" :unit-id="unitId" />
+          <ItemContent v-else-if="data && workKind === 'series'" :timeline="data" :unit-id="data.unitId" />
         </PageBody>
       </div>
     </template>
