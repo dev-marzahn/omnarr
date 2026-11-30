@@ -135,7 +135,7 @@ function ensureProjectDir(): string {
 }
 
 /** The host ports this stack publishes, on 127.0.0.1; free ones, picked by up(). */
-export const ports = { web: 0, convex: 0, convexSite: 0, jellyfin: 0 };
+export const ports = { web: 0, convex: 0, convexSite: 0, jellyfin: 0, stream: 0 };
 const freePort = () =>
   new Promise<number>((resolve, reject) => {
     const server = createServer();
@@ -182,6 +182,7 @@ const composeEnv = (extra: Record<string, string> = {}): NodeJS.ProcessEnv => ({
   OMNARR_CONVEX_PORT: String(ports.convex),
   OMNARR_CONVEX_SITE_PORT: String(ports.convexSite),
   OMNARR_JELLYFIN_PORT: String(ports.jellyfin),
+  OMNARR_STREAM_PORT: String(ports.stream),
   OMNARR_DATA_DIR: 'e2e-data',
   OMNARR_SETUP_PASSWORD: secrets.setupPassword,
   E2E_INSTALL_DIR: ensureProjectDir(),
@@ -635,7 +636,7 @@ async function bringUp(options: UpOptions): Promise<Deployment> {
   // A key tests may not lower, or a value above its default, fails here rather than in the worker's log.
   limitsFrom(testLimits);
   dotEnv = { ...options.env };
-  for (const key of ['web', 'convex', 'convexSite', 'jellyfin'] as const) ports[key] = await freePort();
+  for (const key of ['web', 'convex', 'convexSite', 'jellyfin', 'stream'] as const) ports[key] = await freePort();
   const built = buildImages();
   if (built > 0) process.stderr.write(`STACK: images ${built.toFixed(1)} s\n`);
   timed('media', generateMedia);

@@ -1,20 +1,7 @@
-// The setup container: the worker image's `setup` command, run
-// as root before every other service on every `docker compose up`. In order:
-//
-//   1. checks       PUID and PGID, and every mount in `MOUNTS`
-//   2. secrets      backend-secrets' better_auth_secret, worker_token and (unless
-//                   OMNARR_SETUP_PASSWORD is set) setup_password; worker_token
-//                   copied to the worker's secrets volume. Each generated once.
-//   3. data         the /data tree's folders and the /definitions folder,
-//                   owned by PUID:PGID, mode 0775; never what is in them
-//   4. clients      setup-clients, unchanged
-//   5. owners       PUID:PGID for the worker's secrets and the clients' volumes;
-//                   backend-secrets (0600) and ./backups (0700) stay root's
-//
 // Each step logs `[setup] <step>: ok` or `[setup] <step> failed: <what>`, and
 // the first failure stops it. A line names a file, a variable or a rule, never
 // a value, except the setup password printed once, on the run that generates it.
-import { chmodSync, chownSync, copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, statSync } from 'node:fs';
+import { chmodSync, chownSync, existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 import { ensureSecret, runSetupClients } from './clients.ts';
@@ -23,6 +10,7 @@ import { ensureSecret, runSetupClients } from './clients.ts';
 export type Mounts = {
   backendSecrets: string;
   secrets: string;
+  streamSecrets: string;
   nzbgetConfig: string;
   qbittorrentConfig: string;
   gluetunAuth: string;
@@ -37,6 +25,7 @@ export type Mounts = {
 export const MOUNTS: Mounts = {
   backendSecrets: '/run/omnarr/backend-secrets',
   secrets: '/run/omnarr/secrets',
+  streamSecrets: '/run/omnarr/stream-secrets',
   nzbgetConfig: '/nzbget-config',
   qbittorrentConfig: '/qbittorrent-config',
   gluetunAuth: '/gluetun-auth',
@@ -74,6 +63,13 @@ function walk(path: string): string[] {
   return [path, ...readdirSync(path).flatMap((name) => walk(join(path, name)))];
 }
 
+function shareSecret(toDir: string, name: string, value: string): void {
+  const copy = join(toDir, name);
+  if (existsSync(copy) && readFileSync(copy, 'utf8') === value) return;
+  writeFileSync(copy, value, { mode: 0o600 });
+  chmodSync(copy, 0o600);
+}
+
 const wholeAboveZero = (text: string | undefined) => text !== undefined && /^\d+$/.test(text) && Number(text) > 0;
 
 export function runSetup(env: NodeJS.ProcessEnv, { mounts = MOUNTS, chown = chownSync, log }: SetupOptions): number {
@@ -98,13 +94,12 @@ export function runSetup(env: NodeJS.ProcessEnv, { mounts = MOUNTS, chown = chow
     path = mounts.backendSecrets;
     ensureSecret(mounts.backendSecrets, 'better_auth_secret');
     const workerToken = ensureSecret(mounts.backendSecrets, 'worker_token');
+    const streamSigningSecret = ensureSecret(mounts.backendSecrets, 'stream_signing_secret');
     const setupPassword = env.OMNARR_SETUP_PASSWORD ? undefined : ensureSecret(mounts.backendSecrets, 'setup_password');
     path = join(mounts.secrets, 'worker_token');
-    const copy = join(mounts.secrets, 'worker_token');
-    if (!existsSync(copy) || readFileSync(copy, 'utf8') !== workerToken.value) {
-      copyFileSync(join(mounts.backendSecrets, 'worker_token'), copy);
-      chmodSync(copy, 0o600);
-    }
+    shareSecret(mounts.secrets, 'worker_token', workerToken.value);
+    path = join(mounts.streamSecrets, 'stream_signing_secret');
+    shareSecret(mounts.streamSecrets, 'stream_signing_secret', streamSigningSecret.value);
     log('[setup] secrets: ok');
     if (setupPassword?.generated) log(`[setup] Setup password (needed once, to create the admin account): ${setupPassword.value}`);
 
@@ -129,7 +124,7 @@ export function runSetup(env: NodeJS.ProcessEnv, { mounts = MOUNTS, chown = chow
       path = dir;
       for (const entry of walk(dir)) chown(entry, uid, gid);
     }
-    for (const name of readdirSync(mounts.secrets)) chown((path = join(mounts.secrets, name)), uid, gid);
+    for (const dir of [mounts.secrets, mounts.streamSecrets]) for (const name of readdirSync(dir)) chown((path = join(dir, name)), uid, gid);
     path = mounts.backendSecrets;
     chown(mounts.backendSecrets, 0, 0);
     chmodSync(mounts.backendSecrets, 0o700);

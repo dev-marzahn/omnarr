@@ -139,6 +139,7 @@ import type * as sites_config from "../sites/config.js";
 import type * as sites_definitions from "../sites/definitions.js";
 import type * as sites_lease from "../sites/lease.js";
 import type * as sites_siteInput from "../sites/siteInput.js";
+import type * as stream_sign from "../stream/sign.js";
 import type * as updates from "../updates.js";
 import type * as viewers_accounts from "../viewers/accounts.js";
 
@@ -280,6 +281,7 @@ declare const fullApi: ApiFromModules<{
   "sites/definitions": typeof sites_definitions;
   "sites/lease": typeof sites_lease;
   "sites/siteInput": typeof sites_siteInput;
+  "stream/sign": typeof stream_sign;
   updates: typeof updates;
   "viewers/accounts": typeof viewers_accounts;
 }>;

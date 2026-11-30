@@ -5,7 +5,7 @@ import { describe, expect, test } from 'vite-plus/test';
 
 import { desiredVariables, diff, MANAGED } from '../../image/variables.ts';
 
-const files = { workerToken: 'wt-file', betterAuthSecret: 'bas-file', setupPassword: 'generated-setup-pw' };
+const files = { workerToken: 'wt-file', betterAuthSecret: 'bas-file', streamSigningSecret: 'sss-file', setupPassword: 'generated-setup-pw' };
 const sha = (text: string) => createHash('sha256').update(text).digest('hex');
 
 describe('desiredVariables', () => {
@@ -14,6 +14,7 @@ describe('desiredVariables', () => {
       set: {
         WORKER_TOKEN: 'wt-file',
         BETTER_AUTH_SECRET: 'bas-file',
+        STREAM_SIGNING_SECRET: 'sss-file',
         WEB_PORT: '3000',
         SETUP_PASSWORD_HASH: sha('generated-setup-pw'),
         UPDATE_CHECK: 'on',
@@ -22,17 +23,38 @@ describe('desiredVariables', () => {
     });
   });
 
-  test('the three platform URLs set: SITE_URL is the web URL', () => {
-    const { set, errors } = desiredVariables(
-      {
-        OMNARR_WEB_URL: 'https://omnarr.example.net',
-        OMNARR_CONVEX_URL: 'https://api.omnarr.example.net',
-        OMNARR_CONVEX_SITE_URL: 'https://auth.omnarr.example.net/',
-      },
-      files,
-    );
+  const PUBLIC_URLS = {
+    OMNARR_WEB_URL: 'https://omnarr.example.net',
+    OMNARR_CONVEX_URL: 'https://api.omnarr.example.net',
+    OMNARR_CONVEX_SITE_URL: 'https://auth.omnarr.example.net/',
+    OMNARR_STREAM_URL: 'https://stream.omnarr.example.net',
+  };
+
+  test('the platform URLs and the stream URL set: SITE_URL is the web URL, STREAM_URL the stream URL', () => {
+    const { set, errors } = desiredVariables(PUBLIC_URLS, files);
     expect(errors).toEqual([]);
     expect(set.SITE_URL).toBe('https://omnarr.example.net');
+    expect(set.STREAM_URL).toBe('https://stream.omnarr.example.net');
+  });
+
+  test('a web URL without a stream URL, as an install from before the stream service: it starts, with no STREAM_URL', () => {
+    const { set, errors } = desiredVariables({ ...PUBLIC_URLS, OMNARR_STREAM_URL: '' }, files);
+    expect(errors).toEqual([]);
+    expect(set.SITE_URL).toBe('https://omnarr.example.net');
+    expect(set).not.toHaveProperty('STREAM_URL');
+  });
+
+  test('a stream URL a page on the web URL cannot call is refused', () => {
+    expect(desiredVariables({ ...PUBLIC_URLS, OMNARR_STREAM_URL: 'http://stream.omnarr.example.net' }, files).errors).toEqual([
+      'OMNARR_STREAM_URL must use the scheme of OMNARR_WEB_URL',
+    ]);
+  });
+
+  test('a stream URL set on its own: STREAM_URL is its origin', () => {
+    const { set, errors } = desiredVariables({ OMNARR_STREAM_URL: 'https://stream.omnarr.example.net/' }, files);
+    expect(errors).toEqual([]);
+    expect(set.STREAM_URL).toBe('https://stream.omnarr.example.net');
+    expect(desiredVariables({ OMNARR_STREAM_URL: '' }, files).set).not.toHaveProperty('STREAM_URL');
   });
 
   test('a set setup password wins over the generated file', () => {
@@ -65,14 +87,28 @@ describe('desiredVariables', () => {
 
   test.each([
     [
-      { OMNARR_WEB_URL: 'https://a.example.net', OMNARR_CONVEX_URL: 'ftp://b.example.net', OMNARR_CONVEX_SITE_URL: 'https://c.example.net' },
+      {
+        OMNARR_WEB_URL: 'https://a.example.net',
+        OMNARR_CONVEX_URL: 'ftp://b.example.net',
+        OMNARR_CONVEX_SITE_URL: 'https://c.example.net',
+        OMNARR_STREAM_URL: 'https://s.example.net',
+      },
       'OMNARR_CONVEX_URL is not an http(s) URL without a path',
     ],
     [{ OMNARR_JELLYFIN_URL: 'https://jf.example.net/jellyfin' }, 'OMNARR_JELLYFIN_URL is not an http(s) URL without a path'],
     [{ OMNARR_JELLYFIN_URL: 'not a url' }, 'OMNARR_JELLYFIN_URL is not an http(s) URL without a path'],
-    [{ OMNARR_WEB_URL: 'https://a.example.net' }, 'OMNARR_WEB_URL, OMNARR_CONVEX_URL and OMNARR_CONVEX_SITE_URL must be set together'],
+    [{ OMNARR_STREAM_URL: 'https://stream.example.net/stream' }, 'OMNARR_STREAM_URL is not an http(s) URL without a path'],
     [
-      { OMNARR_WEB_URL: 'https://a.example.net', OMNARR_CONVEX_URL: 'http://b.example.net', OMNARR_CONVEX_SITE_URL: 'https://c.example.net' },
+      { OMNARR_WEB_URL: 'https://a.example.net', OMNARR_STREAM_URL: 'https://s.example.net' },
+      'OMNARR_WEB_URL, OMNARR_CONVEX_URL and OMNARR_CONVEX_SITE_URL must be set together',
+    ],
+    [
+      {
+        OMNARR_WEB_URL: 'https://a.example.net',
+        OMNARR_CONVEX_URL: 'http://b.example.net',
+        OMNARR_CONVEX_SITE_URL: 'https://c.example.net',
+        OMNARR_STREAM_URL: 'https://s.example.net',
+      },
       'OMNARR_WEB_URL, OMNARR_CONVEX_URL and OMNARR_CONVEX_SITE_URL must use the same scheme',
     ],
     [{ OMNARR_WEB_PORT: '0' }, 'OMNARR_WEB_PORT is not a port from 1 to 65535'],
@@ -88,7 +124,11 @@ describe('desiredVariables', () => {
   test('a missing secrets file is named, and nothing is set', () => {
     expect(desiredVariables({}, { betterAuthSecret: 'x' })).toEqual({
       set: {},
-      errors: ['backend-secrets/worker_token is missing', 'backend-secrets/setup_password is missing and OMNARR_SETUP_PASSWORD is unset'],
+      errors: [
+        'backend-secrets/worker_token is missing',
+        'backend-secrets/stream_signing_secret is missing',
+        'backend-secrets/setup_password is missing and OMNARR_SETUP_PASSWORD is unset',
+      ],
     });
   });
 });

@@ -22,9 +22,10 @@ Every setting is optional. Save the release's `env.example` in the install folde
 | Variable | Default | What it does |
 | --- | --- | --- |
 | `OMNARR_WEB_URL`, `OMNARR_CONVEX_URL`, `OMNARR_CONVEX_SITE_URL` | unset | The public URLs, behind your HTTPS proxy. Set all three or none. |
-| `OMNARR_WEB_PORT`, `OMNARR_CONVEX_PORT`, `OMNARR_CONVEX_SITE_PORT`, `OMNARR_JELLYFIN_PORT` | 3000, 3210, 3211, 8096 | The published ports. |
+| `OMNARR_WEB_PORT`, `OMNARR_CONVEX_PORT`, `OMNARR_CONVEX_SITE_PORT`, `OMNARR_JELLYFIN_PORT`, `OMNARR_STREAM_PORT` | 3000, 3210, 3211, 8096, 3212 | The published ports. |
 | `OMNARR_JELLYFIN_URL` | unset | Jellyfin as your devices reach it, for "Open in Jellyfin". |
-| `OMNARR_BIND_ADDRESS` | `0.0.0.0` | Where the web, Convex and Jellyfin ports listen; `127.0.0.1` behind a proxy on the same host. |
+| `OMNARR_STREAM_URL` | unset | The stream service as browsers reach it, for the web Player, with the scheme of `OMNARR_WEB_URL`. Unset without a web URL, the browser uses its own address on the stream port; unset with one, the web Player isn't set up. |
+| `OMNARR_BIND_ADDRESS` | `0.0.0.0` | Where the web, Convex, Jellyfin and stream ports listen; `127.0.0.1` behind a proxy on the same host. |
 | `OMNARR_PEER_PORT` | 6881 | qBittorrent's peer port (direct layout). |
 | `OMNARR_SETUP_PASSWORD` | unset: generated | The setup password first run asks for. |
 | `OMNARR_DATA_DIR` | `./data` | The media folder: a host path, absolute or relative to the install folder, never a Docker volume name. |
@@ -53,12 +54,15 @@ docker compose up -d --force-recreate gluetun qbittorrent
 
 omnarr supports a public URL only behind your own HTTPS reverse proxy. The platform doesn't obtain certificates.
 
-1. Set all three platform URLs, all `https`. An https page can't open `ws://` or call `http://`.
+1. Set all three platform URLs and `OMNARR_STREAM_URL`, all `https`. An https page can't open `ws://` or call `http://`. With a web URL set and no stream URL, everything works except the web Player, which says it isn't set up.
 2. Forward WebSocket upgrades (`Upgrade`, `Connection`) on the Convex URL, with no idle timeout under 60 seconds.
 3. Pass the `Authorization`, `Better-Auth-Cookie` and `Set-Better-Auth-Cookie` headers unchanged, and don't add your own CORS headers on the auth URL.
 4. With the proxy on the same host, set `OMNARR_BIND_ADDRESS=127.0.0.1`, so the bare ports aren't on your LAN. With a web URL set, sign-in works only at that URL.
 5. Get the setup password before the first sign-in (see [First start](#first-start)).
 6. Jellyfin's remote access stays on. To reach Jellyfin from outside, give it its own proxy route and set `OMNARR_JELLYFIN_URL`. Add that route only after first run shows "Setup complete": until then Jellyfin's own start-up wizard is open.
+7. The web Player plays from the stream service. Give it its own proxy route to the stream port, pass the `Range` header through, and don't buffer or cache its answers. Allow it a read timeout of 30 minutes: the first request for a subtitle inside a large file waits while the service extracts it, which can take minutes, and a shorter timeout, such as nginx's default of 60 seconds, ends it with a 504.
+
+**The stream service** serves a library file, or a subtitle as WebVTT, only for a signed link the backend hands a signed-in viewer. A link lasts 6 hours and reaches nothing outside `library/` in the media folder. The service mounts the media folder read-only, runs as `PUID:PGID`, and holds only its signing key, which `setup` creates on the first `up` that has it.
 
 Without a web URL, omnarr accepts sign-in from any address on the web port, which is right for a LAN.
 
@@ -88,6 +92,8 @@ Then:
 
 On Coolify from the `release` branch, redeploy instead of steps 2 and 3.
 
+**Upgrading to the release with the web Player, behind a proxy:** the install starts as before, and Jellyfin keeps working, but the web Player says it isn't set up until you add the stream service's proxy route ([Remote access](#remote-access), step 7) and `OMNARR_STREAM_URL=https://<its host>` to `.env`, then run `docker compose up -d`. An install without `OMNARR_WEB_URL` needs nothing: the browser reaches the stream port, 3212, directly.
+
 The web app is unreachable until the backend has applied the release; there is no maintenance page. Any v1.x release upgrades to the latest. The files' pins are the tested set: you may pin other versions, at your own risk. A downgrade is a restore of the backup taken before the upgrade.
 
 ## Backups
@@ -96,7 +102,8 @@ The web app is unreachable until the backend has applied the release; there is n
 | --- | --- | --- | --- |
 | Compose files and `.env` | the install folder | yes | The pins and your settings. |
 | Convex data | `omnarr_convex-data` | yes | The library, settings, accounts and the backend's credentials. |
-| Backend secrets | `omnarr_backend-secrets` | yes, always with the Convex data | They encrypt Better Auth's keys, and hold the worker token and the generated setup password. |
+| Backend secrets | `omnarr_backend-secrets` | yes, always with the Convex data | They encrypt Better Auth's keys, and hold the worker token, the stream signing key and the generated setup password. |
+| Stream secret | `omnarr_stream-secrets` | no | `setup` copies the signing key there from the backend secrets on every `up`. |
 | Client secrets | `omnarr_secrets` | yes | They must match the clients' config files. |
 | NZBGet, qBittorrent config | `omnarr_nzbget-config`, `omnarr_qbittorrent-config` | yes | qBittorrent's resume data for seeding torrents. |
 | Gluetun | `omnarr_gluetun-data`, `omnarr_gluetun-auth` | optional | The forwarded port and the server list. |

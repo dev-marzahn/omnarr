@@ -17,6 +17,7 @@
 //   - the VPN layout: gluetun and qBittorrent recreated together, and
 //     qBittorrent answers through gluetun again
 import { SetupStep, type SetupStepState } from '@omnarr/contracts';
+import { signStreamToken, STREAM_TOKEN_LIFETIME_MS, streamPath } from '@omnarr/contracts/stream';
 import { makeFunctionReference } from 'convex/server';
 import { afterAll, beforeAll, describe, expect, test } from 'vite-plus/test';
 
@@ -69,7 +70,7 @@ const ps = (): PsRow[] =>
     .split('\n')
     .filter(Boolean)
     .map((line) => JSON.parse(line) as PsRow);
-const LONG_RUNNING = ['backend', 'web', 'nzbget', 'qbittorrent', 'jellyfin'];
+const LONG_RUNNING = ['backend', 'web', 'stream', 'nzbget', 'qbittorrent', 'jellyfin'];
 const containerIds = () =>
   Object.fromEntries(
     ps()
@@ -158,13 +159,35 @@ describe('a fresh install', () => {
     expect(compose(['exec', '-T', 'backend', 'cat', '/convex/data/credentials/instance_secret']).trim()).toMatch(/^[0-9a-f]{64}$/);
   });
 
-  test("only the backend, Jellyfin and web ports are published (the e2e keeps qBittorrent's peer port internal)", () => {
+  test("only the backend, Jellyfin, stream and web ports are published (the e2e keeps qBittorrent's peer port internal)", () => {
     const published = ps()
       .flatMap((row) => (row.Publishers ?? []).filter((p) => p.PublishedPort > 0).map((p) => `${row.Service}:${p.TargetPort}`))
       .sort();
-    expect([...new Set(published)]).toEqual(['backend:3210', 'backend:3211', 'jellyfin:8096', 'web:3000']);
+    expect([...new Set(published)]).toEqual(['backend:3210', 'backend:3211', 'jellyfin:8096', 'stream:3212', 'web:3000']);
     expect(ports.web).toBeGreaterThan(0);
   });
+
+  test('the stream service refuses an unsigned or expired URL and serves a signed one in ranges, read-only', async () => {
+    expect(ps().find((row) => row.Service === 'stream')?.Health).toBe('healthy');
+    setupRun(['sh', '-c', 'mkdir -p /data/library/movies && head -c 1000 /dev/zero > /data/library/movies/stream-check.mkv']);
+    const secret = setupRun(['cat', '/run/omnarr/stream-secrets/stream_signing_secret']).trim();
+    expect(secret).toMatch(/^[A-Za-z0-9_-]{43}$/);
+    const stream = `http://127.0.0.1:${ports.stream}`;
+    const target = { viewerId: 'e2e', path: '/data/library/movies/stream-check.mkv', kind: 'file' } as const;
+    const signed = await signStreamToken({ ...target, exp: Date.now() + STREAM_TOKEN_LIFETIME_MS }, secret);
+    const expired = await signStreamToken({ ...target, exp: Date.now() - 1 }, secret);
+
+    expect((await fetch(`${stream}${streamPath('file', 'unsigned')}`)).status).toBe(403);
+    expect((await fetch(`${stream}${streamPath('file', expired)}`)).status).toBe(403);
+    const part = await fetch(`${stream}${streamPath('file', signed)}`, { headers: { Range: 'bytes=0-99' } });
+    expect(part.status).toBe(206);
+    expect(part.headers.get('content-range')).toBe('bytes 0-99/1000');
+    expect((await part.arrayBuffer()).byteLength).toBe(100);
+    expect(compose(['exec', '-T', 'stream', 'sh', '-c', 'touch /data/library/x 2>&1 || echo refused'])).toContain('refused');
+    expect(compose(['exec', '-T', 'stream', 'id', '-u']).trim()).toBe('1000');
+  });
+
+  afterAll(() => setupRun(['rm', '-f', '/data/library/movies/stream-check.mkv']));
 
   test('a second `up` runs setup again, changes no secret, prints no setup password and recreates nothing', () => {
     const ids = containerIds();
@@ -292,7 +315,7 @@ describe('CORS and the .env re-apply', () => {
     expect(await corsFor(lan(ports.web + 1))).toBeNull();
   });
 
-  test('the three URLs and the update switch in .env: the backend is recreated, the origin check is exact, and the page carries the URLs', async () => {
+  test('the three URLs and the update switch in .env, no stream URL as on a proxied install from before it: the backend is recreated and healthy, the origin check is exact, and the page carries the URLs', async () => {
     const before = containerIds();
     setEnv({
       OMNARR_WEB_URL: 'https://omnarr.example.net',
@@ -311,6 +334,7 @@ describe('CORS and the .env re-apply', () => {
     // The pre-push hook carried the switch and the web URL to the deployment.
     expect(deploymentVariable(d.env, 'UPDATE_CHECK')).toBe('off');
     expect(deploymentVariable(d.env, 'SITE_URL')).toBe('https://omnarr.example.net');
+    expect(deploymentVariable(d.env, 'STREAM_URL')).toBe('');
     // The web container read the URLs at its start, the same image as before.
     // `--wait` waits only for its container to run: the Node server may not listen yet.
     const page = await waitFor('the web app to answer', async () => (await fetch(d.webUrl)).text(), 60_000, 500);
@@ -331,7 +355,7 @@ describe('CORS and the .env re-apply', () => {
       expect(ps().find((row) => row.Service === 'backend')?.Health).not.toBe('healthy');
       for (const secret of planted) expect(logs('backend')).not.toContain(secret);
     } finally {
-      setEnv({ OMNARR_WEB_URL: '', OMNARR_CONVEX_URL: '', OMNARR_CONVEX_SITE_URL: '', OMNARR_UPDATE_CHECK: '' });
+      setEnv({ OMNARR_WEB_URL: '', OMNARR_CONVEX_URL: '', OMNARR_CONVEX_SITE_URL: '', OMNARR_STREAM_URL: '', OMNARR_UPDATE_CHECK: '' });
       compose(['up', '-d', '--wait']);
     }
     expect(await corsFor(lan(ports.web))).toBe(lan(ports.web));
