@@ -29,6 +29,7 @@ const LINKS_EXPIRE_IN_MS = 6 * 60 * 60 * 1000;
 
 const dto = (fileUrl: string): PlayDto => ({
   fileUrl,
+  sources: [{ url: fileUrl, format: null }],
   subtitles: [],
   linksExpireInMs: LINKS_EXPIRE_IN_MS,
   durationSeconds: 3600,

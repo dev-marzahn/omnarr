@@ -162,7 +162,8 @@ describe('play', () => {
     await mara.as.mutation(api.api.player.savePosition, { unitId: pilot, seconds: 120 });
     const result = await mara.as.mutation(api.api.player.play, { unitId: pilot });
     if (!('play' in result)) throw new Error(`refused: ${result.error}`);
-    const { fileUrl, subtitles, ...rest } = result.play;
+    const { fileUrl, sources, subtitles, ...rest } = result.play;
+    expect(sources).toEqual([{ url: fileUrl, format: { container: 'matroska', heightClass: 1080, video: { codec: 'h264', bitDepth: 8, hdr: 'sdr' } } }]);
     expect(rest).toEqual({ linksExpireInMs: STREAM_TOKEN_LIFETIME_MS, durationSeconds: DURATION_SECONDS, resumeSeconds: 120, watched: false });
 
     const claimsOf = (url: string) => verifyStreamToken(url.split('/').pop()!, SECRET, Date.now());

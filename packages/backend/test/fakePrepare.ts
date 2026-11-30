@@ -4,6 +4,7 @@
 // functions only, as the real one would.
 import {
   type FailureCode,
+  type FileVersionKind,
   type LeasedJob,
   libraryFileName,
   type PreparePayload,
@@ -123,7 +124,7 @@ export type SeedFile = {
   keepsName?: boolean;
   /** The release title the file came from; none for a scanned file. */
   release?: string | null;
-  kind?: Doc<'fileVersions'>['kind'];
+  kind?: FileVersionKind;
   fits?: boolean;
   /** A `visible` Publication per version (a published primary); off for originals. */
   published?: boolean;

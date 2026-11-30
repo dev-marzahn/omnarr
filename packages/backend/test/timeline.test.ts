@@ -200,7 +200,7 @@ describe('the Files section', () => {
     const target = targetForDevices(DEFAULT_DEVICES);
     await h.admin.mutation(api.api.playback.update, {
       libraryId: h.libraries.series,
-      draft: { mode: 'custom', target: { ...target, containers: ['mp4', 'mkv'] }, keepOriginal: true },
+      draft: { mode: 'custom', target: { ...target, containers: ['mp4', 'mkv'] }, keepOriginal: true, rungs: [] },
     });
     await h.settle();
     const w = await prepareWorker(h.t);

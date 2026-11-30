@@ -126,7 +126,7 @@ describe('seed 0003_playback_profile_defaults', () => {
     const t = setup();
     const { series } = await seedLibraries(t);
     const profileId = await t.run(async (ctx) => (await ctx.db.get(series))!.playbackProfileId);
-    await t.run((ctx) => applyDraft(ctx, profileId, { mode: 'devices', devices: ['jellyfinFireTv'], keepOriginal: false }));
+    await t.run((ctx) => applyDraft(ctx, profileId, { mode: 'devices', devices: ['jellyfinFireTv'], keepOriginal: false, rungs: [] }));
     const before = await t.run((ctx) => ctx.db.query('playbackProfiles').collect());
     await t.run((ctx) => seed0003.apply(ctx));
     expect(await t.run((ctx) => ctx.db.query('playbackProfiles').collect())).toEqual(before);

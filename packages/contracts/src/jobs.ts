@@ -8,6 +8,7 @@ import { FailureCode } from './failures.ts';
 import { IndexerFailure, IndexerPage, IndexerRequest, IndexerTestResult } from './indexer.ts';
 import { OmnarrBrandingClaim, JellyfinLibraryItem, JellyfinLocale, SetupMode, SetupStepState } from './jellyfin.ts';
 import { ClientKind } from './kinds.ts';
+import { RungHeight } from './ladder.ts';
 import { NamedUnit, NamingContext, Sidecar } from './naming.ts';
 import { PlanStep, ProbeSummary, TargetFormat } from './playback.ts';
 import { LanguageCode } from './release.ts';
@@ -143,6 +144,16 @@ export const PrepareResult = z.discriminatedUnion('noChange', [
   z.object({ class: z.literal('prepare'), noChange: z.literal(true) }),
 ]);
 export type PrepareResult = z.infer<typeof PrepareResult>;
+
+export const RungPayload = PreparePayload.pick({ renditionId: true, sourceFileId: true, sourcePath: true, sourceInode: true, target: true })
+  .extend({ class: z.literal('rung'), height: RungHeight, outputPath: z.string() })
+  .strict();
+export type RungPayload = z.infer<typeof RungPayload>;
+
+export const RungResult = z
+  .object({ class: z.literal('rung'), outputPath: z.string(), sizeBytes: z.number(), inode: z.string(), probe: ProbeSummary })
+  .strict();
+export type RungResult = z.infer<typeof RungResult>;
 
 export const PublishPayload = z.object({
   class: z.literal('publish'),
@@ -289,6 +300,7 @@ export const JobPayload = z.discriminatedUnion('class', [
   DownloadSubmitPayload,
   ImportPayload,
   PreparePayload,
+  RungPayload,
   PublishPayload,
   MaintenancePayload,
   IndexerJobPayload,
@@ -373,6 +385,7 @@ export const JobResult = z.discriminatedUnion('class', [
   z.object({ class: z.literal('download.submit'), clientRef: z.string() }),
   z.object({ class: z.literal('import'), files: z.array(ImportedFile) }),
   PrepareResult,
+  RungResult,
   z.object({
     class: z.literal('publish'),
     targetItemRefs: z.record(zid('publications'), z.string()),

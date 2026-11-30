@@ -1,4 +1,4 @@
-import { languageName, type LanguageCode, type PlayResult, type PlaySubtitle } from '@omnarr/contracts';
+import { heightClass, languageName, type LanguageCode, type PlayResult, type PlaySourceFormat, type PlaySubtitle, type ProbeSummary } from '@omnarr/contracts';
 import type { StreamTarget } from '@omnarr/contracts/stream';
 
 import type { Doc, Id } from '../_generated/dataModel';
@@ -16,6 +16,19 @@ const labelOf = ({ language, forced, hearingImpaired }: TrackTraits): string =>
 
 const knownLanguage = (language: LanguageCode | 'und' | undefined): { language?: LanguageCode } =>
   language === undefined || language === 'und' || language === 'multi' ? {} : { language };
+
+function sourceFormatOf(probe: ProbeSummary | undefined): PlaySourceFormat | null {
+  const video = probe?.streams.find((stream) => stream.kind === 'video');
+  if (!probe || !video) return null;
+  const audio = probe.streams.find((stream) => stream.kind === 'audio');
+  return {
+    container: probe.container,
+    heightClass: heightClass(video),
+    ...(probe.bitRateKbps === undefined ? {} : { bitRateKbps: probe.bitRateKbps }),
+    video: { codec: video.codec, ...(video.profile === undefined ? {} : { profile: video.profile }), bitDepth: video.bitDepth, hdr: video.hdr },
+    ...(audio && { audio: { codec: audio.codec, channels: audio.channels } }),
+  };
+}
 
 function subtitleTracksOf(file: Doc<'files'>, viewerId: string): SubtitleTrack[] {
   const embedded = (file.probe?.streams ?? []).flatMap((stream) =>
@@ -53,5 +66,6 @@ export async function playInfo(ctx: QueryCtx, viewerId: string, unitId: Id<'unit
   ]);
   const durationSeconds = durationSecondsOf(file);
   const { watched, resumeSeconds } = unitWatch(await watchStateOf(ctx, viewerId, unitId), durationSeconds);
-  return { play: { fileUrl, subtitles, linksExpireInMs: expiresAt - now, durationSeconds, resumeSeconds, watched } };
+  const sources = [{ url: fileUrl, format: sourceFormatOf(file.probe) }];
+  return { play: { fileUrl, sources, subtitles, linksExpireInMs: expiresAt - now, durationSeconds, resumeSeconds, watched } };
 }

@@ -7,13 +7,19 @@ const PLAYABLE_STATES: ReadonlySet<UnitState> = new Set(['preparing', 'ready', '
 
 export const isPlayable = (unit: Pick<Doc<'units'>, 'derivedState'>): boolean => PLAYABLE_STATES.has(unit.derivedState);
 
-export async function primaryFileOf(ctx: QueryCtx, unitId: Id<'units'>): Promise<Doc<'files'> | null> {
+export type LibraryVersion = Exclude<Doc<'fileVersions'>, { kind: 'rung' }>;
+
+export async function libraryVersionsOf(ctx: QueryCtx, unitId: Id<'units'>): Promise<LibraryVersion[]> {
   const versions = await ctx.db
     .query('fileVersions')
     .withIndex('by_unit', (q) => q.eq('unitId', unitId))
-    .order('desc')
     .collect();
-  for (const version of versions) {
+  return versions.filter((version): version is LibraryVersion => version.kind !== 'rung');
+}
+
+export async function primaryFileOf(ctx: QueryCtx, unitId: Id<'units'>): Promise<Doc<'files'> | null> {
+  const newestFirst = (await libraryVersionsOf(ctx, unitId)).reverse();
+  for (const version of newestFirst) {
     if (version.kind !== 'primary') continue;
     const file = await ctx.db.get(version.fileId);
     if (file && file.missingSince === undefined) return file;

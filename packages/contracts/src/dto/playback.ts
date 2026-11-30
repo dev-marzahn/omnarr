@@ -5,6 +5,7 @@ import { zid } from 'convex-helpers/server/zod4';
 import { z } from 'zod';
 
 import { DeviceId } from '../devices.ts';
+import { RungHeight } from '../ladder.ts';
 import { Comparison, TargetFormat } from '../playback.ts';
 import { LibraryKind } from './library.ts';
 
@@ -39,6 +40,7 @@ export const PlaybackProfileDetail = z
     /** The cap the ticked devices give, for the field's placeholder. */
     derivedMaxHeight: z.number().nullable(),
     keepOriginal: z.boolean(),
+    rungs: z.array(RungHeight),
     deviceTableVersion: z.number(),
     devicesAvailable: z.array(DeviceCard),
   })
@@ -53,9 +55,10 @@ export const PlaybackDraft = z.discriminatedUnion('mode', [
       devices: z.array(DeviceId).min(1),
       maxHeightOverride: z.number().nullable().optional(),
       keepOriginal: z.boolean(),
+      rungs: z.array(RungHeight),
     })
     .strict(),
-  z.object({ mode: z.literal('custom'), target: TargetFormat, keepOriginal: z.boolean() }).strict(),
+  z.object({ mode: z.literal('custom'), target: TargetFormat, keepOriginal: z.boolean(), rungs: z.array(RungHeight) }).strict(),
 ]);
 export type PlaybackDraft = z.infer<typeof PlaybackDraft>;
 
@@ -75,6 +78,7 @@ export const ChangePreview = z
     nowFit: z.number(),
     /** More than `previewChangeLimit` versions: the counts are a lower bound ("4,000+"). */
     truncated: z.boolean(),
+    rungs: z.object({ prepare: z.number(), prepareUnsized: z.number(), delete: z.number(), addBytes: z.number(), freeBytes: z.number() }).strict(),
   })
   .strict();
 export type ChangePreview = z.infer<typeof ChangePreview>;

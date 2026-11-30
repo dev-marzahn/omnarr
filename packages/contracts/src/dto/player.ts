@@ -1,6 +1,7 @@
 import { zid } from 'convex-helpers/server/zod4';
 import { z } from 'zod';
 
+import { AudioStream, ProbeContainer, VideoStream } from '../playback.ts';
 import { LanguageCode } from '../release.ts';
 import { LibraryKind, UnitKind, WorkKind } from './library.ts';
 
@@ -95,9 +96,24 @@ export const PlaySubtitle = z
   .strict();
 export type PlaySubtitle = z.infer<typeof PlaySubtitle>;
 
+export const PlaySourceFormat = z
+  .object({
+    container: ProbeContainer,
+    heightClass: z.number(),
+    bitRateKbps: z.number().optional(),
+    video: VideoStream.pick({ codec: true, profile: true, bitDepth: true, hdr: true }).strict(),
+    audio: AudioStream.pick({ codec: true, channels: true }).strict().optional(),
+  })
+  .strict();
+export type PlaySourceFormat = z.infer<typeof PlaySourceFormat>;
+
+export const PlaySource = z.object({ url: z.string(), format: PlaySourceFormat.nullable() }).strict();
+export type PlaySource = z.infer<typeof PlaySource>;
+
 export const PlayDto = z
   .object({
     fileUrl: z.string(),
+    sources: z.array(PlaySource).min(1),
     subtitles: z.array(PlaySubtitle),
     linksExpireInMs: z.number().positive(),
     durationSeconds: z.number().nullable(),

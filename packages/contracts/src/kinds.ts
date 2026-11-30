@@ -3,7 +3,7 @@
 // import the DTOs (for the indexer job class), so they can't live in jobs.ts.
 import { z } from 'zod';
 
-export const JOB_CLASSES = ['download.submit', 'import', 'prepare', 'publish', 'maintenance', 'indexer'] as const;
+export const JOB_CLASSES = ['download.submit', 'import', 'prepare', 'rung', 'publish', 'maintenance', 'indexer'] as const;
 export const JobClass = z.enum(JOB_CLASSES);
 export type JobClass = z.infer<typeof JobClass>;
 

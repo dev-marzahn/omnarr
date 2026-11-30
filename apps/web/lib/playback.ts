@@ -144,12 +144,13 @@ export function toggleDevice(devices: readonly DeviceId[], device: DeviceId, on:
 
 /** What the page edits, from the stored profile. */
 export function draftOf(detail: PlaybackProfileDetail): PlaybackDraft {
-  if (detail.mode === 'custom') return { mode: 'custom', target: detail.target, keepOriginal: detail.keepOriginal };
+  const shared = { keepOriginal: detail.keepOriginal, rungs: [...detail.rungs] };
+  if (detail.mode === 'custom') return { mode: 'custom', target: detail.target, ...shared };
   return {
     mode: 'devices',
     devices: [...detail.devices],
     ...(detail.maxHeightOverride === undefined ? {} : { maxHeightOverride: detail.maxHeightOverride }),
-    keepOriginal: detail.keepOriginal,
+    ...shared,
   };
 }
 
@@ -162,6 +163,7 @@ export const editDirectly = (draft: PlaybackDraft): PlaybackDraft => ({
   mode: 'custom',
   target: JSON.parse(JSON.stringify(draftTarget(draft))) as TargetFormat,
   keepOriginal: draft.keepOriginal,
+  rungs: [...draft.rungs],
 });
 
 /** "Reset to devices": back to the stored devices and cap, which custom mode keeps. */
@@ -170,6 +172,7 @@ export const resetToDevices = (draft: PlaybackDraft, detail: PlaybackProfileDeta
   devices: [...detail.devices],
   ...(detail.maxHeightOverride === undefined ? {} : { maxHeightOverride: detail.maxHeightOverride }),
   keepOriginal: draft.keepOriginal,
+  rungs: [...draft.rungs],
 });
 
 /** Deep equality for the plain objects a target is made of, ignoring key order. */

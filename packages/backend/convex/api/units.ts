@@ -7,6 +7,7 @@ import {
   type CandidateUnit,
   compare,
   type FileRow,
+  type FileVersionKind,
   GrabCandidateRequest,
   GrabCandidateResponse,
   type IssueRow,
@@ -39,7 +40,7 @@ import { recomputeUnits } from '../lib/derivedState';
 import { adminMutation, adminQuery } from '../lib/functions';
 import { mightBeThisEpisode as mightBe } from '../library/misread';
 import { fileNameOf } from '../library/naming';
-import { primaryFileOf } from '../library/primary';
+import { libraryVersionsOf, primaryFileOf } from '../library/primary';
 import { downloadOf, isSeeding, preparationOf, seedingOf } from '../library/read';
 import { stillUrlOf, workImages } from '../metadata/images';
 import { blocklistEntryFor } from '../pipeline/blocklist';
@@ -208,15 +209,12 @@ async function searchOf(ctx: QueryCtx, attempt: Doc<'searchAttempts'>, unitId: I
 }
 
 /** Primary first, then a staged output, then a kept original. */
-const KIND_ORDER: Record<Doc<'fileVersions'>['kind'], number> = { primary: 0, staged: 1, original: 2, alternate: 3 };
+const KIND_ORDER: Record<FileVersionKind, number> = { primary: 0, staged: 1, original: 2, alternate: 3 };
 
 /** The Files section: the Unit's file versions, each with the steps `compare` gives against the library's target. */
 export async function filesOf(ctx: QueryCtx, unit: Doc<'units'>, work: Doc<'works'>): Promise<FileRow[]> {
   const target = await targetOf(ctx, work.libraryId);
-  const versions = await ctx.db
-    .query('fileVersions')
-    .withIndex('by_unit', (q) => q.eq('unitId', unit._id))
-    .collect();
+  const versions = await libraryVersionsOf(ctx, unit._id);
   versions.sort((a, b) => KIND_ORDER[a.kind] - KIND_ORDER[b.kind]);
   const rows: FileRow[] = [];
   for (const version of versions) {

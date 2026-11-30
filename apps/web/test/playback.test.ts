@@ -108,6 +108,7 @@ describe('the save dialog', () => {
     scannedOnDemand: 2,
     nowFit: 0,
     truncated: false,
+    rungs: { prepare: 0, prepareUnsized: 0, delete: 0, addBytes: 0, freeBytes: 0 },
     ...overrides,
   });
 
@@ -211,46 +212,49 @@ describe('the draft', () => {
       target: targetForDevices(['chrome', 'jellyfinAndroid']),
       derivedMaxHeight: 1080,
       keepOriginal: false,
+      rungs: [],
       deviceTableVersion: 1,
       devicesAvailable: [],
       ...overrides,
     }) as PlaybackProfileDetail;
 
   test('from the stored profile, in either mode', () => {
-    expect(draftOf(detail())).toEqual({ mode: 'devices', devices: ['chrome', 'jellyfinAndroid'], keepOriginal: false });
+    expect(draftOf(detail())).toEqual({ mode: 'devices', devices: ['chrome', 'jellyfinAndroid'], keepOriginal: false, rungs: [] });
     expect(draftOf(detail({ maxHeightOverride: null }))).toEqual({
       mode: 'devices',
       devices: ['chrome', 'jellyfinAndroid'],
       maxHeightOverride: null,
       keepOriginal: false,
+      rungs: [],
     });
     const target = targetForDevices(['jellyfinFireTv']);
-    expect(draftOf(detail({ mode: 'custom', target, keepOriginal: true }))).toEqual({ mode: 'custom', target, keepOriginal: true });
+    expect(draftOf(detail({ mode: 'custom', target, keepOriginal: true, rungs: [720] }))).toEqual({ mode: 'custom', target, keepOriginal: true, rungs: [720] });
   });
 
   test("its target: the devices' with the cap override, or the one edited directly", () => {
-    expect(draftTarget({ mode: 'devices', devices: ['chrome'], maxHeightOverride: 720, keepOriginal: false }).video.maxHeight).toBe(720);
-    expect(draftTarget({ mode: 'devices', devices: ['chrome', 'jellyfinAndroid'], keepOriginal: false }).video.maxHeight).toBe(1080);
+    expect(draftTarget({ mode: 'devices', devices: ['chrome'], maxHeightOverride: 720, keepOriginal: false, rungs: [] }).video.maxHeight).toBe(720);
+    expect(draftTarget({ mode: 'devices', devices: ['chrome', 'jellyfinAndroid'], keepOriginal: false, rungs: [] }).video.maxHeight).toBe(1080);
     const target = targetForDevices(['jellyfinFireTv']);
-    expect(draftTarget({ mode: 'custom', target, keepOriginal: false })).toBe(target);
+    expect(draftTarget({ mode: 'custom', target, keepOriginal: false, rungs: [] })).toBe(target);
   });
 
   test('"Edit directly" starts from the current target; "Reset to devices" goes back to the stored devices', () => {
-    const edited = editDirectly({ mode: 'devices', devices: ['chrome'], maxHeightOverride: 720, keepOriginal: true });
-    expect(edited).toEqual({ mode: 'custom', target: targetForDevices(['chrome'], 720), keepOriginal: true });
+    const edited = editDirectly({ mode: 'devices', devices: ['chrome'], maxHeightOverride: 720, keepOriginal: true, rungs: [] });
+    expect(edited).toEqual({ mode: 'custom', target: targetForDevices(['chrome'], 720), keepOriginal: true, rungs: [] });
     expect(resetToDevices(edited, detail({ mode: 'custom', maxHeightOverride: 720 }))).toEqual({
       mode: 'devices',
       devices: ['chrome', 'jellyfinAndroid'],
       maxHeightOverride: 720,
       keepOriginal: true,
+      rungs: [],
     });
   });
 
   test('the line beside Save says what changed', () => {
     const stored = detail();
     expect(changeLine(draftOf(stored), stored)).toBeUndefined();
-    expect(changeLine({ mode: 'devices', devices: ['chrome'], keepOriginal: false }, stored)).toBe('You changed the device list');
-    expect(changeLine({ mode: 'devices', devices: ['chrome', 'jellyfinAndroid'], maxHeightOverride: null, keepOriginal: true }, stored)).toBe(
+    expect(changeLine({ mode: 'devices', devices: ['chrome'], keepOriginal: false, rungs: [] }, stored)).toBe('You changed the device list');
+    expect(changeLine({ mode: 'devices', devices: ['chrome', 'jellyfinAndroid'], maxHeightOverride: null, keepOriginal: true, rungs: [] }, stored)).toBe(
       'You changed the resolution cap and "Keep the original"',
     );
     expect(changeLine(editDirectly(draftOf(stored)), stored)).toBe('You edited the target');
