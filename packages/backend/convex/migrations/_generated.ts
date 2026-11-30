@@ -33,4 +33,5 @@ export const { start, status } = release.upgrade([
   internal.migrations["0005_definition_yaml_table"].default,
   internal.migrations["0006_scene_mapping_seasons_and_filters"].default,
   internal.migrations["0007_work_alias_part_season"].default,
+  internal.migrations["0008_unit_first_playable"].default,
 ]);

@@ -1,4 +1,5 @@
 import {
+  PlayerHome,
   PlayerLibrary,
   PlayerLibraryRequest,
   PlayerUnit,
@@ -12,26 +13,33 @@ import {
 } from '@omnarr/contracts';
 
 import { viewerMutation, viewerQuery } from '../lib/functions';
+import { playerHome } from '../player/home';
 import { playerLibrary, playerUnit, playerWork } from '../player/library';
 import { playInfo } from '../player/play';
 import { savePosition as savePositionOf, setWatched as setWatchedOf } from '../player/watch';
 
+export const home = viewerQuery({
+  args: {},
+  returns: PlayerHome,
+  handler: (ctx) => playerHome(ctx, ctx.viewer.id, Date.now()),
+});
+
 export const library = viewerQuery({
   args: PlayerLibraryRequest.shape,
   returns: PlayerLibrary,
-  handler: async (ctx, { kind }) => ({ works: await playerLibrary(ctx, ctx.viewer.id, kind) }),
+  handler: async (ctx, { kind }) => ({ works: await playerLibrary(ctx, ctx.viewer.id, kind, Date.now()) }),
 });
 
 export const work = viewerQuery({
   args: PlayerWorkRequest.shape,
   returns: PlayerWork.nullable(),
-  handler: (ctx, { workId }) => playerWork(ctx, ctx.viewer.id, workId),
+  handler: (ctx, { workId }) => playerWork(ctx, ctx.viewer.id, workId, Date.now()),
 });
 
 export const unit = viewerQuery({
   args: PlayerUnitRequest.shape,
   returns: PlayerUnit.nullable(),
-  handler: (ctx, { unitId }) => playerUnit(ctx, ctx.viewer.id, unitId),
+  handler: (ctx, { unitId }) => playerUnit(ctx, ctx.viewer.id, unitId, Date.now()),
 });
 
 export const play = viewerMutation({

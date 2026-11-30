@@ -104,6 +104,7 @@ import type * as migrations_0004_grab_kind from "../migrations/0004_grab_kind.js
 import type * as migrations_0005_definition_yaml_table from "../migrations/0005_definition_yaml_table.js";
 import type * as migrations_0006_scene_mapping_seasons_and_filters from "../migrations/0006_scene_mapping_seasons_and_filters.js";
 import type * as migrations_0007_work_alias_part_season from "../migrations/0007_work_alias_part_season.js";
+import type * as migrations_0008_unit_first_playable from "../migrations/0008_unit_first_playable.js";
 import type * as migrations__generated from "../migrations/_generated.js";
 import type * as pipeline_backfill from "../pipeline/backfill.js";
 import type * as pipeline_blocklist from "../pipeline/blocklist.js";
@@ -124,8 +125,10 @@ import type * as pipeline_workflow from "../pipeline/workflow.js";
 import type * as playback_profiles from "../playback/profiles.js";
 import type * as playback_target from "../playback/target.js";
 import type * as player_details from "../player/details.js";
+import type * as player_home from "../player/home.js";
 import type * as player_library from "../player/library.js";
 import type * as player_play from "../player/play.js";
+import type * as player_shown from "../player/shown.js";
 import type * as player_watch from "../player/watch.js";
 import type * as referenceSeeds_0001_release_profiles from "../referenceSeeds/0001_release_profiles.js";
 import type * as referenceSeeds_0002_release_profiles_v2 from "../referenceSeeds/0002_release_profiles_v2.js";
@@ -252,6 +255,7 @@ declare const fullApi: ApiFromModules<{
   "migrations/0005_definition_yaml_table": typeof migrations_0005_definition_yaml_table;
   "migrations/0006_scene_mapping_seasons_and_filters": typeof migrations_0006_scene_mapping_seasons_and_filters;
   "migrations/0007_work_alias_part_season": typeof migrations_0007_work_alias_part_season;
+  "migrations/0008_unit_first_playable": typeof migrations_0008_unit_first_playable;
   "migrations/_generated": typeof migrations__generated;
   "pipeline/backfill": typeof pipeline_backfill;
   "pipeline/blocklist": typeof pipeline_blocklist;
@@ -272,8 +276,10 @@ declare const fullApi: ApiFromModules<{
   "playback/profiles": typeof playback_profiles;
   "playback/target": typeof playback_target;
   "player/details": typeof player_details;
+  "player/home": typeof player_home;
   "player/library": typeof player_library;
   "player/play": typeof player_play;
+  "player/shown": typeof player_shown;
   "player/watch": typeof player_watch;
   "referenceSeeds/0001_release_profiles": typeof referenceSeeds_0001_release_profiles;
   "referenceSeeds/0002_release_profiles_v2": typeof referenceSeeds_0002_release_profiles_v2;

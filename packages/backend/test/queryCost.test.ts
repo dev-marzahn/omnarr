@@ -2,7 +2,7 @@
 // many jobs, sessions and rows a big library has (CI run 44448549101: both
 // neared Convex's 1 s limit on a loaded runner; reads weren't the cause, and
 // this keeps them from becoming one).
-import { QUEUE_COUNT_CAP, SETTINGS_BLOCKLIST_CAP } from '@omnarr/contracts';
+import { HOME_ROW_CARDS, QUEUE_COUNT_CAP, SETTINGS_BLOCKLIST_CAP } from '@omnarr/contracts';
 import { beforeEach, expect, test } from 'vite-plus/test';
 
 import { api } from '../convex/_generated/api';
@@ -10,6 +10,7 @@ import type { Id } from '../convex/_generated/dataModel';
 import { blocklistEntries } from '../convex/api/settings';
 import { connectionOf } from '../convex/jellyfin/setup';
 import { queueCounts } from '../convex/jobs/queue';
+import { HOME_WATCHED_WORKS, playerHome } from '../convex/player/home';
 import { playerLibrary } from '../convex/player/library';
 import { catalogue, definitionDetail } from '../convex/sites/definitions';
 import { seedFile, seedShow, seedUnit, settleUnitStates } from './fakePrepare';
@@ -174,12 +175,46 @@ test("player.library reads each Work's Units, one Primary per Work and per partw
   });
   const { cards, tables } = await t.run(async (ctx) => {
     const { ctx: counted, counter } = countingReads(ctx);
-    return { cards: await playerLibrary(counted, 'mara', 'series'), tables: counter.tables };
+    return { cards: await playerLibrary(counted, 'mara', 'series', Date.now()), tables: counter.tables };
   });
   expect(cards.map((card) => [card.title, card.watch, card.kind === 'series' && card.seasons])).toEqual([
-    ['Show 0', { watched: false, progress: null }, 2],
-    ['Show 1', { watched: false, progress: 600 / 1440 }, 2],
-    ['Show 2', { watched: false, progress: null }, 2],
+    ['Show 0', { watched: false, progress: null }, 3],
+    ['Show 1', { watched: false, progress: 600 / 1440 }, 3],
+    ['Show 2', { watched: false, progress: null }, 3],
   ]);
   expect(tables).toEqual({ libraries: 2, works: 3, units: 3 * (UNFILED_SPECIALS + 20), workMetadata: 0, watchStates: 2, fileVersions: 3 + 1, get: 3 + 1 });
+});
+
+test('player.home reads the most recent watched Works, the newest playable Units only, and each library row at most 20 Works', async () => {
+  const SHOWS = HOME_WATCHED_WORKS + 5;
+  const libraries = await seedLibraries(t);
+  const firsts: Id<'units'>[] = [];
+  for (let w = 0; w < SHOWS; w++) {
+    const workId = await seedShow(t, libraries, { title: `Show ${String(w).padStart(2, '0')}` });
+    for (let episode = 1; episode <= 2; episode++) {
+      const unitId = await seedUnit(t, workId, episode);
+      await seedFile(t, { unitIds: [unitId], path: `/data/library/series/Show ${w}/E${episode}.mkv` });
+      if (episode === 1) firsts.push(unitId);
+    }
+  }
+  await settleUnitStates(t);
+  await t.run(async (ctx) => {
+    for (const [i, unitId] of firsts.entries())
+      await ctx.db.insert('watchStates', { viewerId: 'mara', unitId, positionSeconds: 0, watched: true, updatedAt: Date.now() - i });
+    for (const unitId of firsts) await ctx.db.insert('watchStates', { viewerId: 'kim', unitId, positionSeconds: 0, watched: true, updatedAt: Date.now() });
+  });
+  const { home, tables } = await t.run(async (ctx) => {
+    const { ctx: counted, counter } = countingReads(ctx);
+    return { home: await playerHome(counted, 'mara', Date.now()), tables: counter.tables };
+  });
+  expect(home.nextUp).toHaveLength(HOME_ROW_CARDS);
+  expect(home.recentlyAdded).toHaveLength(HOME_ROW_CARDS);
+  expect(home.libraries[0]!.works).toHaveLength(HOME_ROW_CARDS);
+  const recentlyAddedScanAndCards = 2 * HOME_ROW_CARDS;
+  expect(tables).toMatchObject({
+    libraries: 2,
+    watchStates: SHOWS,
+    works: SHOWS,
+    units: (HOME_WATCHED_WORKS + HOME_ROW_CARDS + recentlyAddedScanAndCards) * 2,
+  });
 });

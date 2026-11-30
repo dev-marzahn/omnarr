@@ -1,0 +1,71 @@
+import { filesArePreparing, type UnitState, type ViewerUnitState } from '@omnarr/contracts';
+
+import type { Doc, Id } from '../_generated/dataModel';
+import type { QueryCtx } from '../_generated/server';
+import { unitSnapshot } from '../lib/derivedState';
+import { primaryFileOf } from '../library/primary';
+
+export type ShownUnit = { unit: Doc<'units'>; state: ViewerUnitState };
+
+const SPECIALS_SEASON = 0;
+
+const seasonRank = ({ tmdbSeason }: Doc<'units'>): number => (tmdbSeason === undefined || tmdbSeason === SPECIALS_SEASON ? Infinity : tmdbSeason);
+
+const inViewerOrder = (a: Doc<'units'>, b: Doc<'units'>): number => seasonRank(a) - seasonRank(b) || (a.tmdbEpisode ?? Infinity) - (b.tmdbEpisode ?? Infinity);
+
+const isSpecial = (unit: Doc<'units'>): boolean => unit.tmdbSeason === SPECIALS_SEASON;
+
+const PUBLISHED_STATES: ReadonlySet<UnitState> = new Set(['ready', 'notInTargetFormat']);
+
+async function hasPrimary(ctx: QueryCtx, unit: Doc<'units'>): Promise<boolean> {
+  if (PUBLISHED_STATES.has(unit.derivedState)) return true;
+  return unit.derivedState === 'preparing' && (await primaryFileOf(ctx, unit._id)) !== null;
+}
+
+async function unmonitoredFilesArePreparing(ctx: QueryCtx, unit: Doc<'units'>, now: number): Promise<boolean> {
+  const anyVersion = await ctx.db
+    .query('fileVersions')
+    .withIndex('by_unit', (q) => q.eq('unitId', unit._id))
+    .first();
+  return anyVersion !== null && filesArePreparing(await unitSnapshot(ctx, unit, now));
+}
+
+async function isPreparing(ctx: QueryCtx, unit: Doc<'units'>, now: number): Promise<boolean> {
+  if (unit.derivedState === 'preparing') return true;
+  return unit.derivedState === 'notMonitored' && unmonitoredFilesArePreparing(ctx, unit, now);
+}
+
+const calendarDate = (airDateUtc: number): string => new Date(airDateUtc).toISOString().slice(0, 10);
+
+type Facts = { playable: boolean; preparing: boolean };
+
+function viewerStateOf(unit: Doc<'units'>, { playable, preparing }: Facts, now: number): ViewerUnitState | null {
+  if (playable) return { name: 'playable' };
+  if (preparing) return { name: 'preparing' };
+  if (unit.airDateUtc === undefined) return { name: 'noAirDate' };
+  if (unit.airDateUtc > now) return { name: 'airs', airDate: calendarDate(unit.airDateUtc) };
+  return unit.monitored ? { name: 'comingSoon' } : null;
+}
+
+export async function shownUnitOf(ctx: QueryCtx, unit: Doc<'units'>, now: number): Promise<ShownUnit | null> {
+  const playable = await hasPrimary(ctx, unit);
+  const state = viewerStateOf(unit, { playable, preparing: !playable && (await isPreparing(ctx, unit, now)) }, now);
+  return state && { unit, state };
+}
+
+export async function shownUnitsOf(ctx: QueryCtx, workId: Id<'works'>, now: number): Promise<ShownUnit[]> {
+  const units = await ctx.db
+    .query('units')
+    .withIndex('by_work', (q) => q.eq('workId', workId))
+    .collect();
+  const shown = await Promise.all(units.map((unit) => shownUnitOf(ctx, unit, now)));
+  return shown.filter((entry) => entry !== null).sort((a, b) => inViewerOrder(a.unit, b.unit));
+}
+
+export const canPlay = ({ state }: ShownUnit): boolean => state.name === 'playable';
+
+export function nextEpisode<T extends ShownUnit>(inViewerOrder: T[], isWatched: (entry: T) => boolean): T | undefined {
+  const episodes = inViewerOrder.filter(({ unit }) => !isSpecial(unit));
+  const furthest = episodes.findLastIndex(isWatched);
+  return furthest < 0 ? undefined : episodes.slice(furthest + 1).find((entry) => !isWatched(entry));
+}

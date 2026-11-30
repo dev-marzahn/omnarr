@@ -152,6 +152,7 @@ export default defineSchema({
     airDateUtc: v.optional(v.number()),
     monitored: v.boolean(),
     derivedState: zodToConvex(UnitState),
+    firstPlayableAt: v.optional(v.number()),
     activeGrabId: v.optional(v.id('grabs')),
     lastSearchAttemptId: v.optional(v.id('searchAttempts')),
     // Set by search.start on every Unit it searches.
@@ -160,7 +161,8 @@ export default defineSchema({
     .index('by_work', ['workId'])
     .index('by_last_search', ['lastSearchAt'])
     .index('by_work_tmdb', ['workId', 'tmdbSeason', 'tmdbEpisode'])
-    .index('by_work_air_date', ['workId', 'airDateUtc']),
+    .index('by_work_air_date', ['workId', 'airDateUtc'])
+    .index('by_first_playable', ['firstPlayableAt']),
 
   unitMappings: defineTable({
     unitId: v.id('units'),

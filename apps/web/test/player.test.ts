@@ -30,6 +30,7 @@ const seriesCard = (title: string, fields: Partial<SeriesCard> = {}): SeriesCard
   kind: 'series',
   title,
   watch: unseen,
+  state: { name: 'playable' },
   seasons: 1,
   ...fields,
 });
@@ -38,6 +39,7 @@ const movieCard = (title: string, fields: Partial<MovieCard> = {}): MovieCard =>
   kind: 'movie',
   title,
   watch: unseen,
+  state: { name: 'playable' },
   durationSeconds: null,
   ...fields,
 });
@@ -48,6 +50,7 @@ const episode = (season: number, number: number, fields: Partial<PlayerUnitRow> 
   episode: number,
   durationSeconds: 3600,
   watch: { watched: false, resumeSeconds: null },
+  state: { name: 'playable' },
   ...fields,
 });
 
@@ -110,7 +113,7 @@ describe('lines', () => {
   });
 
   test("a Work's meta: a series gives its seasons and counts its episodes, a movie its runtime", () => {
-    const detail = { units: [episode(1, 1), episode(1, 2), episode(2, 1)], nextUnitId: 's1e1' as Id<'units'> };
+    const detail = { units: [episode(1, 1), episode(1, 2), episode(2, 1)], nextUnitId: 's1e1' as Id<'units'>, details: { genres: [], cast: [], crew: [] } };
     expect(workMeta({ ...seriesCard('Severance', { year: 2022, seasons: 2 }), ...detail })).toEqual(['2022', '2 seasons', '3 episodes']);
     expect(workMeta({ ...movieCard('Arrival', { year: 2016, durationSeconds: 7200 }), ...detail })).toEqual(['2016', '2 h']);
   });

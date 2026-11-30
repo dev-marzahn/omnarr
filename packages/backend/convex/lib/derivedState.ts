@@ -1,7 +1,7 @@
 // `units.derivedState`: the only code that computes it.
 // `recomputeUnits` runs whenever a Unit's entities, file versions, Issues,
 // `monitored` flag, profile `fits` or its Grab's `pausedAt` change.
-import { deriveUnitState, type UnitSnapshot, type UnitState } from '@omnarr/contracts';
+import { deriveUnitState, playsNow, type UnitSnapshot, type UnitState } from '@omnarr/contracts';
 
 import type { Doc, Id } from '../_generated/dataModel';
 import type { MutationCtx, QueryCtx } from '../_generated/server';
@@ -98,7 +98,13 @@ export async function recomputeUnits(ctx: MutationCtx, unitIds: Id<'units'>[]): 
   for (const unitId of new Set(unitIds)) {
     const unit = await ctx.db.get(unitId);
     if (!unit) continue;
-    const derivedState = deriveUnitState(await unitSnapshot(ctx, unit, now));
-    if (derivedState !== unit.derivedState) await ctx.db.patch(unitId, { derivedState });
+    const update = unitUpdate(unit, await unitSnapshot(ctx, unit, now));
+    if (Object.keys(update).length > 0) await ctx.db.patch(unitId, update);
   }
+}
+
+function unitUpdate(unit: Doc<'units'>, snapshot: UnitSnapshot): Partial<Pick<Doc<'units'>, 'derivedState' | 'firstPlayableAt'>> {
+  const derivedState = deriveUnitState(snapshot);
+  const becamePlayable = unit.firstPlayableAt === undefined && playsNow(snapshot);
+  return { ...(derivedState !== unit.derivedState ? { derivedState } : {}), ...(becamePlayable ? { firstPlayableAt: snapshot.now } : {}) };
 }
