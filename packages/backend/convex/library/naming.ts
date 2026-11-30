@@ -14,6 +14,9 @@ import { publishKey } from '../pipeline/steps';
 
 /** The folder of a path, without its trailing slash. */
 export const folderOf = (path: string): string => path.slice(0, path.lastIndexOf('/'));
+const theCharacterAfterSlash = '0';
+export const filesUnder = (ctx: QueryCtx, folder: string) =>
+  ctx.db.query('files').withIndex('by_path', (q) => q.gte('path', `${folder}/`).lt('path', `${folder}${theCharacterAfterSlash}`));
 /** The last segment of a path. */
 export const fileNameOf = (path: string): string => path.slice(path.lastIndexOf('/') + 1);
 /** The extension with its dot, `''` for none. */

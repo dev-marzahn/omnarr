@@ -17,6 +17,10 @@ export async function libraryVersionsOf(ctx: QueryCtx, unitId: Id<'units'>): Pro
   return versions.filter((version): version is LibraryVersion => version.kind !== 'rung');
 }
 
+export async function primaryVersionsOf(ctx: QueryCtx, unitId: Id<'units'>): Promise<LibraryVersion[]> {
+  return (await libraryVersionsOf(ctx, unitId)).filter((version) => version.kind === 'primary');
+}
+
 export async function primaryFileOf(ctx: QueryCtx, unitId: Id<'units'>): Promise<Doc<'files'> | null> {
   const newestFirst = (await libraryVersionsOf(ctx, unitId)).reverse();
   for (const version of newestFirst) {

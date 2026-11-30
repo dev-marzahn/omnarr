@@ -5,6 +5,7 @@ import { seedingFraction, type SeedingProgress, type UnitDownload, UnitState, ty
 import type { Doc, Id } from '../_generated/dataModel';
 import type { QueryCtx } from '../_generated/server';
 import { jellyfinItemPath, jellyfinServerId } from '../jellyfin/links';
+import { pendingPreparationsOf } from '../lib/renditions';
 import { stillUrlOf } from '../metadata/images';
 import { isPlayable } from './primary';
 
@@ -97,11 +98,7 @@ export async function preparationOf(ctx: QueryCtx, unitId: Id<'units'>): Promise
     .withIndex('by_unit', (q) => q.eq('unitId', unitId))
     .collect();
   for (const { fileId } of links) {
-    const rendition = await ctx.db
-      .query('renditions')
-      .withIndex('by_source_file', (q) => q.eq('sourceFileId', fileId))
-      .filter((q) => q.eq(q.field('state'), 'pending'))
-      .first();
+    const rendition = await pendingPreparationsOf(ctx, fileId).first();
     if (!rendition) continue;
     const progress = await progressOfLeasedJob(ctx, rendition.jobId);
     return {

@@ -6,6 +6,7 @@ import { deriveUnitState, type UnitSnapshot, type UnitState } from '@omnarr/cont
 import type { Doc, Id } from '../_generated/dataModel';
 import type { MutationCtx, QueryCtx } from '../_generated/server';
 import { libraryVersionsOf } from '../library/primary';
+import { pendingPreparationsOf } from './renditions';
 
 /** The state a Unit starts with: nothing exists for it yet but its own fields. */
 export function stateOfNewUnit(unit: { monitored: boolean; airDateUtc?: number }, now: number): UnitState {
@@ -40,11 +41,7 @@ export async function unitSnapshot(ctx: QueryCtx, unit: Doc<'units'>, now: numbe
     .collect();
   let hasPendingRendition = false;
   for (const { fileId } of fileUnits) {
-    const pending = await ctx.db
-      .query('renditions')
-      .withIndex('by_source_file', (q) => q.eq('sourceFileId', fileId))
-      .filter((q) => q.eq(q.field('state'), 'pending'))
-      .first();
+    const pending = await pendingPreparationsOf(ctx, fileId).first();
     if (pending) {
       hasPendingRendition = true;
       break;

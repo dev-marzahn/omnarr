@@ -1,14 +1,16 @@
 import { DEFAULT_LIMITS, type FileCheckPageResponse, type LeasedJob, type LibraryRootState } from '@omnarr/contracts';
 import { parseRelease } from '@omnarr/parser';
-import { beforeEach, describe, expect, test } from 'vite-plus/test';
+import { afterEach, beforeEach, describe, expect, test, vi } from 'vite-plus/test';
 
 import { api } from '../convex/_generated/api';
 import type { Id } from '../convex/_generated/dataModel';
 import { recomputeUnits } from '../convex/lib/derivedState';
 import { enqueueFileCheck, resolveFileMissingOnceAFileOfItPlays as primaryVisible } from '../convex/library/missingFiles';
+import { folderOf } from '../convex/library/naming';
+import { syncRungs } from '../convex/pipeline/ladder';
 import { retireOldVersions, start } from '../convex/pipeline/preparation';
 import { playablePrimary } from '../convex/pipeline/upgrades';
-import { prepareWorker, SERIES_ROOT, seedFile, seedShow, seedUnit, WEBDL_PATH, WEBDL_RELEASE } from './fakePrepare';
+import { PREPARED_PROBE as FITTING_PROBE, prepareWorker, SERIES_ROOT, seedFile, seedShow, seedUnit, WEBDL_PATH, WEBDL_RELEASE } from './fakePrepare';
 import { seedIndexer, seedLibraries, setup, worker, type Backend, type Libraries } from './setup';
 
 let t: Backend;
@@ -37,6 +39,8 @@ async function publishedFittingPrimary(path = WEBDL_PATH): Promise<Id<'files'>> 
   return fileId;
 }
 
+const SERIES_LADDER = '/data/ladder/series';
+
 const moveFirstMissAnHourBack = (fileId: Id<'files'>) =>
   t.run(async (ctx) => {
     const row = (await ctx.db.get(fileId))!;
@@ -44,7 +48,13 @@ const moveFirstMissAnHourBack = (fileId: Id<'files'>) =>
   });
 
 async function runCheckAsTheWorker(
-  options: { missing?: string[]; roots?: Partial<Record<'series' | 'movies', LibraryRootState>>; goneFolders?: string[] } = {},
+  options: {
+    missing?: string[];
+    roots?: Partial<Record<'series' | 'movies', LibraryRootState>>;
+    goneFolders?: string[];
+    seriesLadder?: { state: LibraryRootState; goneFolders?: string[] };
+    whileChecking?: () => Promise<unknown>;
+  } = {},
 ): Promise<void> {
   await t.run((ctx) => enqueueFileCheck(ctx));
   const claimed: LeasedJob[] = await t.mutation(api.jobs.queue.claim, { ...worker, sessionId, class: 'maintenance', max: 5 });
@@ -53,8 +63,9 @@ async function runCheckAsTheWorker(
   const lease = { jobId: job.jobId, leaseEpoch: job.leaseEpoch };
   const states = [];
   for (const root of job.payload.roots) {
-    const state = options.roots?.[root.libraryId === libraries.series ? 'series' : 'movies'] ?? 'available';
-    const gone = root.libraryId === libraries.series ? options.goneFolders : undefined;
+    const seriesLadder = root.path === SERIES_LADDER ? options.seriesLadder : undefined;
+    const state = seriesLadder?.state ?? options.roots?.[root.libraryId === libraries.series ? 'series' : 'movies'] ?? 'available';
+    const gone = seriesLadder ? seriesLadder.goneFolders : root.libraryId === libraries.series ? options.goneFolders : undefined;
     states.push({
       libraryId: root.libraryId,
       state,
@@ -71,6 +82,7 @@ async function runCheckAsTheWorker(
       cursor = page.cursor;
     }
   }
+  await options.whileChecking?.();
   await t.mutation(api.jobs.queue.complete, {
     ...worker,
     ...lease,
@@ -348,6 +360,153 @@ describe('a new release for a missing file', () => {
     expect(await jobsOf('publish')).toEqual([]);
     expect(await deletes()).toEqual([]);
     expect((await unit())!.derivedState).toBe('ready');
+  });
+});
+
+describe('a missing Rung', () => {
+  const RUNG_PATH = '/data/ladder/series/Show (2019) [tmdbid-123]/Season 01/Show - 720p.mp4';
+
+  async function madeRungOf(primaryFileId: Id<'files'>): Promise<Id<'files'>> {
+    return t.run(async (ctx) => {
+      const library = (await ctx.db.get(libraries.series))!;
+      await ctx.db.patch(library.playbackProfileId, { rungs: [720] });
+      const rungId = await ctx.db.insert('files', {
+        path: RUNG_PATH,
+        sizeBytes: 1,
+        inode: '2049:720',
+        probe: FITTING_PROBE,
+        origin: 'prepared',
+        role: 'rendition',
+      });
+      await ctx.db.insert('fileVersions', {
+        unitId,
+        fileId: rungId,
+        kind: 'rung',
+        height: 720,
+        primaryFileId,
+        playbackProfileId: library.playbackProfileId,
+        fits: true,
+      });
+      return rungId;
+    });
+  }
+
+  test('a confirmed missing Rung is dropped and queued again, with no Issue', async () => {
+    const primaryId = await publishedFittingPrimary();
+    const rungId = await madeRungOf(primaryId);
+    await runCheckAsTheWorker({ missing: [RUNG_PATH] });
+    expect((await file(rungId))!.missingSeenAt).toBeTypeOf('number');
+    await moveFirstMissAnHourBack(rungId);
+    await runCheckAsTheWorker({ missing: [RUNG_PATH] });
+
+    expect(await file(rungId)).toBeNull();
+    const renditions = await t.run((ctx) => ctx.db.query('renditions').collect());
+    expect(renditions.map((rendition) => [rendition.sourceFileId, rendition.rungHeight, rendition.state])).toEqual([[primaryId, 720, 'pending']]);
+    expect(await openIssues()).toEqual([]);
+    expect((await unit())!.derivedState).toBe('ready');
+  });
+
+  const rungRenditions = async () =>
+    (await t.run((ctx) => ctx.db.query('renditions').collect())).map((rendition) => [rendition.sourceFileId, rendition.rungHeight, rendition.state]);
+  const settle = () => t.finishAllScheduledFunctions(() => vi.runAllTimers());
+
+  describe('a ladder whose Rungs are gone', () => {
+    beforeEach(() => {
+      vi.useFakeTimers();
+    });
+    afterEach(() => {
+      vi.useRealTimers();
+    });
+
+    const wipedLadders: [string, { state: LibraryRootState; goneFolders?: string[] }][] = [
+      ['missing', { state: 'missing' }],
+      ['empty', { state: 'empty' }],
+      ['too empty', { state: 'mostMissing' }],
+      ['without the Rung’s folder', { state: 'available', goneFolders: [folderOf(RUNG_PATH)] }],
+    ];
+    test.each(wipedLadders)('a ladder %s drops its Rungs and queues them again, raising nothing', async (_, seriesLadder) => {
+      const primaryId = await publishedFittingPrimary();
+      const rungId = await madeRungOf(primaryId);
+      await runCheckAsTheWorker({ seriesLadder });
+      await settle();
+
+      expect(await file(rungId)).toBeNull();
+      expect(await rungRenditions()).toEqual([[primaryId, 720, 'pending']]);
+      expect(await openIssues()).toEqual([]);
+      expect((await unit())!.derivedState).toBe('ready');
+    });
+
+    test('a Rung recorded while the check ran is kept', async () => {
+      const primaryId = await publishedFittingPrimary();
+      let rungId: Id<'files'> | undefined;
+      await runCheckAsTheWorker({
+        seriesLadder: { state: 'missing' },
+        whileChecking: async () => {
+          vi.advanceTimersByTime(1_000);
+          rungId = await madeRungOf(primaryId);
+        },
+      });
+      await settle();
+      expect(await file(rungId!)).not.toBeNull();
+      expect(await rungRenditions()).toEqual([]);
+    });
+
+    test('an unreadable ladder keeps its Rungs', async () => {
+      const primaryId = await publishedFittingPrimary();
+      const rungId = await madeRungOf(primaryId);
+      await runCheckAsTheWorker({ seriesLadder: { state: 'unreadable' } });
+      await settle();
+      expect(await file(rungId)).not.toBeNull();
+      expect(await rungRenditions()).toEqual([]);
+      expect(await openIssues()).toEqual([]);
+    });
+  });
+
+  test('a missing Primary keeps its made Rungs and cancels its pending ones; found again, it queues them anew', async () => {
+    const primaryId = await publishedFittingPrimary();
+    const rungId = await madeRungOf(primaryId);
+    await t.run(async (ctx) => {
+      await ctx.db.patch((await ctx.db.get(libraries.series))!.playbackProfileId, { rungs: [720, 480] });
+      await syncRungs(ctx, primaryId, 'profileEdit');
+    });
+    expect(await rungRenditions()).toEqual([[primaryId, 480, 'pending']]);
+
+    await runCheckAsTheWorker({ missing: [WEBDL_PATH] });
+    await moveFirstMissAnHourBack(primaryId);
+    await runCheckAsTheWorker({ missing: [WEBDL_PATH] });
+    expect((await file(primaryId))!.missingSince).toBeTypeOf('number');
+    expect(await file(rungId)).not.toBeNull();
+    expect(await rungRenditions()).toEqual([[primaryId, 480, 'cancelled']]);
+
+    expect(await t.run((ctx) => syncRungs(ctx, primaryId, 'profileEdit'))).toBe(0);
+    expect(await rungRenditions()).toEqual([[primaryId, 480, 'cancelled']]);
+
+    await runCheckAsTheWorker();
+    expect((await file(primaryId))!.missingSince).toBeUndefined();
+    expect(await file(rungId)).not.toBeNull();
+    expect(await rungRenditions()).toEqual([
+      [primaryId, 480, 'cancelled'],
+      [primaryId, 480, 'pending'],
+    ]);
+  });
+
+  test('the check walks each library’s ladder too, and a missing ladder raises no libraryUnavailable', async () => {
+    await publishedFittingPrimary();
+    await t.run((ctx) => enqueueFileCheck(ctx));
+    const [job] = await t.mutation(api.jobs.queue.claim, { ...worker, sessionId, class: 'maintenance', max: 5 });
+    if (job?.payload.class !== 'maintenance' || job.payload.action !== 'checkLibraryFiles') throw new Error('no check job');
+    expect(job.payload.roots.map((root) => root.path)).toEqual([SERIES_ROOT, '/data/ladder/series', '/data/library/movies', '/data/ladder/movies']);
+    const roots = job.payload.roots.map((root) => ({
+      libraryId: root.libraryId,
+      state: root.path.startsWith('/data/ladder/') ? ('missing' as const) : ('available' as const),
+    }));
+    await t.mutation(api.jobs.queue.complete, {
+      ...worker,
+      jobId: job.jobId,
+      leaseEpoch: job.leaseEpoch,
+      result: { class: 'maintenance', action: 'checkLibraryFiles', checked: 0, missing: 0, roots },
+    });
+    expect(await openIssues()).toEqual([]);
   });
 });
 

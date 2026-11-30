@@ -31,6 +31,7 @@ import { internalMutation, type MutationCtx } from '../_generated/server';
 import { enqueueJob } from '../jobs/queue';
 import { raiseIssue, type OrphanRows } from '../lib/issues';
 import { PAGE_OF_ROWS } from '../lib/limits';
+import { pendingRenditionsOf } from '../lib/renditions';
 import { cancelGrab } from '../pipeline/grabs';
 import { cancelForUnit, originalsTwin } from '../pipeline/preparation';
 import { deleteEndedJob, deleteJobRow, ended, jobsByKey } from '../pipeline/retention';
@@ -99,14 +100,7 @@ async function busy(ctx: MutationCtx, units: Doc<'units'>[]): Promise<boolean> {
     if (unit.activeGrabId) return true;
     const attempt = unit.lastSearchAttemptId && (await ctx.db.get(unit.lastSearchAttemptId));
     if (attempt && attempt.state === 'running') return true;
-    for (const fileId of await fileIdsOf(ctx, unit._id)) {
-      const pending = await ctx.db
-        .query('renditions')
-        .withIndex('by_source_file', (q) => q.eq('sourceFileId', fileId))
-        .filter((q) => q.eq(q.field('state'), 'pending'))
-        .first();
-      if (pending) return true;
-    }
+    for (const fileId of await fileIdsOf(ctx, unit._id)) if (await pendingRenditionsOf(ctx, fileId).first()) return true;
   }
   return false;
 }
@@ -160,6 +154,14 @@ export async function purgePage(ctx: MutationCtx, workId: Id<'works'>, started: 
         idempotencyKey: `deleteLibraryFiles:work:${workId}`,
       });
       // The worker still has to run it: it is the sweep's from now on.
+      await scheduleSweep(ctx, { jobIds: new Set([jobId]), grabIds: new Set() }, Date.now());
+    }
+    const rungPaths = await rungPathsOf(ctx, units);
+    if (rungPaths.length > 0) {
+      const jobId = await enqueueJob(ctx, {
+        payload: { class: 'maintenance', action: 'deleteLibraryFiles', paths: rungPaths, libraryId: work.libraryId, folders: [] },
+        idempotencyKey: `deleteLibraryFiles:ladder:${workId}`,
+      });
       await scheduleSweep(ctx, { jobIds: new Set([jobId]), grabIds: new Set() }, Date.now());
     }
   }
@@ -420,12 +422,15 @@ async function deleteUnit(ctx: MutationCtx, unit: Doc<'units'>, left: Leftovers,
     ctx.db
       .query(table as 'fileVersions')
       .withIndex('by_unit', (q) => q.eq('unitId', unitId))
-      .collect();
+      .collect() as unknown as Promise<Doc<T>[]>;
   // A publish job, the run's or a prepared file's, is found through its Publications: read once, deleted after their jobs.
-  const publications = (await byUnit('publications')) as unknown as Doc<'publications'>[];
+  const publications = await byUnit('publications');
   for (const publication of publications) await deleteJob(ctx, left, publication.jobId, budget);
   await deleteAll(ctx, publications, budget);
-  for (const table of ['fileVersions', 'issues', 'unitMetadata', 'unitMappings', 'externalIds'] as const) await deleteAll(ctx, await byUnit(table), budget);
+  const versions = await byUnit('fileVersions');
+  await deleteAll(ctx, versions, budget);
+  for (const version of versions) if (version.kind === 'rung') await deleteRungRowOnceNoUnitHasIt(ctx, version.fileId, budget);
+  for (const table of ['issues', 'unitMetadata', 'unitMappings', 'externalIds'] as const) await deleteAll(ctx, await byUnit(table), budget);
 
   if (!(await deleteEventsAndAttempts(ctx, unitId, budget))) return false;
   const playReports = () =>
@@ -475,6 +480,30 @@ async function deleteFileLink(ctx: MutationCtx, fileId: Id<'files'>, unitId: Id<
     await ctx.db.delete(fileId);
     budget.charge(1);
   }
+}
+
+async function deleteRungRowOnceNoUnitHasIt(ctx: MutationCtx, fileId: Id<'files'>, budget: Budget): Promise<void> {
+  const anotherUnitsVersion = await ctx.db
+    .query('fileVersions')
+    .withIndex('by_file', (q) => q.eq('fileId', fileId))
+    .first();
+  budget.charge(1);
+  if (anotherUnitsVersion || !(await ctx.db.get(fileId))) return;
+  await ctx.db.delete(fileId);
+  budget.charge(1);
+}
+
+async function rungPathsOf(ctx: MutationCtx, units: Doc<'units'>[]): Promise<string[]> {
+  const paths = new Set<string>();
+  for (const unit of units)
+    for (const version of await ctx.db
+      .query('fileVersions')
+      .withIndex('by_unit', (q) => q.eq('unitId', unit._id))
+      .collect()) {
+      const file = version.kind === 'rung' ? await ctx.db.get(version.fileId) : null;
+      if (file) paths.add(file.path);
+    }
+  return [...paths];
 }
 
 /** The attempt with its candidates; one already gone (another Unit's group, or a Grab's) is skipped, its lookup still charged. */

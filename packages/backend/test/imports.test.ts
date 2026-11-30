@@ -3,7 +3,7 @@
 // search and RSS resolve a release. Works come from the real subscribe path
 // with TMDB, XEM and Anime-Lists behind fakes; the import job is the one
 // `steps.startImport` enqueues, claimed by the fake worker.
-import { DEFAULT_LIMITS, type LeasedJob, type TargetReading } from '@omnarr/contracts';
+import { DEFAULT_DEVICES, DEFAULT_LIMITS, type LeasedJob, type TargetReading } from '@omnarr/contracts';
 import { createNewznabHandler, type FakeItem } from '@omnarr/e2e/fakes/newznab';
 import { emberRite, jojoParts, SERIES } from '@omnarr/e2e/fakes/tmdb/fixtures';
 import { parseRelease } from '@omnarr/parser';
@@ -417,6 +417,35 @@ describe("a pack's also-contained Unit whose own file never played", () => {
     expect((await h.all('publications')).filter((p) => p.unitId === e3._id).map((p) => p.state)).toEqual(['visible']);
     expect(await h.get(unplayed!)).toBeNull();
     expect(await deletedPaths()).toEqual([expect.stringContaining('S01E03')]);
+  });
+
+  test("a retired never-played file takes its Rungs with it, and the pack's file queues its own", async () => {
+    await importE3();
+    for (let attempt = 0; attempt < DEFAULT_LIMITS.maxAttempts.publish; attempt++) {
+      const [job] = await w.claim('publish');
+      await w.fail(job!, 'jellyfinUnavailable');
+      await requeue();
+    }
+    await h.settle();
+    await h.admin.mutation(api.api.playback.update, {
+      libraryId: h.libraries.series,
+      draft: { mode: 'devices', devices: DEFAULT_DEVICES, keepOriginal: false, rungs: [720] },
+    });
+    await h.settle();
+    const [rungJob] = await w.claim('rung');
+    if (rungJob?.payload.class !== 'rung') throw new Error('no Rung job for E03');
+    const rungPath = rungJob.payload.outputPath;
+    await w.complete(rungJob, { class: 'rung', outputPath: rungPath, sizeBytes: 1, inode: '2049:720', probe: FITTING_PROBE });
+    await h.settle();
+
+    await grabPair();
+    await publishReading();
+
+    expect(await deletedPaths()).toContain(rungPath);
+    expect((await h.all('files')).some((file) => file.path === rungPath)).toBe(false);
+    const pair = await pairFile();
+    const pending = (await h.all('renditions')).filter((rendition) => rendition.state === 'pending' && rendition.rungHeight !== undefined);
+    expect(pending.map((rendition) => rendition.sourceFileId)).toEqual([pair._id]);
   });
 
   test('a scanned E03 whose publish failed keeps its file: the pack is linked beside it and nothing is deleted', async () => {

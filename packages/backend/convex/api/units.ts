@@ -38,6 +38,7 @@ import { issueRow } from '../issues/rows';
 import { jellyfinItemPath, jellyfinServerId } from '../jellyfin/links';
 import { recomputeUnits } from '../lib/derivedState';
 import { adminMutation, adminQuery } from '../lib/functions';
+import { pendingPreparationsOf } from '../lib/renditions';
 import { mightBeThisEpisode as mightBe } from '../library/misread';
 import { fileNameOf } from '../library/naming';
 import { libraryVersionsOf, primaryFileOf } from '../library/primary';
@@ -374,13 +375,7 @@ export const preparationPlan = adminQuery({
       .withIndex('by_unit', (q) => q.eq('unitId', unitId))
       .collect();
     let queued = false;
-    for (const { fileId } of links)
-      queued ||=
-        (await ctx.db
-          .query('renditions')
-          .withIndex('by_source_file', (q) => q.eq('sourceFileId', fileId))
-          .filter((q) => q.eq(q.field('state'), 'pending'))
-          .first()) !== null;
+    for (const { fileId } of links) queued ||= (await pendingPreparationsOf(ctx, fileId).first()) !== null;
     return { fileName: fileNameOf(file.path), origin: file.origin, comparison: compare(file.probe, await targetOf(ctx, work.libraryId)), queued };
   },
 });

@@ -236,6 +236,9 @@ export async function applyDraft(ctx: MutationCtx, profileId: Id<'playbackProfil
   }
   const targetChanged = !sameTarget(profile.target, target);
   if (targetChanged) await onTargetChanged(ctx, profileId);
+  const before = profile.rungs ?? [];
+  const rungsChanged = before.length !== shared.rungs.length || shared.rungs.some((height) => !before.includes(height));
+  if (rungsChanged) await ctx.scheduler.runAfter(0, internal.pipeline.ladder.rungsChanged, { playbackProfileId: profileId });
   return { targetChanged };
 }
 
