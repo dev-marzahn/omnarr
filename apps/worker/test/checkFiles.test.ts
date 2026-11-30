@@ -2,8 +2,8 @@ import { chmod, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 
-import type { JobPayload, LeasedJob } from '@omnarr/contracts';
-import { afterEach, beforeEach, describe, expect, test } from 'vite-plus/test';
+import { DEFAULT_LIMITS, type JobPayload, type LeasedJob } from '@omnarr/contracts';
+import { afterEach, beforeEach, describe, expect, test, vi } from 'vite-plus/test';
 
 import { dataLayout, type DataLayout } from '../src/fs/layout.ts';
 import { checkLibraryFiles, type CheckFilesPayload, massMisses, rootState } from '../src/scan/checkFiles.ts';
@@ -25,6 +25,7 @@ beforeEach(async () => {
   backend = new FakeBackend();
 });
 afterEach(async () => {
+  vi.useRealTimers();
   await chmod(join(root, 'library/series/Show (2019)'), 0o755).catch(() => {});
   await rm(root, { recursive: true, force: true });
 });
@@ -120,15 +121,19 @@ describe('checkLibraryFiles', () => {
       answer = resolve;
     });
     let seriesStats = 0;
+    let seriesStatStarted: () => void = () => {};
+    const seriesStatStarts = new Promise<void>((resolve) => {
+      seriesStatStarted = resolve;
+    });
     const pendingStats = new Map<string, Promise<unknown>>();
     const deps = {
       layout,
       backend,
-      statTimeoutMs: 50,
       pendingStats,
       lstat: (path: string) => {
         if (!path.includes('/series/')) return Promise.resolve();
         seriesStats++;
+        seriesStatStarted();
         return hanging;
       },
     };
@@ -136,7 +141,11 @@ describe('checkLibraryFiles', () => {
       const job = lease();
       return checkLibraryFiles(job, job.payload as CheckFilesPayload, deps, { signal: new AbortController().signal });
     };
-    const result = await run();
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    const firstPass = run();
+    await seriesStatStarts;
+    vi.advanceTimersByTime(DEFAULT_LIMITS.fileStatTimeoutMs);
+    const result = await firstPass;
     expect(result.roots).toEqual([
       { libraryId: 'series', state: 'unreadable' },
       { libraryId: 'movies', state: 'available' },
@@ -150,8 +159,7 @@ describe('checkLibraryFiles', () => {
     expect(backend.calls.filter((call) => call.fn === 'fileCheckPage').length).toBe(onlyTheMoviesPage);
 
     answer();
-    await hanging;
-    await new Promise((resolve) => setTimeout(resolve, 0));
+    await pendingStats.get(SERIES);
     expect(pendingStats.size).toBe(0);
     expect((await run()).roots[0]).toEqual({ libraryId: 'series', state: 'available' });
   });
