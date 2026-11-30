@@ -1,7 +1,9 @@
 // Better Auth through the locally installed component.
 import { createClient, type GenericCtx } from '@convex-dev/better-auth';
+import { Role } from '@omnarr/contracts';
 import { betterAuth, type BetterAuthOptions } from 'better-auth';
-import { createAuthMiddleware } from 'better-auth/api';
+import { APIError, createAuthMiddleware } from 'better-auth/api';
+import { z } from 'zod';
 
 import { components, internal } from './_generated/api';
 import type { DataModel } from './_generated/dataModel';
@@ -19,13 +21,19 @@ export const authComponent = createClient<DataModel, typeof authSchema>(componen
  */
 export const syntheticEmail = (username: string): string => `${username.toLowerCase()}@users.invalid`;
 
+function refuseAdminPluginEndpoints(path: string) {
+  if (path.startsWith('/admin/')) throw new APIError('FORBIDDEN', { message: 'Accounts change only through api.viewers.' });
+}
+
+const JellyfinAdmin = z.object({ id: z.string(), username: z.string(), role: z.literal(Role.enum.admin) });
+
 export const createAuthOptions = (ctx: GenericCtx<DataModel>) =>
   ({
     ...baseAuthOptions(),
     database: authComponent.adapter(ctx),
     hooks: {
-      // A password change signs out every other omnarr session, whatever the client sends.
       before: createAuthMiddleware(async (hook) => {
+        refuseAdminPluginEndpoints(hook.path);
         if (hook.path !== '/change-password' || !hook.body || typeof hook.body !== 'object') return;
         // Set on the parsed body itself: a returned context's body doesn't reach the endpoint here.
         (hook.body as { revokeOtherSessions?: boolean }).revokeOtherSessions = true;
@@ -37,9 +45,9 @@ export const createAuthOptions = (ctx: GenericCtx<DataModel>) =>
         if (hook.path !== '/change-password') return;
         const session = hook.context.newSession ?? hook.context.session;
         const newPassword: unknown = hook.body?.newPassword;
-        const user = session?.user as { id: string; username?: string | null } | undefined;
-        if (!user?.username || typeof newPassword !== 'string' || !('runMutation' in ctx)) return;
-        await ctx.runMutation(internal.jobs.queue.enqueuePasswordPush, { userId: user.id, username: user.username, newPassword });
+        const admin = JellyfinAdmin.safeParse(session?.user);
+        if (!admin.success || typeof newPassword !== 'string' || !('runMutation' in ctx)) return;
+        await ctx.runMutation(internal.jobs.queue.enqueuePasswordPush, { userId: admin.data.id, username: admin.data.username, newPassword });
       }),
     },
   }) satisfies BetterAuthOptions;

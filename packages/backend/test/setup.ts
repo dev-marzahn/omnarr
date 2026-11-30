@@ -24,9 +24,9 @@ const authModules = import.meta.glob('../convex/betterAuth/**/*.ts');
 
 export const WORKER_TOKEN = 'test-worker-token-0123456789';
 
-export function setup() {
+export function setup(extraModules: typeof modules = {}) {
   process.env.WORKER_TOKEN = WORKER_TOKEN;
-  const t = convexTest(schema, modules);
+  const t = convexTest(schema, { ...modules, ...extraModules });
   t.registerComponent('betterAuth', authSchema, authModules);
   workpool.register(t, 'metadataPool');
   // The Grab run's components: workflow (with its workpool) and workflowMigrations.

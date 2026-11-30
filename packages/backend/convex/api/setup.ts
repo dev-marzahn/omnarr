@@ -1,15 +1,7 @@
 // First run's public functions: `state` and `createAdmin` run before
 // any account exists (setupQuery, setupAction); `advance` and `saveLanguage`
 // need the admin's session.
-import {
-  AdvanceRequest,
-  CreateAdminRequest,
-  CreateAdminResult,
-  MIN_PASSWORD_LENGTH,
-  SaveLanguageRequest,
-  SetupState,
-  USERNAME_PATTERN,
-} from '@omnarr/contracts';
+import { AdvanceRequest, CreateAdminRequest, CreateAdminResult, passwordRefusal, SaveLanguageRequest, SetupState, usernameRefusal } from '@omnarr/contracts';
 import { hashPassword } from 'better-auth/crypto';
 import { z } from 'zod';
 
@@ -37,8 +29,8 @@ export const createAdmin = setupAction({
   args: CreateAdminRequest.shape,
   returns: CreateAdminResult,
   handler: async (ctx, { setupPassword, username, email, password, locale }): Promise<CreateAdminResult> => {
-    if (!USERNAME_PATTERN.test(username)) return { error: 'invalidUsername' };
-    if (password.length < MIN_PASSWORD_LENGTH) return { error: 'weakPassword' };
+    const refusal = usernameRefusal(username) ?? passwordRefusal(password);
+    if (refusal) return { error: refusal };
     return await ctx.runMutation(internal.setup.admin.createAdminRecord, {
       setupPasswordHash: await sha256(setupPassword),
       username,

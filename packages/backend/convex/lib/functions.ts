@@ -4,7 +4,7 @@
 // Each checks the caller, takes Zod schemas from @omnarr/contracts for `args`
 // and `returns`, requires `returns`, and marks the function with `__wrapped`
 // for api.test.ts.
-import { PROTOCOL_VERSION, WorkerCall, type WorkerErrorCode } from '@omnarr/contracts';
+import { PROTOCOL_VERSION, Role, WorkerCall, type WorkerErrorCode } from '@omnarr/contracts';
 import { zCustomAction, zCustomMutation, zCustomQuery, zodToConvexFields } from 'convex-helpers/server/zod4';
 import { ConvexError } from 'convex/values';
 
@@ -12,7 +12,16 @@ import { internal } from '../_generated/api';
 import { action, mutation, query } from '../_generated/server';
 import { authComponent } from '../auth';
 
-export type WrapperKind = 'adminQuery' | 'adminMutation' | 'adminAction' | 'workerQuery' | 'workerMutation' | 'setupQuery' | 'setupAction';
+export type WrapperKind =
+  | 'adminQuery'
+  | 'adminMutation'
+  | 'adminAction'
+  | 'viewerQuery'
+  | 'viewerMutation'
+  | 'workerQuery'
+  | 'workerMutation'
+  | 'setupQuery'
+  | 'setupAction';
 
 /** Thrown to a caller the wrappers turn away, or by worker functions (`WorkerErrorCode`). */
 export const workerError = (code: WorkerErrorCode, extra: Record<string, string | number> = {}) => new ConvexError({ code, ...extra });
@@ -45,10 +54,26 @@ const checkWorker = ({ workerToken, protocolVersion }: WorkerCall, extra: Worker
 
 const workerArgs = zodToConvexFields(WorkerCall.shape);
 
-const checkAdmin = async (ctx: Parameters<typeof authComponent.safeGetAuthUser>[0]) => {
+type AuthCtx = Parameters<typeof authComponent.safeGetAuthUser>[0];
+
+const unauthorized = () => new ConvexError({ code: 'unauthorized' });
+
+const signedInAccount = async (ctx: AuthCtx) => {
   const user = await authComponent.safeGetAuthUser(ctx);
-  if (!user || user.role !== 'admin' || user.banned) throw new ConvexError({ code: 'unauthorized' });
+  const role = Role.safeParse(user?.role);
+  if (!user || !role.success || user.banned) throw unauthorized();
+  return { user, role: role.data };
+};
+
+const checkAdmin = async (ctx: AuthCtx) => {
+  const { user, role } = await signedInAccount(ctx);
+  if (role !== Role.enum.admin) throw unauthorized();
   return { ctx: { user: { id: user._id, username: user.username ?? null } }, args: {} };
+};
+
+const checkViewer = async (ctx: AuthCtx) => {
+  const { user, role } = await signedInAccount(ctx);
+  return { ctx: { viewer: { id: user._id, role } }, args: {} };
 };
 
 const rawAdminQuery = zCustomQuery(query, { args: {}, input: checkAdmin });
@@ -77,6 +102,8 @@ export const adminMutation = marked('adminMutation', rawAdminMutation);
  * (`system.librarySize`).
  */
 export const adminAction = marked('adminAction', rawAdminAction);
+export const viewerQuery = marked('viewerQuery', zCustomQuery(query, { args: {}, input: checkViewer }));
+export const viewerMutation = marked('viewerMutation', zCustomMutation(mutation, { args: {}, input: checkViewer }));
 export const workerQuery = marked('workerQuery', rawWorkerQuery);
 export const workerMutation = marked('workerMutation', rawWorkerMutation);
 

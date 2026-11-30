@@ -21,6 +21,7 @@ import type * as api_settings from "../api/settings.js";
 import type * as api_setup from "../api/setup.js";
 import type * as api_system from "../api/system.js";
 import type * as api_units from "../api/units.js";
+import type * as api_viewers from "../api/viewers.js";
 import type * as auth from "../auth.js";
 import type * as authOptions from "../authOptions.js";
 import type * as crons from "../crons.js";
@@ -55,6 +56,7 @@ import type * as jobs_passwordPushes from "../jobs/passwordPushes.js";
 import type * as jobs_queue from "../jobs/queue.js";
 import type * as jobs_results from "../jobs/results.js";
 import type * as jobs_worker from "../jobs/worker.js";
+import type * as lib_authAccounts from "../lib/authAccounts.js";
 import type * as lib_derivedState from "../lib/derivedState.js";
 import type * as lib_events from "../lib/events.js";
 import type * as lib_fetchCappedText from "../lib/fetchCappedText.js";
@@ -138,6 +140,7 @@ import type * as sites_definitions from "../sites/definitions.js";
 import type * as sites_lease from "../sites/lease.js";
 import type * as sites_siteInput from "../sites/siteInput.js";
 import type * as updates from "../updates.js";
+import type * as viewers_accounts from "../viewers/accounts.js";
 
 import type {
   ApiFromModules,
@@ -159,6 +162,7 @@ declare const fullApi: ApiFromModules<{
   "api/setup": typeof api_setup;
   "api/system": typeof api_system;
   "api/units": typeof api_units;
+  "api/viewers": typeof api_viewers;
   auth: typeof auth;
   authOptions: typeof authOptions;
   crons: typeof crons;
@@ -193,6 +197,7 @@ declare const fullApi: ApiFromModules<{
   "jobs/queue": typeof jobs_queue;
   "jobs/results": typeof jobs_results;
   "jobs/worker": typeof jobs_worker;
+  "lib/authAccounts": typeof lib_authAccounts;
   "lib/derivedState": typeof lib_derivedState;
   "lib/events": typeof lib_events;
   "lib/fetchCappedText": typeof lib_fetchCappedText;
@@ -276,6 +281,7 @@ declare const fullApi: ApiFromModules<{
   "sites/lease": typeof sites_lease;
   "sites/siteInput": typeof sites_siteInput;
   updates: typeof updates;
+  "viewers/accounts": typeof viewers_accounts;
 }>;
 
 /**

@@ -5,7 +5,7 @@
 -->
 <script setup lang="ts">
 import { api } from '@omnarr/backend/api';
-import { MIN_PASSWORD_LENGTH, USERNAME_PATTERN } from '@omnarr/contracts';
+import { passwordRefusal, usernameRefusal } from '@omnarr/contracts';
 
 import { COPY, refusalText } from '~/lib/firstRun';
 
@@ -18,8 +18,8 @@ const error = ref<string>();
 const pending = ref(false);
 
 function check(): string | undefined {
-  if (!USERNAME_PATTERN.test(state.username)) return refusalText({ error: 'invalidUsername' });
-  if (state.password.length < MIN_PASSWORD_LENGTH) return refusalText({ error: 'weakPassword' });
+  const refusal = usernameRefusal(state.username) ?? passwordRefusal(state.password);
+  if (refusal) return refusalText({ error: refusal });
   if (state.password !== state.repeat) return "The two passwords don't match.";
   return undefined;
 }

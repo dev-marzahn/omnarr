@@ -40,6 +40,9 @@ export const SaveLanguageRequest = z.object({ language: z.string() });
 export type SaveLanguageRequest = z.infer<typeof SaveLanguageRequest>;
 
 /** Better Auth's username rule, which Jellyfin's allows: letters, digits, `_` and `.`, 3–30 characters. */
-export const USERNAME_PATTERN = /^[a-zA-Z0-9_.]{3,30}$/;
+const USERNAME_PATTERN = /^[a-zA-Z0-9_.]{3,30}$/;
 /** Better Auth's minimum password length. */
-export const MIN_PASSWORD_LENGTH = 8;
+const MIN_PASSWORD_LENGTH = 8;
+
+export const usernameRefusal = (username: string) => (USERNAME_PATTERN.test(username) ? undefined : ('invalidUsername' as const));
+export const passwordRefusal = (password: string) => (password.length >= MIN_PASSWORD_LENGTH ? undefined : ('weakPassword' as const));
