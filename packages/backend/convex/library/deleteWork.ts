@@ -30,6 +30,7 @@ import type { Doc, Id, TableNames } from '../_generated/dataModel';
 import { internalMutation, type MutationCtx } from '../_generated/server';
 import { enqueueJob } from '../jobs/queue';
 import { raiseIssue, type OrphanRows } from '../lib/issues';
+import { PAGE_OF_ROWS } from '../lib/limits';
 import { cancelGrab } from '../pipeline/grabs';
 import { cancelForUnit, originalsTwin } from '../pipeline/preparation';
 import { deleteEndedJob, deleteJobRow, ended, jobsByKey } from '../pipeline/retention';
@@ -426,24 +427,31 @@ async function deleteUnit(ctx: MutationCtx, unit: Doc<'units'>, left: Leftovers,
   await deleteAll(ctx, publications, budget);
   for (const table of ['fileVersions', 'issues', 'unitMetadata', 'unitMappings', 'externalIds'] as const) await deleteAll(ctx, await byUnit(table), budget);
 
-  // Play reports grow without bound too: in pages. Events written since the first step (none should be) go with them.
   if (!(await deleteEventsAndAttempts(ctx, unitId, budget))) return false;
-  for (;;) {
-    if (budget.spent) return false;
-    const page = await ctx.db
+  const playReports = () =>
+    ctx.db
       .query('playbackReports')
       .withIndex('by_unit_started', (q) => q.eq('unitId', unitId))
       .take(PAGE_OF_ROWS);
-    await deleteAll(ctx, page, budget);
-    if (page.length < PAGE_OF_ROWS) break;
-  }
+  const watchStates = () =>
+    ctx.db
+      .query('watchStates')
+      .withIndex('by_unit', (q) => q.eq('unitId', unitId))
+      .take(PAGE_OF_ROWS);
+  if (!(await deleteInPages(ctx, playReports, budget)) || !(await deleteInPages(ctx, watchStates, budget))) return false;
   await ctx.db.delete(unitId);
   budget.charge(1);
   return true;
 }
 
-/** Rows read and deleted at a time from a table that only grows. */
-const PAGE_OF_ROWS = 500;
+async function deleteInPages<T extends TableNames>(ctx: MutationCtx, nextPage: () => Promise<{ _id: Id<T> }[]>, budget: Budget): Promise<boolean> {
+  for (;;) {
+    if (budget.spent) return false;
+    const page = await nextPage();
+    await deleteAll(ctx, page, budget);
+    if (page.length < PAGE_OF_ROWS) return true;
+  }
+}
 
 /** A file goes with its last Unit, with the Renditions made from it and their prepare jobs. */
 async function deleteFileLink(ctx: MutationCtx, fileId: Id<'files'>, unitId: Id<'units'>, left: Leftovers, budget: Budget): Promise<void> {

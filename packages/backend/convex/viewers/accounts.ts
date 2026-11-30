@@ -2,6 +2,7 @@ import { CreateViewerResult, ResetViewerPasswordResult, Role, ViewerDto, type Re
 import { zodToConvex } from 'convex-helpers/server/zod4';
 import { v } from 'convex/values';
 
+import { internal } from '../_generated/api';
 import { internalMutation, type MutationCtx, type QueryCtx } from '../_generated/server';
 import { createPasswordAccount, deleteAccount, everyUser, findUser, renameAccount, replacePassword, usernameTaken, type AuthUser } from '../lib/authAccounts';
 
@@ -47,4 +48,5 @@ export const replaceViewerPassword = internalMutation({
 
 export async function removeViewer(ctx: MutationCtx, viewer: AuthUser): Promise<void> {
   await deleteAccount(ctx, viewer._id);
+  await ctx.scheduler.runAfter(0, internal.player.watch.forgetViewer, { viewerId: viewer._id });
 }

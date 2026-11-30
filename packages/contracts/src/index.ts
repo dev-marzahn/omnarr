@@ -4,6 +4,7 @@ export * from './dto/jellyfin.ts';
 export * from './dto/library.ts';
 export * from './dto/metadata.ts';
 export * from './dto/playback.ts';
+export * from './dto/player.ts';
 export * from './dto/scan.ts';
 export * from './dto/settings.ts';
 export * from './dto/system.ts';

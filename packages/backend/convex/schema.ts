@@ -761,15 +761,15 @@ export default defineSchema({
   // One row.
   scanSettings: defineTable({ schedule: zodToConvex(ScanSchedule), lastRunAt: v.optional(v.number()) }),
 
-  // Future tables
-
-  watchState: defineTable({
-    owner: v.string(),
+  watchStates: defineTable({
+    viewerId: v.string(),
     unitId: v.id('units'),
-    positionMs: v.number(),
-    playedAt: v.optional(v.number()),
-    source: v.union(v.literal('jellyfin'), v.literal('platform')),
-  }),
+    positionSeconds: v.number(),
+    watched: v.boolean(),
+    updatedAt: v.number(),
+  })
+    .index('by_viewer_unit', ['viewerId', 'unitId'])
+    .index('by_unit', ['unitId']),
 
   referenceSeeds: defineTable({
     name: v.string(),
