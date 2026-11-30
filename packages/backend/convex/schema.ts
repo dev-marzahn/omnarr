@@ -86,6 +86,7 @@ import {
   UnitKind,
   ExpectedUnit,
   UnitState,
+  ViewerPreferences,
   WorkDetails,
   WorkKind,
 } from '@omnarr/contracts';
@@ -774,6 +775,11 @@ export default defineSchema({
   })
     .index('by_viewer_unit', ['viewerId', 'unitId'])
     .index('by_unit', ['unitId']),
+
+  viewerPreferences: defineTable({
+    viewerId: v.string(),
+    ...zodToConvexFields(ViewerPreferences.shape),
+  }).index('by_viewer', ['viewerId']),
 
   referenceSeeds: defineTable({
     name: v.string(),

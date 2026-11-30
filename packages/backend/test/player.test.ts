@@ -2,11 +2,11 @@ import { HOME_ROW_CARDS, UnitState, ViewerUnitStateName, type ProbeStream, type 
 import { STREAM_TOKEN_LIFETIME_MS, verifyStreamToken } from '@omnarr/contracts/stream';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vite-plus/test';
 
-import { api, components } from '../convex/_generated/api';
+import { api } from '../convex/_generated/api';
 import type { Doc, Id } from '../convex/_generated/dataModel';
 import { PAGE_OF_ROWS } from '../convex/lib/limits';
 import { SEASON_1, seedFile, seedShow, seedUnit, settleUnitStates, WEBDL_PATH } from './fakePrepare';
-import { asAdmin, seedLibraries, settleSearches, setup, type Backend, type Libraries } from './setup';
+import { asAdmin, seedLibraries, settleSearches, setup, signedIn, type Backend, type Libraries } from './setup';
 
 const SECRET = 'test-stream-signing-secret-0123456789';
 const DURATION_SECONDS = 1000;
@@ -45,23 +45,6 @@ let libraries: Libraries;
 let workId: Id<'works'>;
 let pilot: Id<'units'>;
 
-async function signedIn(role: 'admin' | 'viewer', username: string) {
-  const { userId, sessionId } = await t.run(async (ctx) => {
-    const now = Date.now();
-    const create = (input: object) => ctx.runMutation(components.betterAuth.adapter.create, { input } as never) as Promise<{ _id: string }>;
-    const user = await create({
-      model: 'user',
-      data: { name: username, email: `${username}@users.invalid`, emailVerified: false, username, role, createdAt: now, updatedAt: now },
-    });
-    const session = await create({
-      model: 'session',
-      data: { userId: user._id, token: `token-${username}`, expiresAt: 8.64e15, createdAt: now, updatedAt: now },
-    });
-    return { userId: user._id, sessionId: session._id };
-  });
-  return { id: userId, as: t.withIdentity({ subject: userId, sessionId }) };
-}
-
 let mara: Awaited<ReturnType<typeof signedIn>>;
 
 beforeEach(async () => {
@@ -77,7 +60,7 @@ beforeEach(async () => {
     sidecars: [{ path: SIDECAR, language: 'fr', forced: false, sdh: false, format: 'srt' }],
   });
   await settleUnitStates(t);
-  mara = await signedIn('viewer', 'mara');
+  mara = await signedIn(t, 'viewer', 'mara');
 });
 
 afterEach(() => vi.unstubAllEnvs());
@@ -352,7 +335,7 @@ describe('Watch state', () => {
   });
 
   test("each Viewer's Watch state is its own, and the Admin has one too", async () => {
-    const admin = await signedIn('admin', 'leon');
+    const admin = await signedIn(t, 'admin', 'leon');
     await save(400);
     expect((await admin.as.query(api.api.player.unit, { unitId: pilot }))!.watch).toEqual({ watched: false, resumeSeconds: null });
     await admin.as.mutation(api.api.player.setWatched, { unitId: pilot, watched: true });
@@ -470,7 +453,7 @@ describe('the home', () => {
     second = await playableEpisode(workId, 1, 2);
     third = await playableEpisode(workId, 2, 1);
     await settleUnitStates(t);
-    kim = await signedIn('viewer', 'kim');
+    kim = await signedIn(t, 'viewer', 'kim');
   });
 
   const home = (viewer = mara) => viewer.as.query(api.api.player.home, {});
@@ -645,7 +628,7 @@ describe('the home', () => {
 
 describe('cleanup', () => {
   test("a removed Viewer's rows go, in pages, and no one else's", async () => {
-    const kim = await signedIn('viewer', 'kim');
+    const kim = await signedIn(t, 'viewer', 'kim');
     await kim.as.mutation(api.api.player.savePosition, { unitId: pilot, seconds: 100 });
     await t.run(async (ctx) => {
       for (let episode = 2; episode <= PAGE_OF_ROWS + 2; episode++) {

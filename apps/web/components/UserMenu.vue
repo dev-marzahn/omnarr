@@ -15,6 +15,7 @@ const name = computed(() => {
 });
 const compact = computed(() => avatarOnly(props.placement));
 const inBar = computed(() => props.placement === 'bar');
+const languagesOpen = ref(false);
 
 const MODES = [
   { value: 'system', label: 'System', icon: 'i-lucide-monitor' },
@@ -31,6 +32,7 @@ const items = computed<DropdownMenuItem[][]>(() => [
   [{ type: 'label', label: `Signed in as ${name.value}` }],
   [
     ...accountItems(role.value),
+    { label: 'Playback languages', icon: 'i-lucide-languages', onSelect: () => (languagesOpen.value = true) },
     {
       label: 'Appearance',
       icon: colorMode.value === 'dark' ? 'i-lucide-moon' : 'i-lucide-sun',
@@ -74,4 +76,5 @@ const items = computed<DropdownMenuItem[][]>(() => [
       </span>
     </UButton>
   </UDropdownMenu>
+  <PlaybackLanguagesModal v-model:open="languagesOpen" />
 </template>
