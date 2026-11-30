@@ -1,0 +1,5 @@
+services:
+  stream:
+    image: ${E2E_WORKER_IMAGE:?}
+    volumes:
+      - e2e-data:/data:ro
