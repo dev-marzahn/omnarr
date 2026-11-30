@@ -10,7 +10,7 @@ import { api } from '@omnarr/backend/api';
 import type { LibraryKind } from '@omnarr/contracts';
 
 import { activeDownloadsLine, seedingMarker } from '~/lib/downloads';
-import { libraryQuery, libraryState, type LibraryView, workLine } from '~/lib/library';
+import { libraryQuery, libraryState, type LibraryView, workFilterOf, workLine } from '~/lib/library';
 import { activePreparationsLine } from '~/lib/preparingProgress';
 import { matchesFilter, type WorkFilter } from '~/lib/unitStates';
 
@@ -48,6 +48,7 @@ function update(next: Partial<{ view: LibraryView; filter: WorkFilter; q: string
   void router.replace({ query: libraryQuery(route.query, merged) as Record<string, string> });
 }
 watch(text, (q) => update({ q }));
+const selectFilter = (value: string | undefined) => update({ filter: workFilterOf(value) });
 
 const adding = ref(false);
 const works = computed(() => data.value?.works ?? []);
@@ -75,7 +76,7 @@ async function onSubscribed(workId: string, title: string) {
       >
         <template v-if="data?.library && works.length > 0" #toolbar>
           <!-- Writes ?filter= itself; the list reads it back from the route. -->
-          <ResponsiveFilter :items="filters" class="flex-1 sm:flex-none" />
+          <ResponsiveFilter :model-value="filter" :items="filters" class="flex-1 sm:flex-none" @update:model-value="selectFilter" />
           <span class="hidden sm:block flex-1" />
           <UInput v-model="text" icon="i-lucide-search" placeholder="Filter by title" aria-label="Filter by title" class="w-36 sm:w-60" />
           <UFieldGroup>

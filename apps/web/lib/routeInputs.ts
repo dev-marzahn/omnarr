@@ -7,14 +7,12 @@
 // the network only when there is no session yet, or on the pages that
 // change it (sign-in, setup).
 
-import type { SetupState } from '@omnarr/contracts';
+import { Role, type SetupState } from '@omnarr/contracts';
 
-/**
- * Whether the browser has a session (throws when the check fails), and a listener for anything that
- * may have changed it: Better Auth's sign-in/sign-out signal, and its session store turning empty.
- */
+export const sessionRole = (user: { role?: unknown } | null | undefined): Role | null => (user ? (Role.safeParse(user.role).data ?? null) : null);
+
 export type SessionSource = {
-  fetch(): Promise<boolean>;
+  fetch(): Promise<Role | null>;
   onChange(listener: () => void): void;
 };
 
@@ -23,30 +21,24 @@ export type StateSource = {
   subscribe(onValue: (state: SetupState) => void, onError: (error: unknown) => void): () => void;
 };
 
-export type Inputs = { signedIn: boolean; state: SetupState };
+export type Inputs = { role: Role | null; state: SetupState };
 
 export type RouteInputs = {
-  /**
-   * The inputs. `fresh` asks for the session again even when one is kept: Better Auth fires its
-   * signal only after `signIn` and `signOut` resolve, and their pages navigate at once. Throws when
-   * setup.state fails; the next read subscribes again.
-   */
   read(options?: { fresh?: boolean }): Promise<Inputs>;
-  /**
-   * Checks a kept session again, in the background of a page change, when the last check is older
-   * than `recheckMs` or setup.state has no step for it, so a session the server ended still leads to
-   * sign-in. Resolves to the new inputs when it ended, else undefined.
-   */
   recheck(): Promise<Inputs | undefined>;
 };
 
 export function createRouteInputs(
   session: SessionSource,
   setup: StateSource,
-  { settleMs = 2000, recheckMs = 60_000, now = Date.now }: { settleMs?: number; recheckMs?: number; now?: () => number } = {},
+  {
+    settleMs = 2000,
+    recheckMs = 60_000,
+    viewerRecheckMs = 5_000,
+    now = Date.now,
+  }: { settleMs?: number; recheckMs?: number; viewerRecheckMs?: number; now?: () => number } = {},
 ): RouteInputs {
-  /** Set only while a session is known to exist. */
-  let kept = false;
+  let kept: Role | null = null;
   let checkedAt = 0;
   let state: SetupState | undefined;
   let failure: unknown;
@@ -68,7 +60,7 @@ export function createRouteInputs(
   };
   subscribe();
   session.onChange(() => {
-    kept = false;
+    kept = null;
   });
 
   /** Resolves once `ready()` holds, checked on each setup.state update, or after `timeoutMs`. */
@@ -87,14 +79,15 @@ export function createRouteInputs(
       waiting.add(check);
     });
 
-  /** The session as the server sees it; a failed check counts as none and isn't kept. */
-  async function check(): Promise<boolean> {
+  async function check(): Promise<Role | null> {
     checkedAt = now();
-    kept = await session.fetch().catch(() => false);
+    kept = await session.fetch().catch(() => null);
     return kept;
   }
 
-  async function withState(signedIn: boolean, justSignedIn = false): Promise<Inputs> {
+  const adminWithoutStep = (role: Role | null) => role === 'admin' && state !== undefined && state.adminExists && state.step === undefined;
+
+  async function withState(role: Role | null, justSignedIn = false): Promise<Inputs> {
     // A failed setup.state is asked again on the next page change, as a one-shot query was: a
     // passing error (the server restarting) must not send every later page to sign-in.
     if (failure !== undefined) {
@@ -105,35 +98,30 @@ export function createRouteInputs(
     }
     await until(() => state !== undefined || failure !== undefined);
     if (failure !== undefined) throw failure;
-    // Right after sign-in the Convex client may still be fetching its token; the step comes with it.
-    // Only then: a session that isn't an admin's never gets a step, and must not wait on every click.
-    const stepMissing = () => state!.adminExists && state!.step === undefined;
-    if (justSignedIn && stepMissing()) await until(() => !stepMissing(), settleMs);
-    return { signedIn, state: state! };
+    if (justSignedIn) await until(() => !adminWithoutStep(role), settleMs);
+    return { role, state: state! };
   }
 
   async function read({ fresh = false } = {}): Promise<Inputs> {
-    if (kept && !fresh) return withState(true);
+    if (kept && !fresh) return withState(kept);
     const wasKept = kept;
-    const signedIn = await check();
-    return withState(signedIn, signedIn && !wasKept);
+    const role = await check();
+    return withState(role, role !== null && !wasKept);
   }
 
   let rechecking: Promise<Inputs | undefined> | undefined;
 
   async function recheck(): Promise<Inputs | undefined> {
     if (!kept || rechecking) return undefined;
-    // A kept session without a step may be one the server revoked (setup.state answers it as
-    // signed out): ask at once rather than after recheckMs.
-    const stepMissing = state !== undefined && state.adminExists && state.step === undefined;
-    if (!stepMissing && now() - checkedAt < recheckMs) return undefined;
+    const interval = kept === 'viewer' ? viewerRecheckMs : recheckMs;
+    if (!adminWithoutStep(kept) && now() - checkedAt < interval) return undefined;
     checkedAt = now();
+    const asked = kept;
     rechecking = (async () => {
-      // Only an answer ends a kept session: a check that fails (the server is busy or away) keeps it.
-      const signedIn = await session.fetch().catch(() => true);
-      if (signedIn || !kept) return undefined;
-      kept = false;
-      return withState(false);
+      const role = await session.fetch().catch(() => asked);
+      if (role === asked) return undefined;
+      if (kept === asked) kept = role;
+      return withState(role);
     })().finally(() => (rechecking = undefined));
     return rechecking;
   }

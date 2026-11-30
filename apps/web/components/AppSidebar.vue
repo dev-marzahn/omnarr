@@ -1,14 +1,8 @@
-<!--
-  The sidebar: Library, Scan with the untracked count, Issues, Settings,
-  System with the worker dot, About; "Open Jellyfin" and the user menu in
-  the footer. From lg it is always shown and collapses to icons, a parent's
-  children opening as a flyout; below lg it is a slideover from the left
-  that closes on navigation.
--->
 <script setup lang="ts">
 import { api } from '@omnarr/backend/api';
 
 import { activeNav, navBadges, sidebarItems } from '~/lib/nav';
+import { ADMIN_HOME } from '~/lib/shells';
 
 const route = useRoute();
 const workKind = usePageWorkKind();
@@ -25,6 +19,7 @@ const items = computed(() =>
 );
 const jellyfin = useJellyfinAddress();
 const open = ref(false);
+const watchTarget = useShellSwitch('player');
 </script>
 
 <template>
@@ -40,11 +35,8 @@ const open = ref(false);
     :ui="{ footer: 'flex-col items-stretch gap-1 border-t border-default py-3', body: 'gap-1' }"
   >
     <template #header="{ collapsed }">
-      <NuxtLink to="/library" class="flex items-center gap-2 min-w-0" :class="collapsed ? 'mx-auto' : ''" aria-label="omnarr">
-        <span class="size-7 shrink-0 rounded-lg bg-inverted text-inverted grid place-items-center">
-          <UIcon name="i-lucide-play" class="size-4" />
-        </span>
-        <span v-if="!collapsed" class="font-semibold text-highlighted">omnarr</span>
+      <NuxtLink :to="ADMIN_HOME" class="min-w-0" :class="collapsed ? 'mx-auto' : ''" aria-label="omnarr">
+        <AppMark :icon-only="collapsed" />
       </NuxtLink>
     </template>
 
@@ -53,6 +45,19 @@ const open = ref(false);
     </template>
 
     <template #footer="{ collapsed }">
+      <UTooltip text="Watch" :disabled="!collapsed">
+        <UButton
+          :to="watchTarget"
+          icon="i-lucide-tv-minimal-play"
+          :label="collapsed ? undefined : 'Watch'"
+          aria-label="Watch"
+          color="neutral"
+          variant="outline"
+          :block="!collapsed"
+          :square="collapsed"
+          :class="collapsed ? 'mx-auto' : 'justify-start'"
+        />
+      </UTooltip>
       <UNavigationMenu
         :items="[{ label: 'Open Jellyfin', icon: 'i-lucide-external-link', to: jellyfin, target: '_blank' }]"
         orientation="vertical"
@@ -60,7 +65,7 @@ const open = ref(false);
         tooltip
         :external-icon="false"
       />
-      <UserMenu :collapsed="collapsed" />
+      <UserMenu :placement="collapsed ? 'rail' : 'sidebar'" />
     </template>
   </UDashboardSidebar>
 </template>

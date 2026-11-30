@@ -8,7 +8,7 @@ import {
   DEFAULT_LIMITS,
   type FailureCode,
   type JobResult,
-  type LanguageCode,
+  languageName,
   ORIGINAL_RESTORED,
   type PreparePayload,
   RESTORE_QUEUED,
@@ -353,44 +353,13 @@ export const prepareAll = internalMutation({
   },
 });
 
-/** English names of the subtitle languages a dropped track can have. */
-const LANGUAGE_NAMES: Record<Exclude<LanguageCode, 'multi'>, string> = {
-  en: 'English',
-  de: 'German',
-  fr: 'French',
-  es: 'Spanish',
-  it: 'Italian',
-  pt: 'Portuguese',
-  nl: 'Dutch',
-  pl: 'Polish',
-  ru: 'Russian',
-  ja: 'Japanese',
-  ko: 'Korean',
-  zh: 'Chinese',
-  sv: 'Swedish',
-  no: 'Norwegian',
-  da: 'Danish',
-  fi: 'Finnish',
-  tr: 'Turkish',
-  el: 'Greek',
-  hu: 'Hungarian',
-  cs: 'Czech',
-  uk: 'Ukrainian',
-  he: 'Hebrew',
-  ar: 'Arabic',
-  hi: 'Hindi',
-  th: 'Thai',
-  vi: 'Vietnamese',
-};
-
 type Dropped = Extract<JobResult, { class: 'prepare'; noChange: false }>['droppedTracks'];
 
 /** The note for dropped image tracks: "Dropped 2 image subtitle tracks (English, English forced): OCR comes later". */
 export function droppedNote(dropped: Dropped): string | undefined {
   if (dropped.length === 0) return undefined;
   const names = dropped.map((track) => {
-    const language =
-      track.language === undefined || track.language === 'und' || track.language === 'multi' ? 'Unknown language' : LANGUAGE_NAMES[track.language];
+    const language = languageName(track.language);
     return track.forced ? `${language} forced` : language;
   });
   return `Dropped ${dropped.length} image subtitle track${dropped.length === 1 ? '' : 's'} (${names.join(', ')}): OCR comes later`;

@@ -33,6 +33,8 @@ export default defineNuxtConfig({
       convexSiteUrl: '',
       // NUXT_PUBLIC_JELLYFIN_PUBLIC_URL (OMNARR_JELLYFIN_URL): Jellyfin as users' devices reach it.
       jellyfinPublicUrl: '',
+      streamUrl: '',
+      streamPort: '3212',
       // NUXT_PUBLIC_WEB_URL (OMNARR_WEB_URL): only shown on first run's address step; the browser is already on it.
       webUrl: '',
       // NUXT_PUBLIC_WEB_PORT, NUXT_PUBLIC_CONVEX_PORT, NUXT_PUBLIC_CONVEX_SITE_PORT, NUXT_PUBLIC_JELLYFIN_PORT: the published ports.

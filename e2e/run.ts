@@ -37,6 +37,7 @@ const SCENARIOS: Record<string, string> = {
   stackUpgrade: 'stackUpgrade.e2e.ts',
   nyaa: 'nyaa.e2e.ts',
   sites: 'sites.e2e.ts',
+  player: 'player.e2e.ts',
 };
 
 const asked = process.argv.slice(2);

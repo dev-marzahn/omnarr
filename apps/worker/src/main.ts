@@ -69,12 +69,14 @@ import { VpnMonitor } from './runtime/vpnMonitor.ts';
 import { readSecret, readWorkerToken } from './secrets.ts';
 import { runSetupClients } from './setup/clients.ts';
 import { MOUNTS, runSetup, showSetupPassword } from './setup/setup.ts';
+import { serveStream } from './stream/server.ts';
 import { LogBuffer } from './supportBundle.ts';
 import { startWorker } from './worker.ts';
 
 if (process.argv[2] === 'setup-clients') process.exit(runSetupClients(process.env, (line) => console.log(line)));
 if (process.argv[2] === 'setup') process.exit(runSetup(process.env, { log: (line) => console.log(line) }));
 if (process.argv[2] === 'show-setup-password') process.exit(showSetupPassword(process.env, MOUNTS, (line) => console.log(line)));
+if (process.argv[2] === 'stream') process.exit(await serveStream(process.env, (line) => console.log(line)));
 
 function required(name: string): string {
   const value = process.env[name];

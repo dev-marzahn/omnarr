@@ -1,8 +1,5 @@
 # The e2e's override over the shipped compose files:
 #
-#   docker compose -p <project> --project-directory <tmp> \
-#     -f compose.yml -f e2e/compose.test.yml --profile test up -d --wait
-#
 # e2e/stack.ts runs it. The project directory is a temporary folder holding
 # vpn/ and backups/, so the root files' ./vpn and ./backups land there; the
 # fakes' folder is named by E2E_FAKES, an absolute path. What it changes:

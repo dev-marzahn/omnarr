@@ -35,6 +35,7 @@ describe('the active sidebar item for a route', () => {
     expect(activeNav(route('/settings/metadata'))).toBe('metadata');
     expect(activeNav(route('/settings/downloads'))).toBe('downloads');
     expect(activeNav(route('/settings/playback/movies'))).toBe('playback');
+    expect(activeNav(route('/settings/viewers'))).toBe('viewers');
     expect(activeNav(route('/system'))).toBe('system');
     expect(activeNav(route('/about'))).toBe('about');
   });
@@ -97,7 +98,7 @@ describe('the sidebar items', () => {
       ['Library', 'Series', 'Movies'],
       ['Scan'],
       ['Issues'],
-      ['Settings', 'Indexers', 'Release profiles', 'Blocklist', 'Metadata', 'Downloads', 'Libraries & playback'],
+      ['Settings', 'Indexers', 'Release profiles', 'Blocklist', 'Metadata', 'Downloads', 'Libraries & playback', 'Viewers'],
       ['System'],
       ['About'],
     ]);
@@ -109,7 +110,7 @@ describe('the sidebar items', () => {
     const library = items[0]!.children!;
     expect(library.map((c) => c.to)).toEqual(['/library', '/library?kind=movies']);
     expect(items.find((item) => item.label === 'Issues')!.to).toBe('/issues');
-    expect(items.find((item) => item.label === 'Settings')!.children!.at(-1)!.to).toBe('/settings/playback/series');
+    expect(items.find((item) => item.label === 'Settings')!.children!.at(-1)!.to).toBe('/settings/viewers');
   });
 
   test('only the active item is active, and its parent is marked too', () => {

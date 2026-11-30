@@ -22,10 +22,10 @@ const { data, error, isLoading } = useQuery(api.api.settings.blocklist, {});
 const unblock = useMutation(api.api.settings.unblock);
 const toast = useToast();
 
-const filter = ref<string>('all');
 const text = ref('');
 const entries = computed(() => data.value ?? []);
 const filters = computed(() => blocklistFilters(entries.value));
+const filter = useQueryChoice('filter', () => filters.value.map((item) => item.value), 'all');
 const shown = computed(() => entries.value.filter((entry) => matchesBlocklistFilter(entry, filter.value as BlocklistKindFilter, text.value)));
 const added = new Intl.DateTimeFormat(undefined, { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
 const rows = computed(() => blocklistRows(shown.value, added.format));

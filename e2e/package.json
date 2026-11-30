@@ -21,6 +21,7 @@
     "@omnarr/contracts": "workspace:*",
     "@types/node": "catalog:",
     "convex": "catalog:",
+    "playwright": "catalog:",
     "vite-plus": "catalog:"
   }
 }

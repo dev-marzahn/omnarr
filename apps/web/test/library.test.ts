@@ -2,7 +2,7 @@
 import type { WorkSummary } from '@omnarr/contracts';
 import { describe, expect, test } from 'vite-plus/test';
 
-import { alreadySearchingToast, libraryQuery, libraryState, workLine } from '../lib/library';
+import { alreadySearchingToast, libraryQuery, libraryState, workFilterOf, workLine } from '../lib/library';
 
 describe('alreadySearchingToast', () => {
   test('nothing when no episode was skipped', () => {
@@ -24,6 +24,12 @@ describe('libraryState and libraryQuery', () => {
   test('read from the query; unknown values fall back', () => {
     expect(libraryState({ view: 'list', filter: 'missing', q: 'harbor' })).toEqual({ view: 'list', filter: 'missing', q: 'harbor' });
     expect(libraryState({ view: 'tiles', filter: 'everything', q: ['a', 'b'] })).toEqual({ view: undefined, filter: 'all', q: '' });
+  });
+
+  test('a filter the tabs pick is kept, anything else is All', () => {
+    expect(workFilterOf('notInTargetFormat')).toBe('notInTargetFormat');
+    expect(workFilterOf('everything')).toBe('all');
+    expect(workFilterOf(undefined)).toBe('all');
   });
 
   test('written back without the defaults, keeping other parameters such as kind', () => {

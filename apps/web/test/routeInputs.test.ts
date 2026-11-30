@@ -3,14 +3,14 @@
 // a click. The route inputs now ask the network only when there is no
 // session yet, on the sign-in and setup pages, and once a minute in the
 // background.
-import type { SetupState } from '@omnarr/contracts';
+import type { Role, SetupState } from '@omnarr/contracts';
 import { describe, expect, test, vi } from 'vite-plus/test';
 
-import { createRouteInputs, type SessionSource, type StateSource } from '../lib/routeInputs';
+import { createRouteInputs, type SessionSource, sessionRole, type StateSource } from '../lib/routeInputs';
 
 const DONE: SetupState = { adminExists: true, step: 'done' };
 
-function fakeSession(initial: boolean | Error) {
+function fakeSession(initial: Role | null | Error) {
   let answer = initial;
   const listeners: (() => void)[] = [];
   const fetch = vi.fn(async () => {
@@ -21,7 +21,7 @@ function fakeSession(initial: boolean | Error) {
   return {
     session,
     fetch,
-    answer: (value: boolean | Error) => void (answer = value),
+    answer: (value: Role | null | Error) => void (answer = value),
     signal: () => listeners.forEach((listener) => listener()),
   };
 }
@@ -53,19 +53,19 @@ function fakeState(initial?: SetupState) {
 
 describe('createRouteInputs', () => {
   test('a kept session and the live setup.state answer later page changes without the network', async () => {
-    const { session, fetch } = fakeSession(true);
+    const { session, fetch } = fakeSession('admin');
     const { setup, subscribe } = fakeState(DONE);
     const inputs = createRouteInputs(session, setup);
 
-    expect(await inputs.read()).toEqual({ signedIn: true, state: DONE });
-    expect(await inputs.read()).toEqual({ signedIn: true, state: DONE });
-    expect(await inputs.read()).toEqual({ signedIn: true, state: DONE });
+    expect(await inputs.read()).toEqual({ role: 'admin', state: DONE });
+    expect(await inputs.read()).toEqual({ role: 'admin', state: DONE });
+    expect(await inputs.read()).toEqual({ role: 'admin', state: DONE });
     expect(fetch).toHaveBeenCalledTimes(1);
     expect(subscribe).toHaveBeenCalledTimes(1);
   });
 
   test('a page change reads the latest setup.state', async () => {
-    const { session } = fakeSession(true);
+    const { session } = fakeSession('admin');
     const { setup, push } = fakeState({ adminExists: true, step: 'address' });
     const inputs = createRouteInputs(session, setup);
 
@@ -75,37 +75,37 @@ describe('createRouteInputs', () => {
   });
 
   test('without a session every page change asks again, so a sign-in is seen at once', async () => {
-    const { session, fetch, answer } = fakeSession(false);
+    const { session, fetch, answer } = fakeSession(null);
     const { setup } = fakeState(DONE);
     const inputs = createRouteInputs(session, setup);
 
-    expect((await inputs.read()).signedIn).toBe(false);
+    expect((await inputs.read()).role).toBeNull();
     // signIn resolved; Better Auth's signal comes 10 ms later, after the login page navigated.
-    answer(true);
-    expect((await inputs.read()).signedIn).toBe(true);
+    answer('admin');
+    expect((await inputs.read()).role).toBe('admin');
     expect(fetch).toHaveBeenCalledTimes(2);
   });
 
   test('the sign-in and setup pages ask again even with a kept session, so a sign-out is seen at once', async () => {
-    const { session, answer } = fakeSession(true);
+    const { session, answer } = fakeSession('admin');
     const { setup } = fakeState(DONE);
     const inputs = createRouteInputs(session, setup);
 
     await inputs.read();
     // signOut resolved; the menu navigates to /login before the signal.
-    answer(false);
-    expect((await inputs.read({ fresh: true })).signedIn).toBe(false);
+    answer(null);
+    expect((await inputs.read({ fresh: true })).role).toBeNull();
   });
 
   test("Better Auth's signal drops a kept session", async () => {
-    const { session, answer, signal } = fakeSession(true);
+    const { session, answer, signal } = fakeSession('admin');
     const { setup } = fakeState(DONE);
     const inputs = createRouteInputs(session, setup);
 
     await inputs.read();
-    answer(false);
+    answer(null);
     signal();
-    expect((await inputs.read()).signedIn).toBe(false);
+    expect((await inputs.read()).role).toBeNull();
   });
 
   test('a failed session check counts as signed out and is asked again next time', async () => {
@@ -113,26 +113,26 @@ describe('createRouteInputs', () => {
     const { setup } = fakeState(DONE);
     const inputs = createRouteInputs(session, setup);
 
-    expect((await inputs.read()).signedIn).toBe(false);
-    answer(true);
-    expect((await inputs.read()).signedIn).toBe(true);
+    expect((await inputs.read()).role).toBeNull();
+    answer('admin');
+    expect((await inputs.read()).role).toBe('admin');
   });
 
   test('the first page change waits for setup.state, and a failing one throws', async () => {
-    const { session } = fakeSession(true);
+    const { session } = fakeSession('admin');
     const { setup, push, fail } = fakeState();
     const inputs = createRouteInputs(session, setup);
 
     const first = inputs.read();
     push(DONE);
-    expect(await first).toEqual({ signedIn: true, state: DONE });
+    expect(await first).toEqual({ role: 'admin', state: DONE });
 
     fail(new Error('setup.state failed'));
     await expect(inputs.read()).rejects.toThrow('setup.state failed');
   });
 
   test('a setup.state error that passes is asked again on the next page change, not kept until a reload', async () => {
-    const { session } = fakeSession(true);
+    const { session } = fakeSession('admin');
     const { setup, subscribe, unsubscribe, fail, answer } = fakeState(DONE);
     const inputs = createRouteInputs(session, setup);
     await inputs.read();
@@ -140,13 +140,13 @@ describe('createRouteInputs', () => {
     // The NAS hiccups: the live query errors, and the server is back before the next click.
     fail(new Error('backend restarting'));
     answer(DONE);
-    expect(await inputs.read()).toEqual({ signedIn: true, state: DONE });
+    expect(await inputs.read()).toEqual({ role: 'admin', state: DONE });
     expect(unsubscribe).toHaveBeenCalledTimes(1);
     expect(subscribe).toHaveBeenCalledTimes(2);
   });
 
   test('a setup.state error that lasts sends that page change to sign-in, and the next one tries again', async () => {
-    const { session } = fakeSession(true);
+    const { session } = fakeSession('admin');
     const { setup, fail, answer } = fakeState(DONE);
     const inputs = createRouteInputs(session, setup);
     await inputs.read();
@@ -154,20 +154,20 @@ describe('createRouteInputs', () => {
     fail(new Error('backend away'));
     await expect(inputs.read()).rejects.toThrow('backend away');
     answer(DONE);
-    expect(await inputs.read()).toEqual({ signedIn: true, state: DONE });
+    expect(await inputs.read()).toEqual({ role: 'admin', state: DONE });
   });
 
   test('a kept session the server revoked costs no wait, and is rechecked at once', async () => {
     vi.useFakeTimers();
     try {
-      const { session, fetch, answer } = fakeSession(true);
+      const { session, fetch, answer } = fakeSession('admin');
       const { setup, push } = fakeState(DONE);
       const inputs = createRouteInputs(session, setup, { settleMs: 2000, recheckMs: 60_000, now: () => 0 });
       await inputs.read();
 
       // Revoked: setup.state now answers the browser as signed out, without a step.
       push({ adminExists: true });
-      answer(false);
+      answer(null);
       let answered = false;
       const next = inputs.read().then((value) => {
         answered = true;
@@ -175,10 +175,10 @@ describe('createRouteInputs', () => {
       });
       await vi.advanceTimersByTimeAsync(0);
       expect(answered).toBe(true);
-      expect((await next).signedIn).toBe(true);
+      expect((await next).role).toBe('admin');
 
       // Well inside recheckMs, the missing step asks the server now.
-      expect(await inputs.recheck()).toEqual({ signedIn: false, state: { adminExists: true } });
+      expect(await inputs.recheck()).toEqual({ role: null, state: { adminExists: true } });
       expect(fetch).toHaveBeenCalledTimes(2);
     } finally {
       vi.useRealTimers();
@@ -186,7 +186,7 @@ describe('createRouteInputs', () => {
   });
 
   test('concurrent rechecks share one session check', async () => {
-    const { session, fetch } = fakeSession(true);
+    const { session, fetch } = fakeSession('admin');
     const { setup } = fakeState({ adminExists: true });
     const inputs = createRouteInputs(session, setup, { settleMs: 0, now: () => 0 });
     await inputs.read();
@@ -198,7 +198,7 @@ describe('createRouteInputs', () => {
   test('right after sign-in it waits for the step that comes with the token, up to settleMs', async () => {
     vi.useFakeTimers();
     try {
-      const { session } = fakeSession(true);
+      const { session } = fakeSession('admin');
       const { setup, push } = fakeState({ adminExists: true });
       const inputs = createRouteInputs(session, setup, { settleMs: 2000 });
 
@@ -211,10 +211,82 @@ describe('createRouteInputs', () => {
     }
   });
 
-  test("a session that isn't an admin's (no step) waits settleMs once, at sign-in, not on every page change", async () => {
+  test('a Viewer signing in never waits for a step', async () => {
     vi.useFakeTimers();
     try {
-      const { session } = fakeSession(true);
+      const { session } = fakeSession('viewer');
+      const { setup } = fakeState({ adminExists: true });
+      const inputs = createRouteInputs(session, setup, { settleMs: 2000, now: () => 0 });
+
+      let answered = false;
+      const atSignIn = inputs.read().then((value) => ((answered = true), value));
+      await vi.advanceTimersByTimeAsync(0);
+      expect(answered).toBe(true);
+      expect(await atSignIn).toEqual({ role: 'viewer', state: { adminExists: true } });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  test('a removed or reset Viewer is sent to sign-in on the first page change after viewerRecheckMs, well before recheckMs', async () => {
+    let clock = 0;
+    const { session, fetch, answer } = fakeSession('viewer');
+    const { setup } = fakeState(DONE);
+    const inputs = createRouteInputs(session, setup, { recheckMs: 60_000, viewerRecheckMs: 5_000, now: () => clock });
+    await inputs.read();
+
+    answer(null);
+    clock = 4_000;
+    expect(await inputs.recheck()).toBeUndefined();
+    expect(fetch).toHaveBeenCalledTimes(1);
+    clock = 5_000;
+    expect(await inputs.recheck()).toEqual({ role: null, state: DONE });
+  });
+
+  test("a recheck still reports a session that ended when Better Auth's signal drops it during the check", async () => {
+    let clock = 0;
+    const { session, fetch, signal } = fakeSession('viewer');
+    const { setup } = fakeState(DONE);
+    const inputs = createRouteInputs(session, setup, { viewerRecheckMs: 5_000, now: () => clock });
+    await inputs.read();
+
+    fetch.mockImplementationOnce(async () => {
+      signal();
+      return null;
+    });
+    clock = 5_000;
+    expect(await inputs.recheck()).toEqual({ role: null, state: DONE });
+  });
+
+  test("an Admin's kept session waits the full recheckMs", async () => {
+    let clock = 0;
+    const { session, fetch } = fakeSession('admin');
+    const { setup } = fakeState(DONE);
+    const inputs = createRouteInputs(session, setup, { recheckMs: 60_000, viewerRecheckMs: 5_000, now: () => clock });
+    await inputs.read();
+
+    clock = 30_000;
+    expect(await inputs.recheck()).toBeUndefined();
+    expect(fetch).toHaveBeenCalledTimes(1);
+  });
+
+  test('a recheck that finds another role reports it', async () => {
+    let clock = 0;
+    const { session, answer } = fakeSession('admin');
+    const { setup } = fakeState(DONE);
+    const inputs = createRouteInputs(session, setup, { now: () => clock });
+
+    await inputs.read();
+    clock = 61_000;
+    answer('viewer');
+    expect(await inputs.recheck()).toEqual({ role: 'viewer', state: DONE });
+    expect((await inputs.read()).role).toBe('viewer');
+  });
+
+  test("an admin's session whose step never comes waits settleMs once, at sign-in, not on every page change", async () => {
+    vi.useFakeTimers();
+    try {
+      const { session } = fakeSession('admin');
       const { setup } = fakeState({ adminExists: true });
       const inputs = createRouteInputs(session, setup, { settleMs: 2000 });
 
@@ -241,7 +313,7 @@ describe('createRouteInputs', () => {
   describe('recheck', () => {
     test('asks at most once per recheckMs, and reports a session the server ended', async () => {
       let clock = 0;
-      const { session, fetch, answer } = fakeSession(true);
+      const { session, fetch, answer } = fakeSession('admin');
       const { setup } = fakeState(DONE);
       const inputs = createRouteInputs(session, setup, { recheckMs: 60_000, now: () => clock });
 
@@ -254,14 +326,14 @@ describe('createRouteInputs', () => {
       expect(fetch).toHaveBeenCalledTimes(2);
 
       clock = 122_000;
-      answer(false);
-      expect(await inputs.recheck()).toEqual({ signedIn: false, state: DONE });
-      expect((await inputs.read()).signedIn).toBe(false);
+      answer(null);
+      expect(await inputs.recheck()).toEqual({ role: null, state: DONE });
+      expect((await inputs.read()).role).toBeNull();
     });
 
     test('a check that fails keeps the session', async () => {
       let clock = 0;
-      const { session, answer } = fakeSession(true);
+      const { session, answer } = fakeSession('admin');
       const { setup } = fakeState(DONE);
       const inputs = createRouteInputs(session, setup, { now: () => clock });
 
@@ -269,11 +341,11 @@ describe('createRouteInputs', () => {
       clock = 61_000;
       answer(new Error('busy'));
       expect(await inputs.recheck()).toBeUndefined();
-      expect((await inputs.read()).signedIn).toBe(true);
+      expect((await inputs.read()).role).toBe('admin');
     });
 
     test('does nothing without a kept session', async () => {
-      const { session, fetch } = fakeSession(false);
+      const { session, fetch } = fakeSession(null);
       const { setup } = fakeState(DONE);
       const inputs = createRouteInputs(session, setup, { now: () => 1e9 });
 
@@ -281,5 +353,16 @@ describe('createRouteInputs', () => {
       expect(await inputs.recheck()).toBeUndefined();
       expect(fetch).toHaveBeenCalledTimes(1);
     });
+  });
+});
+
+describe('sessionRole', () => {
+  test("a session's user gives its role; no user, or a role omnarr doesn't know, is no session", () => {
+    expect(sessionRole({ role: 'admin' })).toBe('admin');
+    expect(sessionRole({ role: 'viewer' })).toBe('viewer');
+    expect(sessionRole({ role: 'user' })).toBeNull();
+    expect(sessionRole({})).toBeNull();
+    expect(sessionRole(null)).toBeNull();
+    expect(sessionRole(undefined)).toBeNull();
   });
 });

@@ -9,7 +9,12 @@ import { afterEach, beforeEach, expect, test } from 'vite-plus/test';
 import { runHook } from '../../image/hooks.ts';
 
 const KEY = 'planted-admin-key';
-const PLANTED = { workerToken: 'planted-worker-token', authSecret: 'planted-auth-secret', setupPassword: 'planted-setup-password' };
+const PLANTED = {
+  workerToken: 'planted-worker-token',
+  authSecret: 'planted-auth-secret',
+  streamSigningSecret: 'planted-stream-signing-secret',
+  setupPassword: 'planted-setup-password',
+};
 
 type Call = { path: string; body: unknown; auth: string | undefined };
 let server: Server;
@@ -49,6 +54,7 @@ beforeEach(async () => {
   secretsDir = mkdtempSync(join(tmpdir(), 'omnarr-backend-secrets-'));
   writeFileSync(join(secretsDir, 'worker_token'), `${PLANTED.workerToken}\n`);
   writeFileSync(join(secretsDir, 'better_auth_secret'), PLANTED.authSecret);
+  writeFileSync(join(secretsDir, 'stream_signing_secret'), PLANTED.streamSigningSecret);
   writeFileSync(join(secretsDir, 'setup_password'), PLANTED.setupPassword);
 });
 afterEach(() => {
@@ -70,7 +76,13 @@ const writes = () => calls.filter((call) => call.path === '/api/update_environme
 
 test('pre-push writes the variables with the admin key, then nothing on a second run', async () => {
   expect((await run('pre-push')).code).toBe(0);
-  expect(variables).toMatchObject({ WORKER_TOKEN: PLANTED.workerToken, BETTER_AUTH_SECRET: PLANTED.authSecret, WEB_PORT: '3000', UPDATE_CHECK: 'on' });
+  expect(variables).toMatchObject({
+    WORKER_TOKEN: PLANTED.workerToken,
+    BETTER_AUTH_SECRET: PLANTED.authSecret,
+    STREAM_SIGNING_SECRET: PLANTED.streamSigningSecret,
+    WEB_PORT: '3000',
+    UPDATE_CHECK: 'on',
+  });
   expect(calls.every((call) => call.auth === `Convex ${KEY}`)).toBe(true);
   calls = [];
   expect((await run('pre-push')).code).toBe(0);
@@ -82,6 +94,7 @@ test('pre-push writes only the variables that differ, and removes a managed one 
     OMNARR_WEB_URL: 'https://a.example.net',
     OMNARR_CONVEX_URL: 'https://b.example.net',
     OMNARR_CONVEX_SITE_URL: 'https://c.example.net',
+    OMNARR_STREAM_URL: 'https://d.example.net',
   });
   variables.TMDB_API_URL = 'http://tmdb:8000';
   calls = [];
@@ -91,6 +104,7 @@ test('pre-push writes only the variables that differ, and removes a managed one 
       changes: [
         { name: 'UPDATE_CHECK', value: 'off' },
         { name: 'SITE_URL', value: null },
+        { name: 'STREAM_URL', value: null },
       ],
     },
   ]);

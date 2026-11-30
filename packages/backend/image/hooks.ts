@@ -38,6 +38,7 @@ export async function runHook(
       const { set: desired, errors } = desiredVariables(env, {
         workerToken: readOptional(join(secretsDir, 'worker_token')),
         betterAuthSecret: readOptional(join(secretsDir, 'better_auth_secret')),
+        streamSigningSecret: readOptional(join(secretsDir, 'stream_signing_secret')),
         setupPassword: readOptional(join(secretsDir, 'setup_password')),
         tmdbToken: readOptional(tmdbTokenFile),
       });

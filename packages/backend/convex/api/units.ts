@@ -39,6 +39,7 @@ import { recomputeUnits } from '../lib/derivedState';
 import { adminMutation, adminQuery } from '../lib/functions';
 import { mightBeThisEpisode as mightBe } from '../library/misread';
 import { fileNameOf } from '../library/naming';
+import { primaryFileOf } from '../library/primary';
 import { downloadOf, isSeeding, preparationOf, seedingOf } from '../library/read';
 import { stillUrlOf, workImages } from '../metadata/images';
 import { blocklistEntryFor } from '../pipeline/blocklist';
@@ -361,16 +362,6 @@ export const mightBeThisEpisode = adminQuery({
   handler: (ctx, { unitId }) => mightBe(ctx, unitId),
 });
 
-/** The Unit's primary file, if it has one. */
-async function primaryOf(ctx: QueryCtx, unitId: Id<'units'>): Promise<Doc<'files'> | null> {
-  const primary = await ctx.db
-    .query('fileVersions')
-    .withIndex('by_unit', (q) => q.eq('unitId', unitId))
-    .filter((q) => q.eq(q.field('kind'), 'primary'))
-    .first();
-  return primary ? await ctx.db.get(primary.fileId) : null;
-}
-
 /** The preparation plan: the primary's comparison with its library's target; null without a probed primary. */
 export const preparationPlan = adminQuery({
   args: TimelineRequest.shape,
@@ -378,7 +369,7 @@ export const preparationPlan = adminQuery({
   handler: async (ctx, { unitId }) => {
     const unit = await ctx.db.get(unitId);
     const work = unit && (await ctx.db.get(unit.workId));
-    const file = unit && (await primaryOf(ctx, unitId));
+    const file = unit && (await primaryFileOf(ctx, unitId));
     if (!work || !file?.probe) return null;
     const links = await ctx.db
       .query('fileUnits')

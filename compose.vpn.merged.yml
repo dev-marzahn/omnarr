@@ -29,6 +29,7 @@ services:
     volumes:
       - backend-secrets:/run/omnarr/backend-secrets
       - secrets:/run/omnarr/secrets
+      - stream-secrets:/run/omnarr/stream-secrets
       - nzbget-config:/nzbget-config
       - qbittorrent-config:/qbittorrent-config
       - gluetun-auth:/gluetun-auth
@@ -66,6 +67,7 @@ services:
       OMNARR_CONVEX_URL: ${OMNARR_CONVEX_URL:-}
       OMNARR_CONVEX_SITE_URL: ${OMNARR_CONVEX_SITE_URL:-}
       OMNARR_JELLYFIN_URL: ${OMNARR_JELLYFIN_URL:-}
+      OMNARR_STREAM_URL: ${OMNARR_STREAM_URL:-}
       OMNARR_WEB_PORT: ${OMNARR_WEB_PORT:-3000}
       OMNARR_CONVEX_PORT: ${OMNARR_CONVEX_PORT:-3210}
       OMNARR_CONVEX_SITE_PORT: ${OMNARR_CONVEX_SITE_PORT:-3211}
@@ -107,6 +109,32 @@ services:
     depends_on:
       backend: {condition: service_healthy}
 
+  stream:
+    image: ghcr.io/dev-marzahn/omnarr-worker:100.0.2@sha256:a96b6275db68b7a9736658e7cd675f217cbc3ba7a37d02e23bd74f76ac11cadf
+    command: ['stream']
+    restart: unless-stopped
+    user: ${PUID:-1000}:${PGID:-1000}
+    environment:
+      OMNARR_WEB_URL: ${OMNARR_WEB_URL:-}
+      OMNARR_WEB_PORT: ${OMNARR_WEB_PORT:-3000}
+    volumes:
+      - type: bind
+        source: ${OMNARR_DATA_DIR:-./data}
+        target: /data
+        read_only: true
+        bind: {create_host_path: true}
+      - stream-secrets:/run/omnarr/stream-secrets:ro
+    ports:
+      - ${OMNARR_BIND_ADDRESS:-0.0.0.0}:${OMNARR_STREAM_PORT:-3212}:3212
+    healthcheck:
+      test: ['CMD', 'node', '-e', "fetch('http://127.0.0.1:3212/health').then((r) => process.exit(r.ok ? 0 : 1), () => process.exit(1))"]
+      interval: 30s
+      timeout: 5s
+      start_period: 10s
+      start_interval: 1s
+    depends_on:
+      setup: {condition: service_completed_successfully}
+
   # The web app: it reads the URLs from its environment when it starts. Unset, the browser
   # builds each from its own address and the port.
   web:
@@ -117,10 +145,12 @@ services:
       NUXT_PUBLIC_CONVEX_URL: ${OMNARR_CONVEX_URL:-}
       NUXT_PUBLIC_CONVEX_SITE_URL: ${OMNARR_CONVEX_SITE_URL:-}
       NUXT_PUBLIC_JELLYFIN_PUBLIC_URL: ${OMNARR_JELLYFIN_URL:-}
+      NUXT_PUBLIC_STREAM_URL: ${OMNARR_STREAM_URL:-}
       NUXT_PUBLIC_WEB_PORT: ${OMNARR_WEB_PORT:-3000}
       NUXT_PUBLIC_CONVEX_PORT: ${OMNARR_CONVEX_PORT:-3210}
       NUXT_PUBLIC_CONVEX_SITE_PORT: ${OMNARR_CONVEX_SITE_PORT:-3211}
       NUXT_PUBLIC_JELLYFIN_PORT: ${OMNARR_JELLYFIN_PORT:-8096}
+      NUXT_PUBLIC_STREAM_PORT: ${OMNARR_STREAM_PORT:-3212}
     ports:
       - ${OMNARR_BIND_ADDRESS:-0.0.0.0}:${OMNARR_WEB_PORT:-3000}:3000
     depends_on:
@@ -237,6 +267,7 @@ volumes:
   convex-data:
   backend-secrets:
   secrets:
+  stream-secrets:
   nzbget-config:
   qbittorrent-config:
   gluetun-auth:

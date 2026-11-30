@@ -29,6 +29,7 @@ import {
   down,
   logs,
   NEWZNAB_KEY,
+  ports,
   PROJECT,
   readGeneratedSecrets,
   rows,
@@ -102,11 +103,11 @@ describe('an upgrade with a migration', () => {
   test('a release whose migration fails crash-loops five times and leaves exactly one export, taken before its first try', async () => {
     expect(backups()).toEqual([]);
     useRelease({ dir: to.dir, images: { ...to.images, backend: failing } });
-    // Only the backend: the worker and the web app wait for a healthy one.
-    compose(['up', '-d', '--no-deps', 'backend']);
+    compose(['up', '-d', 'backend']);
     const container = compose(['ps', '-a', '-q', 'backend']).trim();
     await waitFor('five restarts', async () => (Number(docker(['inspect', '-f', '{{.RestartCount}}', container])) >= 5 ? true : undefined), 600_000, 2_000);
     expect(logs('backend')).toContain('[convex-release] deploy failed');
+    expect(logs('backend')).toContain('fails on purpose');
     const files = backups();
     expect(files).toEqual([expect.stringMatching(new RegExp(`^\\d{8}-\\d{6}-${from.version}-to-${to.version}\\.zip$`))]);
     exported = files[0]!;
@@ -126,6 +127,13 @@ describe('an upgrade with a migration', () => {
     });
     expect(status.release.version).toBe(to.version);
     expect(status.banner).toBeUndefined();
+  });
+
+  test('this release starts the stream service, which serves a signed URL for the upgraded library', async () => {
+    const { play } = await mutation('api/player:play', { unitId: e1 });
+    const served = await fetch(`http://127.0.0.1:${ports.stream}${play.fileUrl}`, { headers: { range: 'bytes=0-0' } });
+    await served.body?.cancel();
+    expect(served.status).toBe(206);
   });
 
   test('the data survived, the migration ran, and no secret changed', async () => {

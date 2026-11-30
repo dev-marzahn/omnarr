@@ -1,0 +1,74 @@
+import { RESUME_FROM_FRACTION, WATCHED_FROM_FRACTION, type UnitWatch, type WatchResult } from '@omnarr/contracts';
+import { v } from 'convex/values';
+
+import { internal } from '../_generated/api';
+import type { Doc, Id } from '../_generated/dataModel';
+import { internalMutation, type MutationCtx, type QueryCtx } from '../_generated/server';
+import { PAGE_OF_ROWS } from '../lib/limits';
+import { durationSecondsOf, primaryFileOf } from '../library/primary';
+
+type Stored = Pick<Doc<'watchStates'>, 'positionSeconds' | 'watched'>;
+
+const UNSEEN: Stored = { positionSeconds: 0, watched: false };
+
+const pastWatchedMark = (seconds: number, durationSeconds: number | null): boolean =>
+  durationSeconds !== null && seconds > durationSeconds * WATCHED_FROM_FRACTION;
+
+function resumeSecondsOf(positionSeconds: number, durationSeconds: number | null): number | null {
+  if (durationSeconds === null) return positionSeconds > 0 ? positionSeconds : null;
+  const offered = positionSeconds >= durationSeconds * RESUME_FROM_FRACTION && positionSeconds <= durationSeconds * WATCHED_FROM_FRACTION;
+  return offered ? positionSeconds : null;
+}
+
+export const unitWatch = (stored: Stored | null, durationSeconds: number | null): UnitWatch => {
+  const { positionSeconds, watched } = stored ?? UNSEEN;
+  return { watched, resumeSeconds: resumeSecondsOf(positionSeconds, durationSeconds) };
+};
+
+const afterPosition = (stored: Stored | null, seconds: number, durationSeconds: number | null): Stored =>
+  pastWatchedMark(seconds, durationSeconds) ? { positionSeconds: 0, watched: true } : { positionSeconds: seconds, watched: stored?.watched ?? false };
+
+export function watchStateOf(ctx: QueryCtx, viewerId: string, unitId: Id<'units'>): Promise<Doc<'watchStates'> | null> {
+  return ctx.db
+    .query('watchStates')
+    .withIndex('by_viewer_unit', (q) => q.eq('viewerId', viewerId).eq('unitId', unitId))
+    .unique();
+}
+
+type WatchKey = { viewerId: string; unitId: Id<'units'> };
+
+async function writeWatchState(ctx: MutationCtx, key: WatchKey, row: Doc<'watchStates'> | null, stored: Stored): Promise<void> {
+  const fields = { ...stored, updatedAt: Date.now() };
+  if (row) await ctx.db.patch(row._id, fields);
+  else await ctx.db.insert('watchStates', { ...key, ...fields });
+}
+
+export async function savePosition(ctx: MutationCtx, key: WatchKey, seconds: number): Promise<WatchResult> {
+  const file = await primaryFileOf(ctx, key.unitId);
+  if (!file) return { error: 'notPlayable' };
+  const durationSeconds = durationSecondsOf(file);
+  const row = await watchStateOf(ctx, key.viewerId, key.unitId);
+  const stored = afterPosition(row, seconds, durationSeconds);
+  await writeWatchState(ctx, key, row, stored);
+  return unitWatch(stored, durationSeconds);
+}
+
+export async function setWatched(ctx: MutationCtx, key: WatchKey, watched: boolean): Promise<WatchResult> {
+  if (!(await primaryFileOf(ctx, key.unitId))) return { error: 'notPlayable' };
+  await writeWatchState(ctx, key, await watchStateOf(ctx, key.viewerId, key.unitId), { positionSeconds: 0, watched });
+  return { watched, resumeSeconds: null };
+}
+
+export const forgetViewer = internalMutation({
+  args: { viewerId: v.string() },
+  returns: v.null(),
+  handler: async (ctx, { viewerId }) => {
+    const page = await ctx.db
+      .query('watchStates')
+      .withIndex('by_viewer_unit', (q) => q.eq('viewerId', viewerId))
+      .take(PAGE_OF_ROWS);
+    for (const row of page) await ctx.db.delete(row._id);
+    if (page.length === PAGE_OF_ROWS) await ctx.scheduler.runAfter(0, internal.player.watch.forgetViewer, { viewerId });
+    return null;
+  },
+});

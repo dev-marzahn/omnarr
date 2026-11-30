@@ -4,11 +4,15 @@
 // Better Auth CLI can load it before codegen has run.
 import { convexAdapter } from '@convex-dev/better-auth';
 import { convex, crossDomain } from '@convex-dev/better-auth/plugins';
+import type { Role } from '@omnarr/contracts';
 import type { BetterAuthOptions } from 'better-auth';
 import { admin, username } from 'better-auth/plugins';
+import { adminAc, userAc } from 'better-auth/plugins/admin/access';
 
 import authConfig from './auth.config';
 import { originsFor } from './setup/origins';
+
+const accessByRole = { admin: adminAc, viewer: userAc } satisfies Record<Role, unknown>;
 
 /**
  * The web app's origin for the crossDomain plugin's callback URLs, which
@@ -34,8 +38,7 @@ export const baseAuthOptions = () =>
     plugins: [
       // Sign-in by username, because the Jellyfin admin needs one (brief, Jellyfin).
       username(),
-      // Roles; v1 uses only `admin`.
-      admin({ defaultRole: 'admin', adminRoles: ['admin'] }),
+      admin({ roles: accessByRole, defaultRole: 'viewer', adminRoles: ['admin'] }),
       // The web app and the Convex site are different origins.
       crossDomain({ siteUrl: siteUrl() }),
       convex({ authConfig }),

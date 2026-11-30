@@ -1,0 +1,274 @@
+<script setup lang="ts">
+import type { Id } from '@omnarr/backend/dataModel';
+
+import { clock, CONTROLS_HIDE_MS, SEEK_STEP_SECONDS } from '~/lib/player';
+import { isOverlay } from '~/lib/playerSession';
+
+const props = defineProps<{ unitId: Id<'units'>; startAt: number; title: string; context: string }>();
+const emit = defineEmits<{ leave: [] }>();
+
+const root = ref<HTMLDivElement | null>(null);
+const video = ref<HTMLVideoElement | null>(null);
+const player = usePlayer(props.unitId, props.startAt, video);
+const { screen, playback, paused, buffering, currentTime, duration, subtitlesOn, subtitleLine, endedWatched } = player;
+
+const controlsShown = ref(true);
+const muted = ref(false);
+const dragging = ref<number>();
+let hideTimer: ReturnType<typeof setTimeout> | undefined;
+
+function reveal() {
+  controlsShown.value = true;
+  clearTimeout(hideTimer);
+  if (!paused.value && !buffering.value) hideTimer = setTimeout(() => (controlsShown.value = false), CONTROLS_HIDE_MS);
+}
+watch([paused, buffering], reveal);
+
+function onPicture(event: PointerEvent) {
+  if (event.pointerType === 'touch') {
+    if (controlsShown.value) controlsShown.value = false;
+    else reveal();
+    return;
+  }
+  player.togglePlay();
+  reveal();
+}
+
+const seekBy = (seconds: number) => {
+  player.seekTo(currentTime.value + seconds);
+  reveal();
+};
+
+function onKey(event: KeyboardEvent) {
+  if (screen.value !== 'playing' || (event.target as HTMLElement | null)?.closest('input, [role="slider"]')) return;
+  const actions: Record<string, () => void> = {
+    ' ': () => player.togglePlay(),
+    ArrowLeft: () => seekBy(-SEEK_STEP_SECONDS),
+    ArrowRight: () => seekBy(SEEK_STEP_SECONDS),
+  };
+  const action = actions[event.key];
+  if (!action) return;
+  event.preventDefault();
+  action();
+  reveal();
+}
+
+onMounted(() => window.addEventListener('keydown', onKey));
+onBeforeUnmount(() => {
+  window.removeEventListener('keydown', onKey);
+  clearTimeout(hideTimer);
+});
+
+function toggleMute() {
+  if (!video.value) return;
+  video.value.muted = !video.value.muted;
+  muted.value = video.value.muted;
+}
+
+type IosVideo = HTMLVideoElement & { webkitEnterFullscreen?: () => void };
+
+function toggleFullscreen() {
+  if (document.fullscreenElement) void document.exitFullscreen();
+  else if (root.value?.requestFullscreen) void root.value.requestFullscreen();
+  else (video.value as IosVideo | null)?.webkitEnterFullscreen?.();
+}
+
+const sliderValue = computed(() => dragging.value ?? currentTime.value);
+const onSlide = (value: number | number[] | undefined) => (dragging.value = Array.isArray(value) ? value[0] : value);
+function commitSlide() {
+  if (dragging.value !== undefined) player.seekTo(dragging.value);
+  dragging.value = undefined;
+  reveal();
+}
+
+const overlay = computed(() => isOverlay(screen.value));
+const roundButton = 'grid place-items-center rounded-full bg-black/45 text-white backdrop-blur-sm transition hover:bg-black/60';
+</script>
+
+<template>
+  <div ref="root" class="fixed inset-0 overflow-hidden bg-black text-white" :class="controlsShown || overlay ? '' : 'cursor-none'" @pointermove="reveal">
+    <video
+      v-if="playback"
+      ref="video"
+      :src="playback.fileUrl"
+      class="absolute inset-0 size-full object-contain"
+      crossorigin="anonymous"
+      playsinline
+      preload="metadata"
+    >
+      <track
+        v-if="playback.subtitle"
+        :key="playback.subtitle.url"
+        kind="subtitles"
+        :src="playback.subtitle.url"
+        :srclang="playback.subtitle.language"
+        :label="playback.subtitle.label"
+      />
+    </video>
+
+    <div v-if="!overlay" class="absolute inset-0" @pointerup="onPicture" />
+
+    <p
+      v-if="subtitlesOn && subtitleLine && !overlay"
+      class="pointer-events-none absolute inset-x-4 whitespace-pre-line text-center text-lg font-medium [text-shadow:0_1px_3px_rgb(0_0_0/0.9),0_0_8px_rgb(0_0_0/0.6)] transition-[bottom] sm:text-2xl"
+      :class="controlsShown ? 'bottom-32 landscape:bottom-24' : 'bottom-12 landscape:bottom-6'"
+    >
+      {{ subtitleLine }}
+    </p>
+
+    <div v-if="screen === 'loading' || (buffering && !overlay)" class="pointer-events-none absolute inset-0 grid place-items-center">
+      <div class="flex flex-col items-center gap-3">
+        <UIcon name="i-lucide-loader-circle" class="size-10 animate-spin" />
+        <p v-if="screen === 'loading'" class="text-sm">{{ title }}</p>
+        <p v-else class="text-sm">Buffering…</p>
+      </div>
+    </div>
+
+    <div v-if="overlay" class="absolute inset-0 grid place-items-center bg-black/70 p-6 text-center">
+      <div class="max-w-sm space-y-3">
+        <template v-if="screen === 'ended'">
+          <p class="text-xl font-semibold">{{ title }} is over.</p>
+          <p v-if="endedWatched" class="inline-flex items-center gap-1.5 text-sm text-white/80"><UIcon name="i-lucide-circle-check" />Marked as watched</p>
+        </template>
+        <template v-else-if="screen === 'dropped'">
+          <p class="text-xl font-semibold">The connection dropped.</p>
+          <p class="text-sm text-white/80">Playback goes on from {{ clock(currentTime) }} once it's back.</p>
+        </template>
+        <template v-else-if="screen === 'notSetUp'">
+          <p class="text-xl font-semibold">Playing here isn't set up yet.</p>
+          <p class="text-sm text-white/80">Ask the admin to finish setting up omnarr's Player.</p>
+        </template>
+        <template v-else>
+          <p class="text-xl font-semibold">This can't be played right now.</p>
+          <p class="text-sm text-white/80">Your place is kept for next time.</p>
+        </template>
+        <div class="flex justify-center gap-3 pt-2">
+          <UButton
+            icon="i-lucide-arrow-left"
+            label="Back"
+            color="neutral"
+            variant="outline"
+            class="text-white ring-white/40 hover:bg-white/10"
+            @click="emit('leave')"
+          />
+          <UButton v-if="screen === 'dropped'" icon="i-lucide-refresh-cw" label="Retry" color="neutral" @click="player.retry()" />
+        </div>
+      </div>
+    </div>
+
+    <Transition
+      enter-from-class="opacity-0"
+      leave-to-class="opacity-0"
+      enter-active-class="transition-opacity"
+      leave-active-class="transition-opacity duration-500"
+    >
+      <div v-show="controlsShown || screen === 'loading' || overlay" class="pointer-events-none absolute inset-0">
+        <div class="pointer-events-auto absolute inset-x-0 top-0 flex items-center gap-3 bg-gradient-to-b from-black/70 to-transparent px-3 pb-8 pt-3 sm:px-5">
+          <UButton
+            icon="i-lucide-arrow-left"
+            aria-label="Back"
+            color="neutral"
+            variant="link"
+            size="xl"
+            class="text-white hover:text-white/80"
+            @click="emit('leave')"
+          />
+          <div class="min-w-0">
+            <p class="truncate font-semibold">{{ title }}</p>
+            <p class="truncate text-sm text-white/70">{{ context }}</p>
+          </div>
+        </div>
+
+        <template v-if="screen === 'playing'">
+          <div class="pointer-events-auto absolute left-1/2 top-1/2 flex -translate-x-1/2 -translate-y-1/2 items-center gap-8 sm:hidden">
+            <button type="button" :class="[roundButton, 'size-12']" aria-label="Back 10 seconds" @click="seekBy(-SEEK_STEP_SECONDS)">
+              <UIcon name="i-lucide-rotate-ccw" class="size-6" />
+            </button>
+            <button type="button" :class="[roundButton, 'size-16']" :aria-label="paused ? 'Play' : 'Pause'" @click="player.togglePlay()">
+              <UIcon :name="paused ? 'i-lucide-play' : 'i-lucide-pause'" class="size-8" />
+            </button>
+            <button type="button" :class="[roundButton, 'size-12']" aria-label="Forward 10 seconds" @click="seekBy(SEEK_STEP_SECONDS)">
+              <UIcon name="i-lucide-rotate-cw" class="size-6" />
+            </button>
+          </div>
+          <button
+            v-if="paused"
+            type="button"
+            :class="[roundButton, 'pointer-events-auto absolute left-1/2 top-1/2 hidden size-16 -translate-x-1/2 -translate-y-1/2 sm:grid']"
+            aria-label="Play"
+            @click="player.togglePlay()"
+          >
+            <UIcon name="i-lucide-play" class="size-8" />
+          </button>
+
+          <div class="pointer-events-auto absolute inset-x-0 bottom-0 space-y-1 bg-gradient-to-t from-black/70 to-transparent px-4 pb-3 pt-10 sm:px-6">
+            <div class="flex items-center gap-3 text-xs tabular-nums sm:text-sm">
+              <span>{{ clock(sliderValue) }}</span>
+              <USlider
+                :model-value="sliderValue"
+                :max="duration || 1"
+                :step="1"
+                size="sm"
+                color="neutral"
+                aria-label="Seek"
+                class="flex-1"
+                :ui="{ track: 'bg-white/25', range: 'bg-white', thumb: 'bg-white ring-white' }"
+                @update:model-value="onSlide"
+                @change="commitSlide"
+              />
+              <span>−{{ clock(Math.max(0, duration - sliderValue)) }}</span>
+            </div>
+            <div class="flex items-center gap-1">
+              <div class="hidden items-center gap-1 sm:flex">
+                <UButton
+                  :icon="paused ? 'i-lucide-play' : 'i-lucide-pause'"
+                  :aria-label="paused ? 'Play' : 'Pause'"
+                  color="neutral"
+                  variant="link"
+                  class="text-white"
+                  @click="player.togglePlay()"
+                />
+                <UButton
+                  icon="i-lucide-rotate-ccw"
+                  aria-label="Back 10 seconds"
+                  color="neutral"
+                  variant="link"
+                  class="text-white"
+                  @click="seekBy(-SEEK_STEP_SECONDS)"
+                />
+                <UButton
+                  icon="i-lucide-rotate-cw"
+                  aria-label="Forward 10 seconds"
+                  color="neutral"
+                  variant="link"
+                  class="text-white"
+                  @click="seekBy(SEEK_STEP_SECONDS)"
+                />
+                <UButton
+                  :icon="muted ? 'i-lucide-volume-x' : 'i-lucide-volume-2'"
+                  :aria-label="muted ? 'Unmute' : 'Mute'"
+                  color="neutral"
+                  variant="link"
+                  class="text-white"
+                  @click="toggleMute"
+                />
+              </div>
+              <span class="flex-1" />
+              <UButton
+                v-if="playback?.subtitle"
+                :icon="subtitlesOn ? 'i-lucide-captions' : 'i-lucide-captions-off'"
+                aria-label="Subtitles"
+                :aria-pressed="subtitlesOn"
+                color="neutral"
+                variant="link"
+                class="text-white"
+                @click="player.toggleSubtitles()"
+              />
+              <UButton icon="i-lucide-maximize" aria-label="Full screen" color="neutral" variant="link" class="text-white" @click="toggleFullscreen" />
+            </div>
+          </div>
+        </template>
+      </div>
+    </Transition>
+  </div>
+</template>

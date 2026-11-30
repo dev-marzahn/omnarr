@@ -1,41 +1,17 @@
-<!--
-  Page tabs: UTabs variant="link" with counts as small badges; below sm one USelect with the icon, label and count. The tab
-  is in the URL (`?tab=`), so the back button and reloads keep it; the first
-  tab is the default and leaves the query clean. With `to`, each tab is its
-  own route instead (Libraries & playback's /settings/playback/<kind>), and
-  the model is the parent's. `variant="pill"` is the filter look
-  (ResponsiveFilter).
--->
 <script setup lang="ts">
 export type TabItem = { value: string; label: string; icon?: string; count?: number | string; color?: 'error' | 'warning' | 'neutral' };
 
-const props = withDefaults(
-  defineProps<{ items: TabItem[]; param?: string; variant?: 'link' | 'pill'; selectIcon?: string; to?: (value: string) => string }>(),
-  { param: 'tab', variant: 'link', selectIcon: undefined, to: undefined },
-);
-
-const route = useRoute();
-const router = useRouter();
-const model = defineModel<string>();
-const fromQuery = computed(() => {
-  const value = route.query[props.param];
-  return typeof value === 'string' && props.items.some((item) => item.value === value) ? value : props.items[0]?.value;
+const props = withDefaults(defineProps<{ items: TabItem[]; variant?: 'link' | 'pill'; selectIcon?: string; to?: (value: string) => string }>(), {
+  variant: 'link',
+  selectIcon: undefined,
+  to: undefined,
 });
-watch(
-  fromQuery,
-  (value) => {
-    if (!props.to && model.value !== value) model.value = value;
-  },
-  { immediate: true },
-);
+
+const model = defineModel<string>();
 function select(value: string | number) {
   const v = String(value);
-  if (props.to) {
-    void navigateTo(props.to(v));
-    return;
-  }
-  model.value = v;
-  void router.replace({ query: { ...route.query, [props.param]: v === props.items[0]?.value ? undefined : v } });
+  if (props.to) void navigateTo(props.to(v));
+  else model.value = v;
 }
 
 const tabs = computed(() =>

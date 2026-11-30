@@ -182,13 +182,13 @@ services:
 
   test('fails a published setup or worker port, and a second backend port', () => {
     expect(shipped(SHIPPED.replace('worker:0.1.0' + DIGEST + '\n  backend:', `worker:0.1.0${DIGEST}\n    ports: ['9000:9000']\n  backend:`))).toEqual([
-      'setup: publishes port 9000; only backend:3210, backend:3211, web:3000, jellyfin:8096 and the peer port are published',
+      'setup: publishes port 9000; only backend:3210, backend:3211, web:3000, stream:3212, jellyfin:8096 and the peer port are published',
     ]);
     expect(shipped(`${SHIPPED}  worker2:\n    image: x${DIGEST}\n    ports: ['3001:3001']\n`)).toEqual([
-      'worker2: publishes port 3001; only backend:3210, backend:3211, web:3000, jellyfin:8096 and the peer port are published',
+      'worker2: publishes port 3001; only backend:3210, backend:3211, web:3000, stream:3212, jellyfin:8096 and the peer port are published',
     ]);
     expect(shipped(SHIPPED.replace(":3211']", ":3211', '6790:6790']"))).toEqual([
-      'backend: publishes port 6790; only backend:3210, backend:3211, web:3000, jellyfin:8096 and the peer port are published',
+      'backend: publishes port 6790; only backend:3210, backend:3211, web:3000, stream:3212, jellyfin:8096 and the peer port are published',
     ]);
   });
 
@@ -200,8 +200,8 @@ services:
 
   test("fails qBittorrent's peer port in the VPN layout", () => {
     expect(shipped(SHIPPED, 'vpn', VPN.replace('    ports: !reset []\n', ''))).toEqual([
-      'qbittorrent: publishes port 6881; only backend:3210, backend:3211, web:3000, jellyfin:8096 and the peer port are published',
-      'qbittorrent: publishes port 6881; only backend:3210, backend:3211, web:3000, jellyfin:8096 and the peer port are published',
+      'qbittorrent: publishes port 6881; only backend:3210, backend:3211, web:3000, stream:3212, jellyfin:8096 and the peer port are published',
+      'qbittorrent: publishes port 6881; only backend:3210, backend:3211, web:3000, stream:3212, jellyfin:8096 and the peer port are published',
     ]);
   });
 });

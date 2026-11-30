@@ -1,9 +1,21 @@
-// What the shell shares with its pages: the Work kind of the
-// page on screen, so the sidebar marks Series or Movies for a Work or item
-// page, and the Jellyfin address the browser reaches.
 import type { WorkKind } from '@omnarr/contracts';
 
+import { sessionRole } from '~/lib/routeInputs';
+import { type LastSeen, type Shell, switchTarget } from '~/lib/shells';
 import { resolveUrls, type Urls } from '~/lib/urls';
+
+export function useRole() {
+  const { $auth } = useNuxtApp();
+  const session = $auth.useSession();
+  return computed(() => sessionRole(session.value.data?.user));
+}
+
+export const useShellPages = () => useState<LastSeen>('shell-pages', () => ({}));
+
+export function useShellSwitch(to: Shell) {
+  const lastSeen = useShellPages();
+  return computed(() => switchTarget(to, lastSeen.value));
+}
 
 /** Set by the Work and item pages once they know their Work's kind; cleared when they unmount. */
 export function usePageWorkKind(kind?: MaybeRefOrGetter<WorkKind | undefined>) {
@@ -31,9 +43,11 @@ export function useUrls(): Urls {
       convexUrl: config.convexUrl,
       convexSiteUrl: config.convexSiteUrl,
       jellyfinPublicUrl: config.jellyfinPublicUrl,
+      streamUrl: config.streamUrl,
       convexPort: String(config.convexPort),
       convexSitePort: String(config.convexSitePort),
       jellyfinPort: String(config.jellyfinPort),
+      streamPort: String(config.streamPort),
     },
     window.location,
   );

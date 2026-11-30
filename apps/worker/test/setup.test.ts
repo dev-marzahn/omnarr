@@ -1,5 +1,5 @@
 // The setup container's `setup` and `show-setup-password` commands.
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -17,6 +17,7 @@ beforeEach(() => {
   mounts = {
     backendSecrets: join(root, 'backend-secrets'),
     secrets: join(root, 'secrets'),
+    streamSecrets: join(root, 'stream-secrets'),
     nzbgetConfig: join(root, 'nzbget-config'),
     qbittorrentConfig: join(root, 'qbittorrent-config'),
     gluetunAuth: join(root, 'gluetun-auth'),
@@ -48,17 +49,41 @@ const run = (extra: Record<string, string> = {}) => {
 };
 const read = (path: string) => readFileSync(path, 'utf8');
 
-test('generates the secrets once, and worker_token is the same on both volumes', () => {
+const BACKEND_SECRETS = ['better_auth_secret', 'worker_token', 'stream_signing_secret', 'setup_password'];
+
+test('generates the secrets once; worker_token and stream_signing_secret are shared, each with its one service', () => {
   expect(run().code).toBe(0);
-  const first = ['better_auth_secret', 'worker_token', 'setup_password'].map((name) => read(join(mounts.backendSecrets, name)));
+  const first = BACKEND_SECRETS.map((name) => read(join(mounts.backendSecrets, name)));
   expect(first.every((value) => /^[A-Za-z0-9_-]{43}$/.test(value))).toBe(true);
   expect(read(join(mounts.secrets, 'worker_token'))).toBe(first[1]);
+  expect(readdirSync(mounts.streamSecrets)).toEqual(['stream_signing_secret']);
+  expect(read(join(mounts.streamSecrets, 'stream_signing_secret'))).toBe(first[2]);
+  expect(statSync(join(mounts.streamSecrets, 'stream_signing_secret')).mode & 0o777).toBe(0o600);
   for (const name of ['nzbget_control_password', 'qbittorrent_control_password', 'gluetun_api_key'])
     expect(read(join(mounts.secrets, name))).toMatch(/^[A-Za-z0-9_-]{43}$/);
+  expect(readdirSync(mounts.secrets)).not.toContain('stream_signing_secret');
   expect(statSync(join(mounts.backendSecrets, 'better_auth_secret')).mode & 0o777).toBe(0o600);
 
   expect(run().code).toBe(0);
-  expect(['better_auth_secret', 'worker_token', 'setup_password'].map((name) => read(join(mounts.backendSecrets, name)))).toEqual(first);
+  expect(BACKEND_SECRETS.map((name) => read(join(mounts.backendSecrets, name)))).toEqual(first);
+});
+
+test('an install from before the stream service gets its signing secret on the next run, and keeps every other secret', () => {
+  expect(run().code).toBe(0);
+  rmSync(join(mounts.backendSecrets, 'stream_signing_secret'));
+  rmSync(mounts.streamSecrets, { recursive: true });
+  mkdirSync(mounts.streamSecrets);
+  const before = ['better_auth_secret', 'worker_token', 'setup_password'].map((name) => read(join(mounts.backendSecrets, name)));
+
+  const { code, output } = run();
+  expect(code).toBe(0);
+  expect(['better_auth_secret', 'worker_token', 'setup_password'].map((name) => read(join(mounts.backendSecrets, name)))).toEqual(before);
+  const secret = read(join(mounts.backendSecrets, 'stream_signing_secret'));
+  expect(secret).toMatch(/^[A-Za-z0-9_-]{43}$/);
+  expect(read(join(mounts.streamSecrets, 'stream_signing_secret'))).toBe(secret);
+  expect(owners.get(join(mounts.streamSecrets, 'stream_signing_secret'))).toBe('1000:1001');
+  expect(output).not.toContain(secret);
+  expect(output).not.toContain('Setup password');
 });
 
 test('the generated setup password is printed on the run that generates it, and only then', () => {
@@ -78,7 +103,7 @@ test('with OMNARR_SETUP_PASSWORD set, none is generated or printed', () => {
 test('no planted secret appears in the output but the one setup-password line', () => {
   const { lines } = run();
   const secrets = [
-    ...['better_auth_secret', 'worker_token'].map((name) => read(join(mounts.backendSecrets, name))),
+    ...['better_auth_secret', 'worker_token', 'stream_signing_secret'].map((name) => read(join(mounts.backendSecrets, name))),
     ...['nzbget_control_password', 'qbittorrent_control_password', 'gluetun_api_key'].map((name) => read(join(mounts.secrets, name))),
   ];
   for (const secret of secrets) expect(lines.join('\n')).not.toContain(secret);
@@ -123,6 +148,8 @@ test("the clients' files and the secrets get PUID:PGID; backend-secrets and back
   expect(run().code).toBe(0);
   expect(owners.get(join(mounts.secrets, 'nzbget_control_password'))).toBe('1000:1001');
   expect(owners.get(join(mounts.secrets, 'worker_token'))).toBe('1000:1001');
+  expect(owners.get(join(mounts.streamSecrets, 'stream_signing_secret'))).toBe('1000:1001');
+  expect(owners.get(join(mounts.backendSecrets, 'stream_signing_secret'))).toBe('0:0');
   expect(owners.get(join(mounts.nzbgetConfig, 'nzbget.conf'))).toBe('1000:1001');
   expect(owners.get(join(mounts.qbittorrentConfig, 'qBittorrent/config/qBittorrent.conf'))).toBe('1000:1001');
   for (const dir of [mounts.jellyfinConfig, mounts.jellyfinCache, mounts.vpn]) expect(owners.get(dir)).toBe('1000:1001');

@@ -1,0 +1,85 @@
+import { describe, expect, test } from 'vite-plus/test';
+
+import { routeFor } from '../lib/routing';
+import { afterNavigation, type LastSeen, seen, switchTarget } from '../lib/shells';
+
+describe('routeFor', () => {
+  test('no admin: the create-admin page only', () => {
+    const state = { adminExists: false } as const;
+    expect(routeFor(state, null, '/setup')).toBeUndefined();
+    for (const path of ['/login', '/library', '/setup/address', '/watch']) expect(routeFor(state, null, path)).toBe('/setup');
+  });
+
+  test('an admin and no session: the sign-in page only', () => {
+    const state = { adminExists: true } as const;
+    expect(routeFor(state, null, '/login')).toBeUndefined();
+    for (const path of ['/setup', '/setup/usenet', '/library', '/watch']) expect(routeFor(state, null, path)).toBe('/login');
+  });
+
+  test("a session mid-way: setup pages up to the step are allowed; later steps, other pages, sign-in and create-admin go to the step's page", () => {
+    const state = { adminExists: true, step: 'usenet' } as const;
+    for (const path of ['/setup/address', '/setup/indexer', '/setup/usenet']) expect(routeFor(state, 'admin', path)).toBeUndefined();
+    for (const path of ['/setup/torrents', '/setup/finish', '/library', '/system', '/login', '/setup', '/watch'])
+      expect(routeFor(state, 'admin', path)).toBe('/setup/usenet');
+  });
+
+  test('existing media is a setup step like the others', () => {
+    expect(routeFor({ adminExists: true, step: 'existingMedia' }, 'admin', '/setup/existing-media')).toBeUndefined();
+    expect(routeFor({ adminExists: true, step: 'existingMedia' }, 'admin', '/library')).toBe('/setup/existing-media');
+  });
+
+  test('done: any setup address and the login page open the library; other pages, the Player included, are allowed', () => {
+    const state = { adminExists: true, step: 'done' } as const;
+    for (const path of ['/setup', '/setup/address', '/setup/finish', '/login']) expect(routeFor(state, 'admin', path)).toBe('/library');
+    for (const path of ['/library', '/system', '/settings/indexers', '/settings/viewers', '/watch', '/watch/u1'])
+      expect(routeFor(state, 'admin', path)).toBeUndefined();
+  });
+
+  test('a Viewer: the Player only; sign-in, setup and every admin page send them to it', () => {
+    const state = { adminExists: true } as const;
+    for (const path of ['/watch', '/watch/u1', '/watch/works/w1']) expect(routeFor(state, 'viewer', path)).toBeUndefined();
+    for (const path of [
+      '/',
+      '/login',
+      '/setup',
+      '/setup/address',
+      '/library',
+      '/library/w1',
+      '/settings/viewers',
+      '/account/password',
+      '/system',
+      '/watchlist',
+    ])
+      expect(routeFor(state, 'viewer', path)).toBe('/watch');
+  });
+});
+
+describe('the shell switch', () => {
+  const visit = (pages: string[]) => pages.reduce<LastSeen>((lastSeen, fullPath) => seen(lastSeen, fullPath.split('?')[0]!, fullPath), {});
+
+  test('nothing seen yet since the page loaded (a reload starts over): Watch opens the library, Admin the admin home', () => {
+    expect(switchTarget('player', {})).toBe('/watch');
+    expect(switchTarget('admin', {})).toBe('/library');
+  });
+
+  test('each switch returns to the last page seen on the other side, query included', () => {
+    const lastSeen = visit(['/library', '/settings/indexers', '/watch?q=dune', '/watch/w1?season=2']);
+    expect(switchTarget('admin', lastSeen)).toBe('/settings/indexers');
+    expect(switchTarget('player', lastSeen)).toBe('/watch/w1?season=2');
+    expect(switchTarget('admin', visit(['/library?kind=movies&view=list']))).toBe('/library?kind=movies&view=list');
+  });
+
+  test('setup and the root belong to neither shell', () => {
+    expect(visit(['/system', '/setup/finish', '/'])).toEqual({ admin: '/system' });
+  });
+
+  test('reaching sign-in, by signing out or by a session the server ended, forgets the last pages', () => {
+    expect(visit(['/system', '/watch/w1', '/login'])).toEqual({});
+  });
+
+  test('a navigation that failed (aborted, cancelled, duplicated) is not recorded', () => {
+    const before: LastSeen = { admin: '/system' };
+    expect(afterNavigation(before, { path: '/settings/indexers', fullPath: '/settings/indexers' }, new Error('aborted'))).toBe(before);
+    expect(afterNavigation(before, { path: '/settings/indexers', fullPath: '/settings/indexers' }, undefined)).toEqual({ admin: '/settings/indexers' });
+  });
+});

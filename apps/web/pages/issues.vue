@@ -10,13 +10,13 @@ import { api } from '@omnarr/backend/api';
 import { type ClassFilter, classFilters, type IssueTab, issueTabs, ISSUES_EMPTY, matchesIssueFilter } from '~/lib/issues';
 
 const { data, error, isLoading } = useQuery(api.api.issues.list, {});
-const tab = ref<string>('needsAction');
-const filter = ref<string>('all');
 const text = ref('');
 
 const tabs = computed(() => (data.value ? issueTabs(data.value) : []));
+const tab = useQueryChoice('tab', () => tabs.value.map((item) => item.value), 'needsAction');
 const rows = computed(() => (data.value ? data.value[tab.value as IssueTab] : []));
 const filters = computed(() => classFilters(rows.value));
+const filter = useQueryChoice('filter', () => filters.value.map((item) => item.value), 'all');
 const shown = computed(() => rows.value.filter((row) => matchesIssueFilter(row, filter.value as ClassFilter, text.value)));
 const HINT: Record<IssueTab, string> = {
   needsAction: 'A fix that starts a run moves its Issue to In progress until the run ends.',

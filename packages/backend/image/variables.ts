@@ -5,13 +5,22 @@
 import { createHash } from 'node:crypto';
 
 /** The deployment variables the hook owns. It never touches any other, convex-release's `CONVEX_RELEASE_*` among them. */
-export const MANAGED = ['WORKER_TOKEN', 'BETTER_AUTH_SECRET', 'SITE_URL', 'WEB_PORT', 'TMDB_API_TOKEN', 'SETUP_PASSWORD_HASH', 'UPDATE_CHECK'] as const;
+export const MANAGED = [
+  'WORKER_TOKEN',
+  'BETTER_AUTH_SECRET',
+  'STREAM_SIGNING_SECRET',
+  'SITE_URL',
+  'STREAM_URL',
+  'WEB_PORT',
+  'TMDB_API_TOKEN',
+  'SETUP_PASSWORD_HASH',
+  'UPDATE_CHECK',
+] as const;
 
-/** The files the values come from, already read: backend-secrets' three, and the image's built-in TMDB token. */
-export type SecretFiles = { workerToken?: string; betterAuthSecret?: string; setupPassword?: string; tmdbToken?: string };
+export type SecretFiles = { workerToken?: string; betterAuthSecret?: string; streamSigningSecret?: string; setupPassword?: string; tmdbToken?: string };
 
 const PLATFORM_URLS = ['OMNARR_WEB_URL', 'OMNARR_CONVEX_URL', 'OMNARR_CONVEX_SITE_URL'] as const;
-const URLS = [...PLATFORM_URLS, 'OMNARR_JELLYFIN_URL'] as const;
+const URLS = [...PLATFORM_URLS, 'OMNARR_JELLYFIN_URL', 'OMNARR_STREAM_URL'] as const;
 const PORTS = ['OMNARR_WEB_PORT', 'OMNARR_CONVEX_PORT', 'OMNARR_CONVEX_SITE_PORT', 'OMNARR_JELLYFIN_PORT'] as const;
 
 /** An http(s) URL with no path, query or fragment, as its origin; otherwise undefined. */
@@ -24,6 +33,8 @@ function originOf(text: string): string | undefined {
     return undefined;
   }
 }
+
+const schemeOf = (origin: string): string => origin.slice(0, origin.indexOf(':'));
 
 export function desiredVariables(env: Record<string, string | undefined>, files: SecretFiles): { set: Record<string, string>; errors: string[] } {
   // An empty value counts as unset everywhere.
@@ -40,9 +51,11 @@ export function desiredVariables(env: Record<string, string | undefined>, files:
   }
   const three = 'OMNARR_WEB_URL, OMNARR_CONVEX_URL and OMNARR_CONVEX_SITE_URL';
   const platform = PLATFORM_URLS.filter((name) => value(name) !== undefined);
-  const schemes = new Set(PLATFORM_URLS.flatMap((name) => (origins[name] ? [origins[name].split(':')[0]] : [])));
+  const schemes = new Set(PLATFORM_URLS.flatMap((name) => (origins[name] ? [schemeOf(origins[name])] : [])));
   if (platform.length > 0 && platform.length < PLATFORM_URLS.length) errors.push(`${three} must be set together`);
   else if (schemes.size > 1) errors.push(`${three} must use the same scheme`);
+  if (origins.OMNARR_WEB_URL && origins.OMNARR_STREAM_URL && schemeOf(origins.OMNARR_WEB_URL) !== schemeOf(origins.OMNARR_STREAM_URL))
+    errors.push('OMNARR_STREAM_URL must use the scheme of OMNARR_WEB_URL');
 
   for (const name of PORTS) {
     const text = value(name);
@@ -53,6 +66,7 @@ export function desiredVariables(env: Record<string, string | undefined>, files:
 
   if (!files.workerToken) errors.push('backend-secrets/worker_token is missing');
   if (!files.betterAuthSecret) errors.push('backend-secrets/better_auth_secret is missing');
+  if (!files.streamSigningSecret) errors.push('backend-secrets/stream_signing_secret is missing');
   const setupPassword = value('OMNARR_SETUP_PASSWORD') ?? files.setupPassword;
   if (!setupPassword) errors.push('backend-secrets/setup_password is missing and OMNARR_SETUP_PASSWORD is unset');
 
@@ -62,7 +76,9 @@ export function desiredVariables(env: Record<string, string | undefined>, files:
     set: {
       WORKER_TOKEN: files.workerToken!,
       BETTER_AUTH_SECRET: files.betterAuthSecret!,
+      STREAM_SIGNING_SECRET: files.streamSigningSecret!,
       ...(origins.OMNARR_WEB_URL ? { SITE_URL: origins.OMNARR_WEB_URL } : {}),
+      ...(origins.OMNARR_STREAM_URL ? { STREAM_URL: origins.OMNARR_STREAM_URL } : {}),
       WEB_PORT: value('OMNARR_WEB_PORT') ?? '3000',
       ...(tmdb ? { TMDB_API_TOKEN: tmdb } : {}),
       SETUP_PASSWORD_HASH: createHash('sha256').update(setupPassword!).digest('hex'),

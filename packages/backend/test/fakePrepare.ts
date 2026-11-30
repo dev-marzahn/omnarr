@@ -16,6 +16,7 @@ import { parseRelease } from '@omnarr/parser';
 
 import { api } from '../convex/_generated/api';
 import type { Doc, Id } from '../convex/_generated/dataModel';
+import { recomputeUnits } from '../convex/lib/derivedState';
 import { capabilities, skipDefinitionSync, storageSpace, worker, type Backend, type Libraries } from './setup';
 
 const base = { default: false, forced: false, hearingImpaired: false } as const;
@@ -164,6 +165,15 @@ export function seedFile(t: Backend, file: SeedFile): Promise<{ fileId: Id<'file
     }
     return { fileId, versionIds };
   });
+}
+
+export function settleUnitStates(t: Backend): Promise<void> {
+  return t.run(async (ctx) =>
+    recomputeUnits(
+      ctx,
+      (await ctx.db.query('units').collect()).map((unit) => unit._id),
+    ),
+  );
 }
 
 const baseName = (path: string) => path.slice(path.lastIndexOf('/') + 1).replace(/\.[^.]+$/, '');

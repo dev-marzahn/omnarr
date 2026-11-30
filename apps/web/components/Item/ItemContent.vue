@@ -112,13 +112,13 @@ const active = computed(() => {
 // Once the download is done, its torrent seeding to its goal.
 const seeding = computed(() => (active.value || !props.timeline.seeding ? undefined : seedingLine(props.timeline.seeding)));
 
-const tab = ref('timeline');
 const tabs = computed(() => [
   { value: 'timeline', label: 'Timeline', icon: 'i-lucide-history' },
   { value: 'candidates', label: 'Candidates', icon: 'i-lucide-list', count: search.value?.candidates.length ?? 0 },
   { value: 'files', label: 'Files', icon: 'i-lucide-file', count: files.value.length },
   { value: 'plays', label: 'Plays', icon: 'i-lucide-play', count: plays.value?.length ?? 0 },
 ]);
+const tab = useQueryChoice('tab', () => tabs.value.map((item) => item.value), 'timeline');
 const summary = computed(() => {
   const runs = props.timeline.runs.length;
   const preps = preparation.value.entries.length;

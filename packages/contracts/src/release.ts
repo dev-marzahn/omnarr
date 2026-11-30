@@ -42,6 +42,38 @@ export const LanguageCode = z.enum([
 ]);
 export type LanguageCode = z.infer<typeof LanguageCode>;
 
+const LANGUAGE_NAMES: Record<Exclude<LanguageCode, 'multi'>, string> = {
+  en: 'English',
+  de: 'German',
+  fr: 'French',
+  es: 'Spanish',
+  it: 'Italian',
+  pt: 'Portuguese',
+  nl: 'Dutch',
+  pl: 'Polish',
+  ru: 'Russian',
+  ja: 'Japanese',
+  ko: 'Korean',
+  zh: 'Chinese',
+  sv: 'Swedish',
+  no: 'Norwegian',
+  da: 'Danish',
+  fi: 'Finnish',
+  tr: 'Turkish',
+  el: 'Greek',
+  hu: 'Hungarian',
+  cs: 'Czech',
+  uk: 'Ukrainian',
+  he: 'Hebrew',
+  ar: 'Arabic',
+  hi: 'Hindi',
+  th: 'Thai',
+  vi: 'Vietnamese',
+};
+
+export const languageName = (language: LanguageCode | 'und' | undefined): string =>
+  language === undefined || language === 'und' || language === 'multi' ? 'Unknown language' : LANGUAGE_NAMES[language];
+
 /** ffprobe's ISO 639-2 language tags (bibliographic and terminology forms) as `LanguageCode`s. */
 export const ISO639_2_TO_1: Readonly<Record<string, Exclude<LanguageCode, 'multi'>>> = {
   eng: 'en',

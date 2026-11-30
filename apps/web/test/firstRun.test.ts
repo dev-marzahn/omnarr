@@ -1,4 +1,3 @@
-// First run's routing, the checklist and the copy.
 import type { DownloadClientsDetail, FailureCode, JellyfinStatus, ScanStatus, SystemStatus } from '@omnarr/contracts';
 import { describe, expect, test } from 'vite-plus/test';
 
@@ -9,44 +8,11 @@ import {
   canContinue,
   checklist,
   refusalText,
-  routeFor,
   shouldStartScan,
   usenetSaved,
   usenetStepCanContinue,
   usenetStepLeadingButton,
 } from '../lib/firstRun';
-
-describe('routeFor', () => {
-  test('no admin: the create-admin page only', () => {
-    const state = { adminExists: false } as const;
-    expect(routeFor(state, false, '/setup')).toBeUndefined();
-    for (const path of ['/login', '/library', '/setup/address']) expect(routeFor(state, false, path)).toBe('/setup');
-  });
-
-  test('an admin and no session: the sign-in page only', () => {
-    const state = { adminExists: true } as const;
-    expect(routeFor(state, false, '/login')).toBeUndefined();
-    for (const path of ['/setup', '/setup/usenet', '/library']) expect(routeFor(state, false, path)).toBe('/login');
-  });
-
-  test("a session mid-way: setup pages up to the step are allowed; later steps, other pages, sign-in and create-admin go to the step's page", () => {
-    const state = { adminExists: true, step: 'usenet' } as const;
-    for (const path of ['/setup/address', '/setup/indexer', '/setup/usenet']) expect(routeFor(state, true, path)).toBeUndefined();
-    for (const path of ['/setup/torrents', '/setup/finish', '/library', '/system', '/login', '/setup'])
-      expect(routeFor(state, true, path)).toBe('/setup/usenet');
-  });
-
-  test('existing media is a setup step like the others', () => {
-    expect(routeFor({ adminExists: true, step: 'existingMedia' }, true, '/setup/existing-media')).toBeUndefined();
-    expect(routeFor({ adminExists: true, step: 'existingMedia' }, true, '/library')).toBe('/setup/existing-media');
-  });
-
-  test('done: any setup address and the login page open the library; other pages are allowed', () => {
-    const state = { adminExists: true, step: 'done' } as const;
-    for (const path of ['/setup', '/setup/address', '/setup/finish', '/login']) expect(routeFor(state, true, path)).toBe('/library');
-    for (const path of ['/library', '/system', '/settings/indexers']) expect(routeFor(state, true, path)).toBeUndefined();
-  });
-});
 
 const jellyfin = (overrides: Partial<JellyfinStatus> = {}): JellyfinStatus => ({
   state: 'settingUp',

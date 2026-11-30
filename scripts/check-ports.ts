@@ -150,8 +150,8 @@ export function publishedWebUiPorts(compose: unknown, file: string, layout: Layo
 }
 
 /** The shipped files' published container ports, by compose key; qBittorrent's peer port only in the direct layout. */
-const SHIPPED_PORTS: Record<string, number[]> = { backend: [3210, 3211], web: [3000], jellyfin: [8096] };
-const SHIPPED_RULE = 'only backend:3210, backend:3211, web:3000, jellyfin:8096 and the peer port are published';
+const SHIPPED_PORTS: Record<string, number[]> = { backend: [3210, 3211], web: [3000], stream: [3212], jellyfin: [8096] };
+const SHIPPED_RULE = 'only backend:3210, backend:3211, web:3000, stream:3212, jellyfin:8096 and the peer port are published';
 
 /**
  * The rules for the root `compose.yml` and `compose.vpn.yml`: only the ports

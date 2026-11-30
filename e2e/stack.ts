@@ -135,7 +135,7 @@ function ensureProjectDir(): string {
 }
 
 /** The host ports this stack publishes, on 127.0.0.1; free ones, picked by up(). */
-export const ports = { web: 0, convex: 0, convexSite: 0, jellyfin: 0 };
+export const ports = { web: 0, convex: 0, convexSite: 0, jellyfin: 0, stream: 0 };
 const freePort = () =>
   new Promise<number>((resolve, reject) => {
     const server = createServer();
@@ -152,26 +152,30 @@ const freePort = () =>
  */
 let dotEnv: Record<string, string> = {};
 
-/** The project images the stack runs: this build's, unless stackUpgrade runs a release's (useRelease). */
 export type ProjectImages = { backend: string; worker: string; web: string };
-let images: ProjectImages = { backend: BACKEND_IMAGE, worker: WORKER_IMAGE, web: WEB_IMAGE };
-/** The folder of the shipped compose files: the checkout's, unless stackUpgrade runs a release's. */
-let shippedDir = root;
+type ShippedRelease = { dir: string; images: ProjectImages };
+const THIS_BUILD: ShippedRelease = { dir: root, images: { backend: BACKEND_IMAGE, worker: WORKER_IMAGE, web: WEB_IMAGE } };
+let shipped: ShippedRelease & { servesStream?: boolean } = { ...THIS_BUILD };
 
 /**
  * stackUpgrade: the next compose calls run a release's files and images, as a user who
  * replaced the compose files and pulled. Without arguments, this build's again.
  */
-export function useRelease(release?: { dir: string; images: ProjectImages }): void {
-  images = release?.images ?? { backend: BACKEND_IMAGE, worker: WORKER_IMAGE, web: WEB_IMAGE };
-  shippedDir = release?.dir ?? root;
+export function useRelease({ dir, images }: ShippedRelease = THIS_BUILD): void {
+  shipped = { dir, images };
 }
+
+const composeServices = (dir: string): string[] =>
+  execFileSync('docker', ['compose', '-f', join(dir, 'compose.yml'), 'config', '--services'], { encoding: 'utf8', env: { ...process.env, COMPOSE_FILE: '' } })
+    .trim()
+    .split('\n');
+const shipsStream = (): boolean => (shipped.servesStream ??= composeServices(shipped.dir).includes('stream'));
 
 const composeEnv = (extra: Record<string, string> = {}): NodeJS.ProcessEnv => ({
   ...process.env,
-  E2E_WORKER_IMAGE: images.worker,
-  E2E_BACKEND_IMAGE: images.backend,
-  E2E_WEB_IMAGE: images.web,
+  E2E_WORKER_IMAGE: shipped.images.worker,
+  E2E_BACKEND_IMAGE: shipped.images.backend,
+  E2E_WEB_IMAGE: shipped.images.web,
   E2E_FAKES: join(here, 'fakes'),
   E2E_VPN_NEAR: VPN_NET.near,
   E2E_VPN_FAR: VPN_NET.far,
@@ -182,6 +186,7 @@ const composeEnv = (extra: Record<string, string> = {}): NodeJS.ProcessEnv => ({
   OMNARR_CONVEX_PORT: String(ports.convex),
   OMNARR_CONVEX_SITE_PORT: String(ports.convexSite),
   OMNARR_JELLYFIN_PORT: String(ports.jellyfin),
+  OMNARR_STREAM_PORT: String(ports.stream),
   OMNARR_DATA_DIR: 'e2e-data',
   OMNARR_SETUP_PASSWORD: secrets.setupPassword,
   E2E_INSTALL_DIR: ensureProjectDir(),
@@ -203,10 +208,12 @@ export type StackLayout = 'direct' | 'wireguard' | 'vpn';
 type DeployShape = { layout: StackLayout; deployFolder?: string };
 let deploy: DeployShape = { layout: 'direct' };
 
+const testOverrides = (): string[] => [join(here, 'compose.test.yml'), ...(shipsStream() ? [join(here, 'compose.stream.test.yml')] : [])];
+
 const LAYOUT_FILES: Record<StackLayout, () => string[]> = {
-  direct: () => [join(shippedDir, 'compose.yml'), join(here, 'compose.test.yml')],
+  direct: () => [join(shipped.dir, 'compose.yml'), ...testOverrides()],
   wireguard: () => [...LAYOUT_FILES.direct(), join(here, 'compose.wireguard.test.yml')],
-  vpn: () => [...LAYOUT_FILES.wireguard(), join(shippedDir, 'compose.vpn.yml'), join(here, 'compose.vpn.test.yml')],
+  vpn: () => [...LAYOUT_FILES.wireguard(), join(shipped.dir, 'compose.vpn.yml'), join(here, 'compose.vpn.test.yml')],
 };
 const deployFiles = ({ layout, deployFolder }: DeployShape) => [...LAYOUT_FILES[layout](), ...(deployFolder ? [join(here, 'compose.coolify.test.yml')] : [])];
 
@@ -635,7 +642,7 @@ async function bringUp(options: UpOptions): Promise<Deployment> {
   // A key tests may not lower, or a value above its default, fails here rather than in the worker's log.
   limitsFrom(testLimits);
   dotEnv = { ...options.env };
-  for (const key of ['web', 'convex', 'convexSite', 'jellyfin'] as const) ports[key] = await freePort();
+  for (const key of ['web', 'convex', 'convexSite', 'jellyfin', 'stream'] as const) ports[key] = await freePort();
   const built = buildImages();
   if (built > 0) process.stderr.write(`STACK: images ${built.toFixed(1)} s\n`);
   timed('media', generateMedia);

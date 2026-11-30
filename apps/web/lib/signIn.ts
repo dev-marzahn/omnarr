@@ -7,5 +7,8 @@ export function signInErrorText(status: number | undefined): string {
   return 'Signing in failed. Try again.';
 }
 
-/** "Forgot your password? Run `docker compose exec backend reset-admin-password` on the server." */
-export const FORGOT_PASSWORD = { text: 'Forgot your password? Run', command: 'docker compose exec backend reset-admin-password', after: 'on the server.' };
+export const FORGOT_PASSWORD = {
+  text: "Forgot your password? Ask whoever runs omnarr to reset it. If that's you, run",
+  command: 'docker compose exec backend reset-admin-password',
+  after: 'on the server.',
+};
