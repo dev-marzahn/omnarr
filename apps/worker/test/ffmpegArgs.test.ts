@@ -1,10 +1,10 @@
 // The ffmpeg argument sets for extraction and the transcode: pure, so each
 // case is the exact argument list. Comparisons are written by
 // hand, as `compare` would give them.
-import type { AudioStream, Comparison, ProbeSummary, SubtitleStream, TargetFormat, VideoStream } from '@omnarr/contracts';
+import { type AudioStream, type Comparison, compare, type ProbeSummary, type SubtitleStream, type TargetFormat, type VideoStream } from '@omnarr/contracts';
 import { describe, expect, test } from 'vite-plus/test';
 
-import { mainArgs, outputContainer, rungArgs, subtitleArgs, videoEncoder } from '../src/media/ffmpegArgs.ts';
+import { encodeRateUnder, mainArgs, SHORTEST_CLIP_ASSUMED_MS, outputContainer, rungArgs, subtitleArgs, videoEncoder } from '../src/media/ffmpegArgs.ts';
 
 const SRC = '/data/library/series/Show (2021)/Season 01/Show (2021) - S01E01.mkv';
 const OUT_MP4 = '/data/staging/job1/out.mp4';
@@ -214,10 +214,30 @@ describe('mainArgs', () => {
     expect(args).toEqual([...HEAD, ...META, '-map', '0:0', '-c:v', 'libsvtav1', '-preset', '8', '-crf', '32', '-pix_fmt', 'yuv420p10le', '-sn', ...MP4]);
   });
 
-  test('a bit-rate cap: -maxrate and twice the cap as -bufsize', () => {
+  test('a bit-rate cap: -maxrate under the cap by the buffer a 22-minute encode may overshoot, and two seconds of it as -bufsize', () => {
     const target: TargetFormat = { ...DEFAULT_TARGET, video: { ...DEFAULT_TARGET.video, maxBitrateKbps: 8000 } };
     const args = mainArgs(SRC, plan([transcodeVideo('bitrate', 'h264', 'h264')]), target, { output: OUT_MP4, sourceProbe: probeOf('matroska', h264()) });
-    expect(args).toEqual([...HEAD, ...META, '-map', '0:0', ...X264, ...BT709, '-maxrate', '8000k', '-bufsize', '16000k', '-sn', ...MP4]);
+    expect(args).toEqual([...HEAD, ...META, '-map', '0:0', ...X264, ...BT709, '-maxrate', '7987k', '-bufsize', '15974k', '-sn', ...MP4]);
+  });
+
+  test.each([1_000, 10_000, 120_000, 1_320_000, 7_200_000])(
+    'a %i ms Primary encoded under an 8000 kbps cap that overshoots -maxrate by a whole VBV buffer still fits the target',
+    (durationMs) => {
+      const target: TargetFormat = { ...DEFAULT_TARGET, video: { ...DEFAULT_TARGET.video, maxBitrateKbps: 8000 } };
+      const { maxrateKbps, bufsizeKbps } = encodeRateUnder(8000, durationMs);
+      const worstKbps = Math.ceil(maxrateKbps + bufsizeKbps / (durationMs / 1000));
+      const output: ProbeSummary = { container: 'mp4', durationMs, streams: [h264({ bitRateKbps: worstKbps })] };
+      expect(compare(output, target).fits).toBe(true);
+    },
+  );
+
+  test('a source of unknown duration is capped as a 10 s clip, so its worst overshoot still fits a target any longer output is measured against', () => {
+    const target: TargetFormat = { ...DEFAULT_TARGET, video: { ...DEFAULT_TARGET.video, maxBitrateKbps: 8000 } };
+    const rate = encodeRateUnder(8000, undefined);
+    expect(rate).toEqual(encodeRateUnder(8000, SHORTEST_CLIP_ASSUMED_MS));
+    const worstKbps = Math.ceil(rate.maxrateKbps + rate.bufsizeKbps / (SHORTEST_CLIP_ASSUMED_MS / 1000));
+    const output: ProbeSummary = { container: 'mp4', durationMs: SHORTEST_CLIP_ASSUMED_MS, streams: [h264({ bitRateKbps: worstKbps })] };
+    expect(compare(output, target).fits).toBe(true);
   });
 
   test('filters in order: deinterlace, HDR to SDR, the resolution cap, then the text burn-in', () => {
@@ -453,7 +473,7 @@ describe('rungArgs', () => {
     expect(rungArgs(SRC, source, 720, OUT)).toEqual([
       ...HEAD,
       ...META,
-      '-map', '0:0', '-vf', FIT_720, ...X264, ...BT709, '-maxrate', '3000k', '-bufsize', '6000k',
+      '-map', '0:0', '-vf', FIT_720, ...X264, ...BT709, '-maxrate', '2995k', '-bufsize', '5990k',
       '-map', '0:1', ...RUNG_AUDIO,
       '-map', '0:3', '-map', '0:5', '-c:s', 'mov_text',
       ...TAIL,
@@ -465,7 +485,7 @@ describe('rungArgs', () => {
     expect(rungArgs(SRC, source, 720, OUT)).toEqual([
       ...HEAD,
       ...META,
-      '-map', '0:0', '-vf', `${TONEMAP},${FIT_720}`, ...X264, ...BT709, '-maxrate', '3000k', '-bufsize', '6000k',
+      '-map', '0:0', '-vf', `${TONEMAP},${FIT_720}`, ...X264, ...BT709, '-maxrate', '2995k', '-bufsize', '5990k',
       '-map', '0:1', ...RUNG_AUDIO,
       '-sn',
       ...TAIL,
@@ -477,7 +497,7 @@ describe('rungArgs', () => {
     expect(rungArgs(SRC, source, 1080, OUT)).toEqual([
       ...HEAD,
       ...META,
-      '-map', '0:0', '-vf', TONEMAP, ...X264, ...BT709, '-maxrate', '6000k', '-bufsize', '12000k',
+      '-map', '0:0', '-vf', TONEMAP, ...X264, ...BT709, '-maxrate', '5990k', '-bufsize', '11980k',
       '-map', '0:1', ...RUNG_AUDIO,
       '-sn',
       ...TAIL,
@@ -493,7 +513,7 @@ describe('rungArgs', () => {
       ...HEAD,
       ...META,
       '-map', '0:0', '-vf', "bwdif=mode=send_frame,scale='min(iw,853)':'min(ih,480)':force_original_aspect_ratio=decrease:force_divisible_by=2",
-      ...X264, '-color_primaries', 'bt470bg', '-color_trc', 'bt709', '-colorspace', 'bt470bg', '-maxrate', '1200k', '-bufsize', '2400k',
+      ...X264, '-color_primaries', 'bt470bg', '-color_trc', 'bt709', '-colorspace', 'bt470bg', '-maxrate', '1198k', '-bufsize', '2396k',
       '-an',
       '-sn',
       ...TAIL,

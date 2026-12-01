@@ -62,13 +62,18 @@ async function wantedRungsOf(ctx: QueryCtx, { file, profile }: FileContext): Pro
   return rungsToMake(probe, profile.rungs ?? []).map((height) => ({ height, steps: compare(probe, rungTarget(height)).steps }));
 }
 
-async function madeRungsOf(ctx: QueryCtx, primaryFileId: Id<'files'>, profileId: Id<'playbackProfiles'>): Promise<Map<Id<'files'>, RungHeight>> {
+type MadeRung = { fileId: Id<'files'>; path: string | undefined; height: RungHeight };
+
+async function madeRungsOf(ctx: QueryCtx, primaryFileId: Id<'files'>, profileId: Id<'playbackProfiles'>): Promise<MadeRung[]> {
   const versions = await ctx.db
     .query('fileVersions')
     .withIndex('by_primary', (q) => q.eq('primaryFileId', primaryFileId).eq('playbackProfileId', profileId))
     .collect();
-  return new Map(versions.filter(isRung).map((version) => [version.fileId, version.height]));
+  const heights = new Map(versions.filter(isRung).map((version) => [version.fileId, version.height]));
+  return await Promise.all([...heights].map(async ([fileId, height]) => ({ fileId, path: (await ctx.db.get(fileId))?.path, height })));
 }
+
+const outputPathOf = (job: Doc<'jobs'>): string | undefined => (job.payload?.class === 'rung' ? job.payload.outputPath : undefined);
 
 async function deleteRungFile(ctx: MutationCtx, fileId: Id<'files'>, libraryId: Id<'libraries'>): Promise<void> {
   for (const version of await versionsOfFile(ctx, fileId)) await ctx.db.delete(version._id);
@@ -141,15 +146,26 @@ export async function syncRungs(ctx: MutationCtx, primaryFileId: Id<'files'>, re
     return 0;
   }
   const wanted = await wantedRungsOf(ctx, context);
-  const isWanted = (height: RungHeight | undefined) => wanted.some((rung) => rung.height === height);
-  const made = await madeRungsOf(ctx, primaryFileId, context.profile._id);
-  for (const [fileId, height] of made) if (!isWanted(height)) await deleteRungFile(ctx, fileId, context.library._id);
-  const stillWanted = ({ rendition }: (typeof pending)[number]) => rendition.playbackProfileId === context.profile._id && isWanted(rendition.rungHeight);
-  for (const entry of pending) if (!stillWanted(entry)) await cancelRendition(ctx, entry.rendition);
-  const underWay = [...made.values(), ...pending.filter(stillWanted).flatMap(({ rendition }) => rendition.rungHeight ?? [])];
+  const wantedAt = (height: RungHeight | undefined, path: string | undefined) =>
+    wanted.some((rung) => rung.height === height && rungPathOf(context.library, context.file.path, rung.height) === path);
+  const [keptMade, unwantedMade] = partition(await madeRungsOf(ctx, primaryFileId, context.profile._id), ({ path, height }) => wantedAt(height, path));
+  for (const { fileId } of unwantedMade) await deleteRungFile(ctx, fileId, context.library._id);
+  const [keptPending, unwantedPending] = partition(
+    pending,
+    ({ rendition, job }) => rendition.playbackProfileId === context.profile._id && wantedAt(rendition.rungHeight, outputPathOf(job)),
+  );
+  for (const { rendition } of unwantedPending) await cancelRendition(ctx, rendition);
+  const underWay = [...keptMade.map(({ height }) => height), ...keptPending.flatMap(({ rendition }) => rendition.rungHeight ?? [])];
   const missing = wanted.filter((rung) => !underWay.includes(rung.height));
   for (const rung of missing) await queueRung(ctx, context, rung, reason);
   return missing.length;
+}
+
+function partition<T>(items: T[], keep: (item: T) => boolean): [T[], T[]] {
+  const kept: T[] = [];
+  const dropped: T[] = [];
+  for (const item of items) (keep(item) ? kept : dropped).push(item);
+  return [kept, dropped];
 }
 
 export async function syncRungsOfUnits(ctx: MutationCtx, unitIds: Id<'units'>[], reason: RenditionReason): Promise<void> {
@@ -192,7 +208,7 @@ async function anotherRungClaimsThePath(ctx: QueryCtx, rendition: Doc<'rendition
     .first();
   if (recorded) return true;
   const pending = (await withJobs(ctx, await pendingRungsOf(ctx, rendition.sourceFileId).collect())).filter(live);
-  return pending.some((entry) => entry.rendition._id !== rendition._id && entry.rendition.rungHeight === rendition.rungHeight);
+  return pending.some(({ rendition: other, job }) => other._id !== rendition._id && outputPathOf(job) === path);
 }
 
 async function deleteUnclaimedOutput(ctx: MutationCtx, rendition: Doc<'renditions'>, outputPath: string): Promise<void> {

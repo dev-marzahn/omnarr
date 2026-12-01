@@ -88,7 +88,7 @@ async function pendingRenditions(ctx: QueryCtx, fileId: Id<'files'>): Promise<{ 
 }
 
 /** The target a pending Rendition's job prepares for, from its payload. */
-const targetOfJob = (job: Doc<'jobs'> | null): TargetFormat | undefined => (job?.payload?.class === 'prepare' ? job.payload.target : undefined);
+const targetOfJob = (job: Doc<'jobs'>): TargetFormat | undefined => (job.payload?.class === 'prepare' ? job.payload.target : undefined);
 
 /** `group × 2 + (video ? 1 : 0)`: within a group, files with no video step first. */
 export const priorityOf = (reason: RenditionReason, steps: readonly string[]): number =>

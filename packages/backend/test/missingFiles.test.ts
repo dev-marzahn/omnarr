@@ -7,7 +7,7 @@ import type { Id } from '../convex/_generated/dataModel';
 import { recomputeUnits } from '../convex/lib/derivedState';
 import { enqueueFileCheck, resolveFileMissingOnceAFileOfItPlays as primaryVisible } from '../convex/library/missingFiles';
 import { folderOf } from '../convex/library/naming';
-import { syncRungs } from '../convex/pipeline/ladder';
+import { rungPathOf, syncRungs } from '../convex/pipeline/ladder';
 import { retireOldVersions, start } from '../convex/pipeline/preparation';
 import { playablePrimary } from '../convex/pipeline/upgrades';
 import { PREPARED_PROBE as FITTING_PROBE, prepareWorker, SERIES_ROOT, seedFile, seedShow, seedUnit, WEBDL_PATH, WEBDL_RELEASE } from './fakePrepare';
@@ -364,7 +364,7 @@ describe('a new release for a missing file', () => {
 });
 
 describe('a missing Rung', () => {
-  const RUNG_PATH = '/data/ladder/series/Show (2019) [tmdbid-123]/Season 01/Show - 720p.mp4';
+  const RUNG_PATH = rungPathOf({ rootPath: SERIES_ROOT, kind: 'series' }, WEBDL_PATH, 720);
 
   async function madeRungOf(primaryFileId: Id<'files'>): Promise<Id<'files'>> {
     return t.run(async (ctx) => {

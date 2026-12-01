@@ -2,13 +2,23 @@ import { copyFile, mkdir, mkdtemp, readdir, rm, stat, utimes } from 'node:fs/pro
 import { tmpdir } from 'node:os';
 import { join, relative } from 'node:path';
 
-import { DEFAULT_LIMITS, type LeasedJob, type RungHeight, type RungPayload, type RungResult, rungTarget } from '@omnarr/contracts';
+import {
+  DEFAULT_LIMITS,
+  type LeasedJob,
+  RUNG_HEIGHTS,
+  RUNG_VIDEO_KBPS,
+  type RungHeight,
+  type RungPayload,
+  type RungResult,
+  rungTarget,
+} from '@omnarr/contracts';
 import { afterEach, beforeEach, describe, expect, test } from 'vite-plus/test';
 
 import { dataLayout, type DataLayout } from '../src/fs/layout.ts';
 import { inodeOf } from '../src/fs/space.ts';
 import { encodingDetail, RUNG_STEP, rungHandler } from '../src/jobs/rung.ts';
 import type { EncodeDeps } from '../src/jobs/staging.ts';
+import { encodeRateUnder } from '../src/media/ffmpegArgs.ts';
 import { runChild } from '../src/media/prepare.ts';
 import { probe } from '../src/media/probe.ts';
 import { rungMismatch } from '../src/media/rungCheck.ts';
@@ -261,5 +271,28 @@ describe('rungMismatch', () => {
     expect(rungMismatch(source, rung(video(1280, 720, { hdr: 'hdr10' }), audio('aac', 2)), 720)).toBe("it doesn't fit the 720p Rung (video)");
     expect(rungMismatch(source, rung(video(1280, 720, { bitRateKbps: 9000 }), audio('aac', 2)), 720)).toBe("it doesn't fit the 720p Rung (video)");
     expect(rungMismatch(source, { ...rung(video(1280, 720), audio('aac', 2)), durationMs: 30_000 }, 720)).toBe("its duration is 30 s, the source's 60 s");
+  });
+
+  const FRAMES: Record<RungHeight, [number, number]> = { 1080: [1920, 1080], 720: [1280, 720], 480: [852, 480] };
+  const atRate = (height: RungHeight, durationMs: number, bitRateKbps: number) => {
+    const [width, frameHeight] = FRAMES[height];
+    return { container: 'mp4' as const, durationMs, streams: [video(width, frameHeight, { bitRateKbps }), audio('aac', 2)] };
+  };
+
+  test.each(RUNG_HEIGHTS.flatMap((height) => [1_000, 10_000, 120_000, 7_200_000].map((durationMs) => [height, durationMs] as const)))(
+    'a %ip Rung of a %i ms source that overshoots its encode cap by a whole VBV buffer still passes its check',
+    (height, durationMs) => {
+      const { maxrateKbps, bufsizeKbps } = encodeRateUnder(RUNG_VIDEO_KBPS[height], durationMs);
+      const worstKbps = Math.ceil(maxrateKbps + bufsizeKbps / (durationMs / 1000));
+      expect(rungMismatch({ ...source, durationMs }, atRate(height, durationMs, worstKbps), height)).toBeUndefined();
+    },
+  );
+
+  test("QA's grainy 120 s film: the 480p encode that landed 4 kbps over a -maxrate of the cap now lands under the cap", () => {
+    const durationMs = 120_000;
+    const overshootKbps = 1204 - RUNG_VIDEO_KBPS[480];
+    const landed = encodeRateUnder(RUNG_VIDEO_KBPS[480], durationMs).maxrateKbps + overshootKbps;
+    expect(rungMismatch({ ...source, durationMs }, atRate(480, durationMs, landed), 480)).toBeUndefined();
+    expect(rungMismatch({ ...source, durationMs }, atRate(480, durationMs, 1204), 480)).toBe("it doesn't fit the 480p Rung (video)");
   });
 });

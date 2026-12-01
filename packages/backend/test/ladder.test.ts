@@ -4,7 +4,8 @@ import { afterEach, beforeEach, describe, expect, test, vi } from 'vite-plus/tes
 import { api, internal } from '../convex/_generated/api';
 import type { Doc, Id } from '../convex/_generated/dataModel';
 import { unitSnapshot } from '../convex/lib/derivedState';
-import { publishAt } from '../convex/library/naming';
+import { publishAt, unitsRetitled } from '../convex/library/naming';
+import { syncRungs } from '../convex/pipeline/ladder';
 import { decide, retireOldVersions } from '../convex/pipeline/preparation';
 import { playablePrimary } from '../convex/pipeline/upgrades';
 import { PREPARED_PROBE, prepareWorker, SEASON_1, seedFile, seedShow, seedUnit, type PrepareWorker } from './fakePrepare';
@@ -169,6 +170,19 @@ describe('a Primary queues its Rungs', () => {
     expect((await all('jobs')).filter((job) => job.class === 'publish')).toEqual([]);
     expect((await rungRenditions())[0]).toMatchObject({ state: 'done', outputFileId: file!._id });
     expect(await stateOf(pilot)).toBe('ready');
+  });
+
+  test('a Rung version whose file row is gone is dropped when the Rung is queued again, leaving one version per height', async () => {
+    await tick([720]);
+    const primary = await fittingPrimary([pilot]);
+    await makeRungOf(primary, 720);
+    const [rung] = await rungFiles();
+    await t.run((ctx) => ctx.db.delete(rung!._id));
+
+    await t.run((ctx) => syncRungs(ctx, primary, 'retry'));
+
+    expect(await rungVersions()).toEqual([]);
+    expect((await pendingRungs()).map((rendition) => [rendition.sourceFileId, rendition.rungHeight])).toEqual([[primary, 720]]);
   });
 });
 
@@ -337,6 +351,44 @@ describe('an upgrade', () => {
     await settle();
     expect(await pendingRungs()).toEqual([]);
     expect((await rungRenditions())[0]!.state).toBe('cancelled');
+  });
+});
+
+describe('a title change renames the Primary', () => {
+  test('its made and queued Rungs go, and new ones are queued from its new name; a stale Rung that finishes later is deleted', async () => {
+    await tick([720, 480]);
+    const untitled = `${SEASON_1}/Show (2019) - S01E02 [AMZN][WEBDL-1080p][AAC 2.0][h264]-GRP.mp4`;
+    const primary = await fittingPrimary([pilot], untitled);
+    await makeRungOf(primary, 720);
+    const stale = leasedRungs.find((job) => job.payload.class === 'rung' && job.payload.height === 480)!;
+    const madePath = (await rungFiles())[0]!.path;
+
+    expect(await t.run((ctx) => unitsRetitled(ctx, [pilot]))).toBe(1);
+    const [rename] = await t.mutation(api.jobs.queue.claim, { ...worker, sessionId: w.sessionId, class: 'maintenance', max: 1 });
+    if (rename?.payload.class !== 'maintenance' || rename.payload.action !== 'renameLibraryFile') throw new Error('no rename job');
+    const renamedTo = rename.payload.to;
+    await t.mutation(api.jobs.queue.complete, {
+      ...worker,
+      jobId: rename.jobId,
+      leaseEpoch: rename.leaseEpoch,
+      result: { class: 'maintenance', action: 'renameLibraryFile', path: renamedTo },
+    });
+    await settle();
+
+    expect(await rungFiles()).toEqual([]);
+    expect(await deletedPaths()).toEqual([madePath]);
+    const queued = (await all('jobs')).flatMap((job) =>
+      job.payload?.class === 'rung' && job.status === 'queued' ? [[job.payload.sourcePath, job.payload.height, job.payload.outputPath]] : [],
+    );
+    const base = renamedTo.slice(SEASON_1.length + 1, -'.mp4'.length);
+    expect(queued.sort()).toEqual([
+      [renamedTo, 480, `${LADDER_SEASON_1}/${base} - 480p.mp4`],
+      [renamedTo, 720, `${LADDER_SEASON_1}/${base} - 720p.mp4`],
+    ]);
+
+    await makeRung(stale);
+    expect(await rungFiles()).toEqual([]);
+    expect(await deletedPaths()).toEqual(expect.arrayContaining([madePath, stale.payload.class === 'rung' ? stale.payload.outputPath : '']));
   });
 });
 

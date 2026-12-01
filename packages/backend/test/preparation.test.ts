@@ -667,6 +667,39 @@ describe('a kept original that fits is restored', () => {
     expect(await stateOf(pilot)).toBe('ready');
   });
 
+  test('a restored original queues its Rungs from its library path once it is the Primary', async () => {
+    const { originalId } = await seedKeptOriginal();
+    await admin.mutation(api.api.playback.update, {
+      libraryId: libraries.series,
+      draft: { mode: 'custom', target: MKV_TARGET, keepOriginal: false, rungs: [720] },
+    });
+    await settle();
+    const [job] = await w.claim();
+    const restoredPath = `${SEASON_1}/Show (2019) - S01E02 - Pilot [AMZN][WEBDL-1080p][AAC 2.0][h264]-GRP.mkv`;
+    await w.complete(job!, {
+      class: 'prepare',
+      noChange: false,
+      restored: true,
+      outputPath: restoredPath,
+      sizeBytes: 1_500_000_000,
+      inode: '2049:100',
+      probe: MKV_PROBE,
+      encoder: 'copy',
+      steps: [],
+      sidecars: [],
+      droppedTracks: [],
+      sourceRemoved: true,
+    });
+    const rungSources = async () =>
+      (await all('jobs')).flatMap((j) =>
+        j.payload?.class === 'rung' && !j.cancelRequested ? [[j.payload.sourceFileId, j.payload.sourcePath, j.payload.height]] : [],
+      );
+    expect(await rungSources()).toEqual([]);
+
+    await w.publishAll();
+    expect(await rungSources()).toEqual([[originalId, restoredPath, 720]]);
+  });
+
   test('re-preparing from a kept original that does not fit: the worker replaces the old primary, so no deleteLibraryFiles job', async () => {
     await admin.mutation(api.api.playback.update, {
       libraryId: libraries.series,

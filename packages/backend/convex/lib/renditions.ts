@@ -19,7 +19,9 @@ export type RenditionWithJob = { rendition: Doc<'renditions'>; job: Doc<'jobs'> 
 export const withJobs = (ctx: QueryCtx, renditions: Doc<'renditions'>[]): Promise<RenditionWithJob[]> =>
   Promise.all(renditions.map(async (rendition) => ({ rendition, job: await ctx.db.get(rendition.jobId) })));
 
-export const live = ({ job }: RenditionWithJob): boolean => job !== null && !job.cancelRequested;
+export type LiveRendition = { rendition: Doc<'renditions'>; job: Doc<'jobs'> };
+
+export const live = (entry: RenditionWithJob): entry is LiveRendition => entry.job !== null && !entry.job.cancelRequested;
 
 export async function cancelRendition(ctx: MutationCtx, rendition: Doc<'renditions'>): Promise<void> {
   const endsThroughItsJob = await cancelJob(ctx, rendition.jobId);

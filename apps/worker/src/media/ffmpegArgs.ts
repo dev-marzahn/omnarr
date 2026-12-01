@@ -56,7 +56,14 @@ export function videoEncoder(comparison: Comparison, target: TargetFormat): stri
 
 const isHdr = (video: VideoStream) => video.hdr !== 'sdr';
 
-function videoArgs(comparison: Comparison, target: TargetFormat, source: VideoStream, container: 'mp4' | 'mkv', burn: BurnInput | undefined): string[] {
+function videoArgs(
+  comparison: Comparison,
+  target: TargetFormat,
+  source: VideoStream,
+  durationMs: number | undefined,
+  container: 'mp4' | 'mkv',
+  burn: BurnInput | undefined,
+): string[] {
   const row = mainVideo(comparison)!;
   if (!encodesVideo(comparison))
     return ['-map', `0:${row.index}`, '-c:v', 'copy', ...(source.codec === 'hevc' && container === 'mp4' ? ['-tag:v', 'hvc1'] : [])];
@@ -101,7 +108,7 @@ function videoArgs(comparison: Comparison, target: TargetFormat, source: VideoSt
   }
 
   const bitrate = target.video.maxBitrateKbps;
-  if (bitrate !== null) out.push(...rateCap(bitrate));
+  if (bitrate !== null) out.push(...rateCap(bitrate, durationMs));
   return out;
 }
 
@@ -129,7 +136,21 @@ function x264Args(source: VideoStream, tonemap: boolean): string[] {
   return out;
 }
 
-const rateCap = (kbps: number) => ['-maxrate', `${kbps}k`, '-bufsize', `${kbps * 2}k`];
+const VBV_BUFFER_SECONDS = 2;
+export const SHORTEST_CLIP_ASSUMED_MS = 10_000;
+
+export type EncodeRate = { maxrateKbps: number; bufsizeKbps: number };
+
+export function encodeRateUnder(capKbps: number, durationMs: number | undefined): EncodeRate {
+  const seconds = (durationMs !== undefined && durationMs > 0 ? durationMs : SHORTEST_CLIP_ASSUMED_MS) / 1000;
+  const maxrateKbps = Math.floor((capKbps * seconds) / (seconds + VBV_BUFFER_SECONDS));
+  return { maxrateKbps, bufsizeKbps: maxrateKbps * VBV_BUFFER_SECONDS };
+}
+
+const rateCap = (capKbps: number, durationMs: number | undefined) => {
+  const { maxrateKbps, bufsizeKbps } = encodeRateUnder(capKbps, durationMs);
+  return ['-maxrate', `${maxrateKbps}k`, '-bufsize', `${bufsizeKbps}k`];
+};
 
 const audioBitrate = (channels: number) => (channels <= 1 ? '96k' : channels === 2 ? '160k' : '384k');
 
@@ -148,7 +169,7 @@ export function mainArgs(source: string, comparison: Comparison, target: TargetF
   const args = readingFrom(source);
   if (options.burn?.kind === 'image') args.push('-i', options.burn.path);
   args.push('-map_metadata', '0', '-map_chapters', '0');
-  if (video) args.push(...videoArgs(comparison, target, probed.get(video.index) as VideoStream, container, options.burn));
+  if (video) args.push(...videoArgs(comparison, target, probed.get(video.index) as VideoStream, options.sourceProbe.durationMs, container, options.burn));
 
   const audio = comparison.streams.filter((stream) => stream.kind === 'audio' && stream.action !== 'drop').sort((a, b) => a.index - b.index);
   audio.forEach((row, n) => {
@@ -195,7 +216,7 @@ export function rungArgs(source: string, sourceProbe: ProbeSummary, height: Rung
     `0:${video.index}`,
     ...(filters.length > 0 ? ['-vf', filters.join(',')] : []),
     ...x264Args(video, tonemap),
-    ...rateCap(RUNG_VIDEO_KBPS[height]),
+    ...rateCap(RUNG_VIDEO_KBPS[height], sourceProbe.durationMs),
     ...(firstAudio ? ['-map', `0:${firstAudio.index}`, '-c:a', 'aac', '-ac', '2', '-b:a', `${RUNG_AUDIO_KBPS}k`, '-disposition:a:0', 'default'] : ['-an']),
     ...textSubtitles.flatMap((stream) => ['-map', `0:${stream.index}`]),
     ...(textSubtitles.length > 0 ? ['-c:s', 'mov_text'] : ['-sn']),
