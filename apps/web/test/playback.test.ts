@@ -20,16 +20,36 @@ import {
   editDirectly,
   KEEP_ORIGINAL,
   resetToDevices,
+  rungItems,
   saveDialog,
   savedToast,
   setFirst,
   setIncluded,
+  startingDraft,
   stepLabel,
   subtitleModeItems,
   targetProblems,
   targetRows,
   toggleDevice,
+  withRungsUnderCap,
 } from '../lib/playback';
+
+const detail = (overrides: Partial<PlaybackProfileDetail> = {}): PlaybackProfileDetail =>
+  ({
+    libraryId: 'l1',
+    libraryKind: 'series',
+    profileId: 'p1',
+    name: 'Series',
+    mode: 'devices',
+    devices: ['chrome', 'jellyfinAndroid'],
+    target: targetForDevices(['chrome', 'jellyfinAndroid']),
+    derivedMaxHeight: 1080,
+    keepOriginal: false,
+    rungs: [],
+    deviceTableVersion: 1,
+    devicesAvailable: [],
+    ...overrides,
+  }) as PlaybackProfileDetail;
 
 describe('labels', () => {
   test.each([
@@ -126,6 +146,7 @@ describe('the save dialog', () => {
         '140 files are prepared automatically, one at a time.',
         '2 scanned files stay as they are until you prepare them.',
       ],
+      ladder: [],
       help: "Preparing runs in its own queue, so downloads and imports aren't held up.",
       confirm: 'Save and prepare',
     });
@@ -168,7 +189,129 @@ describe('the save dialog', () => {
     expect(changesNoFile(none)).toBe(true);
     expect(changesNoFile(preview())).toBe(false);
     expect(changesNoFile({ ...none, truncated: true })).toBe(false);
+    expect(changesNoFile({ ...none, rungs: { ...noRungs, prepare: 1 } })).toBe(false);
+    expect(changesNoFile({ ...none, rungs: { ...noRungs, delete: 1 } })).toBe(false);
     expect(savedToast('Series')).toEqual({ title: 'Saved', description: 'Every file in Series still fits.' });
+  });
+
+  const noRungs: ChangePreview['rungs'] = { prepare: 0, prepareUnsized: 0, delete: 0, addBytes: 0, freeBytes: 0 };
+  const ladderOnly = (rungs: Partial<ChangePreview['rungs']>, overrides: Partial<ChangePreview> = {}) =>
+    saveDialog(
+      preview({
+        noLongerFit: { remux: 0, audio: 0, subtitle: 0, video: 0 },
+        willPrepare: 0,
+        scannedOnDemand: 0,
+        rungs: { ...noRungs, ...rungs },
+        ...overrides,
+      }),
+      'Series',
+    );
+
+  test('a ladder-only change shows the ladder block alone, with its copies and their disk', () => {
+    expect(ladderOnly({ prepare: 824, addBytes: 400e9, delete: 412, freeBytes: 90e9 })).toEqual({
+      title: 'Save the Series playback profile?',
+      steps: [],
+      lines: [],
+      ladder: [
+        { icon: 'i-lucide-plus', text: 'Prepare 824 copies · about 400 GB more' },
+        { icon: 'i-lucide-minus', text: 'Delete 412 copies · frees about 90 GB' },
+      ],
+      help: "Copies and files prepare in their own queue, so downloads and imports aren't held up.",
+      confirm: 'Save and prepare',
+    });
+  });
+
+  test('deletes only: "Save and delete", and ticking again prepares them again', () => {
+    const dialog = ladderOnly({ delete: 6, freeBytes: 540e6 });
+    expect(dialog.ladder).toEqual([{ icon: 'i-lucide-minus', text: 'Delete 6 copies · frees about 540 MB' }]);
+    expect(dialog.help).toBe('Tick it again later and the copies are prepared again.');
+    expect(dialog.confirm).toBe('Save and delete');
+  });
+
+  test('one copy; sizes in MB below 1 GB, GB below 1,000 GB, then TB', () => {
+    expect(ladderOnly({ prepare: 1, addBytes: 999.4e6 }).ladder[0]?.text).toBe('Prepare 1 copy · about 999 MB more');
+    expect(ladderOnly({ prepare: 1, addBytes: 999.6e6 }).ladder[0]?.text).toBe('Prepare 1 copy · about 1 GB more');
+    expect(ladderOnly({ prepare: 1, addBytes: 999.4e9 }).ladder[0]?.text).toBe('Prepare 1 copy · about 999 GB more');
+    expect(ladderOnly({ prepare: 2, addBytes: 999.6e9 }).ladder[0]?.text).toBe('Prepare 2 copies · about 1.0 TB more');
+    expect(ladderOnly({ delete: 3000, freeBytes: 1.24e12 }).ladder[0]?.text).toBe('Delete 3,000 copies · frees about 1.2 TB');
+  });
+
+  test('a truncated preview ends every ladder count and size in "+"', () => {
+    const dialog = ladderOnly({ prepare: 412, addBytes: 160e9, delete: 1, freeBytes: 2e9 }, { truncated: true });
+    expect(dialog.ladder.map((line) => line.text)).toEqual(['Prepare 412+ copies · about 160+ GB more', 'Delete 1+ copies · frees about 2+ GB']);
+    expect(dialog.note).toBeDefined();
+    expect(ladderOnly({ delete: 2, freeBytes: 0.5e9 }, { truncated: true }).ladder[0]?.text).toBe('Delete 2+ copies · frees about 500+ MB');
+  });
+
+  test('copies without a known duration make the added size a lower bound', () => {
+    expect(ladderOnly({ prepare: 3, prepareUnsized: 1, addBytes: 5e9 }).ladder[0]?.text).toBe('Prepare 3 copies · about 5+ GB more');
+    expect(ladderOnly({ prepare: 3, prepareUnsized: 3, addBytes: 0 }).ladder[0]?.text).toBe('Prepare 3 copies · about 0+ MB more');
+  });
+
+  test('with a target change too, both blocks show and the shared help line names copies and files', () => {
+    const dialog = saveDialog(preview({ rungs: { ...noRungs, prepare: 10, addBytes: 4e9 } }), 'Series');
+    expect(dialog.headline).toBe('142 files no longer fit');
+    expect(dialog.ladder).toEqual([{ icon: 'i-lucide-plus', text: 'Prepare 10 copies · about 4 GB more' }]);
+    expect(dialog.help).toBe("Copies and files prepare in their own queue, so downloads and imports aren't held up.");
+  });
+});
+
+describe('the Universal ladder', () => {
+  const descriptions = (cap: number | null) => rungItems(cap).map(({ label, description, disabled }) => ({ label, description, disabled }));
+
+  test('one card per Rung, highest first, each enabled without a cap', () => {
+    expect(descriptions(null)).toEqual([
+      { label: '1080p', description: "For big screens that can't play the target format.", disabled: false },
+      { label: '720p', description: 'For phones, older TVs and most mobile connections.', disabled: false },
+      { label: '480p', description: 'For slow connections.', disabled: false },
+    ]);
+    expect(rungItems(null).map((item) => item.value)).toEqual([1080, 720, 480]);
+  });
+
+  test('a Rung above the resolution cap is disabled and never made', () => {
+    expect(descriptions(720)[0]).toEqual({ label: '1080p', description: 'Above the 720p resolution cap: never made.', disabled: true });
+    expect(
+      descriptions(720)
+        .slice(1)
+        .every((item) => !item.disabled),
+    ).toBe(true);
+    expect(descriptions(1080).every((item) => !item.disabled)).toBe(true);
+    expect(descriptions(480).map((item) => item.disabled)).toEqual([true, true, false]);
+  });
+
+  test('lowering the cap below a ticked Rung unticks it, and the change line says the ladder changed', () => {
+    const stored = detail({ rungs: [1080, 720] });
+    const capped = withRungsUnderCap({ mode: 'devices', devices: stored.devices, maxHeightOverride: 720, keepOriginal: false, rungs: [1080, 720] });
+    expect(capped.rungs).toEqual([720]);
+    expect(changeLine(capped, stored)).toBe('You changed the resolution cap and the Universal ladder');
+  });
+
+  test('a stored Rung above the stored cap starts unticked, and the change line says the ladder changed', () => {
+    const stored = detail({ maxHeightOverride: 720, rungs: [1080, 720] });
+    const draft = startingDraft(stored);
+    expect(draft.rungs).toEqual([720]);
+    expect(changeLine(draft, stored)).toBe('You changed the Universal ladder');
+    expect(startingDraft(detail({ rungs: [1080] }))).toEqual(draftOf(detail({ rungs: [1080] })));
+  });
+
+  test('the cap of a target edited directly unticks too', () => {
+    const custom = editDirectly({ mode: 'devices', devices: ['chrome'], maxHeightOverride: 480, keepOriginal: false, rungs: [1080, 720, 480] });
+    expect(withRungsUnderCap(custom).rungs).toEqual([480]);
+  });
+
+  test('a draft whose Rungs fit the cap is returned as it is, and no cap fits every Rung', () => {
+    const draft = draftOf(detail({ rungs: [720] }));
+    expect(withRungsUnderCap(draft)).toBe(draft);
+    const uncapped = editDirectly({ mode: 'devices', devices: ['chrome'], maxHeightOverride: null, keepOriginal: false, rungs: [1080, 720, 480] });
+    expect(withRungsUnderCap(uncapped).rungs).toEqual([1080, 720, 480]);
+  });
+
+  test('ticking a Rung is a change; the order it was ticked in is not', () => {
+    const stored = detail({ rungs: [1080, 720] });
+    expect(changeLine({ ...draftOf(stored), rungs: [720, 1080] }, stored)).toBeUndefined();
+    expect(changeLine({ ...draftOf(stored), rungs: [720] }, stored)).toBe('You changed the Universal ladder');
+    expect(changeLine({ ...draftOf(stored), rungs: [720, 720] }, stored)).toBe('You changed the Universal ladder');
+    expect(changeLine({ ...draftOf(stored), rungs: [720, 480] }, stored)).toBe('You changed the Universal ladder');
   });
 });
 
@@ -201,23 +344,6 @@ describe('the device cards', () => {
 });
 
 describe('the draft', () => {
-  const detail = (overrides: Partial<PlaybackProfileDetail> = {}): PlaybackProfileDetail =>
-    ({
-      libraryId: 'l1',
-      libraryKind: 'series',
-      profileId: 'p1',
-      name: 'Series',
-      mode: 'devices',
-      devices: ['chrome', 'jellyfinAndroid'],
-      target: targetForDevices(['chrome', 'jellyfinAndroid']),
-      derivedMaxHeight: 1080,
-      keepOriginal: false,
-      rungs: [],
-      deviceTableVersion: 1,
-      devicesAvailable: [],
-      ...overrides,
-    }) as PlaybackProfileDetail;
-
   test('from the stored profile, in either mode', () => {
     expect(draftOf(detail())).toEqual({ mode: 'devices', devices: ['chrome', 'jellyfinAndroid'], keepOriginal: false, rungs: [] });
     expect(draftOf(detail({ maxHeightOverride: null }))).toEqual({
