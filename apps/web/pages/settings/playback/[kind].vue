@@ -9,7 +9,18 @@
 import { api } from '@omnarr/backend/api';
 import type { ChangePreview, LibraryKind, PlaybackDraft } from '@omnarr/contracts';
 
-import { changeLine, changesNoFile, draftOf, draftTarget, KEEP_ORIGINAL, saveDialog, savedToast, targetProblems } from '~/lib/playback';
+import {
+  changeLine,
+  changesNoFile,
+  draftTarget,
+  KEEP_ORIGINAL,
+  saveDialog,
+  savedToast,
+  startingDraft,
+  targetProblems,
+  UNIVERSAL_LADDER,
+  withRungsUnderCap,
+} from '~/lib/playback';
 
 const route = useRoute();
 const toast = useToast();
@@ -30,18 +41,26 @@ watch(
   detail,
   (value) => {
     if (!value || draftLibrary.value === value.libraryId) return;
-    draft.value = draftOf(value);
+    draft.value = startingDraft(value);
     draftLibrary.value = value.libraryId;
   },
   { immediate: true },
 );
 
+const setDraft = (next: PlaybackDraft) => (draft.value = withRungsUnderCap(next));
 const devices = computed({
   get: () => (draft.value?.mode === 'devices' ? draft.value.devices : (detail.value?.devices ?? [])),
   set: (value) => {
-    if (draft.value?.mode === 'devices') draft.value = { ...draft.value, devices: value };
+    if (draft.value?.mode === 'devices') setDraft({ ...draft.value, devices: value });
   },
 });
+const rungs = computed({
+  get: () => draft.value?.rungs ?? [],
+  set: (value) => {
+    if (draft.value) draft.value = { ...draft.value, rungs: value };
+  },
+});
+const cap = computed(() => (draft.value ? draftTarget(draft.value).video.maxHeight : null));
 const change = computed(() => (draft.value && detail.value ? changeLine(draft.value, detail.value) : undefined));
 const blocked = computed(() => !draft.value || targetProblems(draftTarget(draft.value)).length > 0);
 
@@ -131,7 +150,10 @@ async function onConfirm() {
             <PlaybackDeviceCards v-model="devices" :cards="detail.devicesAvailable" :disabled="draft.mode === 'custom'" />
           </Section>
           <Section title="Target format" description="Follows the devices. Edit it directly to set your own.">
-            <PlaybackTargetEditor v-model="draft" :detail="detail" />
+            <PlaybackTargetEditor :model-value="draft" :detail="detail" @update:model-value="setDraft" />
+          </Section>
+          <Section :title="UNIVERSAL_LADDER.title" :description="UNIVERSAL_LADDER.description">
+            <PlaybackRungCards v-model="rungs" :cap="cap" />
           </Section>
           <Section title="Originals">
             <div class="flex items-start gap-4">

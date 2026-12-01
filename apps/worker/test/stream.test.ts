@@ -6,8 +6,9 @@ import { join } from 'node:path';
 import { signStreamToken, STREAM_TOKEN_LIFETIME_MS, type StreamClaims, streamPath } from '@omnarr/contracts/stream';
 import { afterAll, beforeAll, describe, expect, test } from 'vite-plus/test';
 
-import { libraryFile } from '../src/stream/libraryFile.ts';
-import { streamServer } from '../src/stream/server.ts';
+import { dataLayout } from '../src/fs/layout.ts';
+import { servedFile } from '../src/stream/servedFile.ts';
+import { servedRootsOf, streamServer } from '../src/stream/server.ts';
 import { cachedSubtitles, ffmpegWebVtt, type WebVttConverter } from '../src/stream/webVtt.ts';
 import { MEDIA, mediaTools } from './fixtures/media/tools.ts';
 
@@ -18,6 +19,7 @@ const BYTES = Buffer.from(Array.from({ length: 1000 }, (_, i) => i % 251));
 let root: string;
 let library: string;
 let movie: string;
+let rung: string;
 let server: Server;
 let base: string;
 const conversions: { path: string; track: number | undefined }[] = [];
@@ -36,11 +38,16 @@ beforeAll(async () => {
   writeFileSync(join(library, 'movies/Film (2020)/Film (2020).en.srt'), '1\n00:00:00,000 --> 00:00:01,000\nHello\n');
   writeFileSync(join(library, 'empty.mkv'), '');
   writeFileSync(join(root, 'data/downloads/private.mkv'), 'not in the library');
+  mkdirSync(join(root, 'data/ladder/movies/Film (2020)'), { recursive: true });
+  rung = join(root, 'data/ladder/movies/Film (2020)/Film (2020) - 720p.mp4');
+  writeFileSync(rung, 'a 720p Rung');
+  mkdirSync(join(root, 'data/originals'), { recursive: true });
+  writeFileSync(join(root, 'data/originals/Film (2020).mkv'), 'kept, not served');
   writeFileSync(join(root, 'data/library-other.mkv'), 'beside the library');
   symlinkSync(join(root, 'data/downloads/private.mkv'), join(library, 'link-out.mkv'));
   server = streamServer({
     secret: SECRET,
-    libraryRoot: library,
+    servedRoots: servedRootsOf(dataLayout(join(root, 'data'))),
     web: { webPort: '3000' },
     subtitles: cachedSubtitles(fakeWebVtt, { maxRuns: 2, maxBytes: 1024 * 1024 }),
     now: () => NOW,
@@ -66,6 +73,13 @@ describe('GET /v1/file/<token>', () => {
     expect(response.headers.get('content-type')).toBe('video/x-matroska');
     expect(response.headers.get('content-length')).toBe('1000');
     expect(Buffer.from(await response.arrayBuffer())).toEqual(BYTES);
+  });
+
+  test("serves a Rung from the ladder, the Player's other heights", async () => {
+    const response = await get(claims({ path: rung }));
+    expect(response.status).toBe(200);
+    expect(response.headers.get('content-type')).toBe('video/mp4');
+    expect(await response.text()).toBe('a 720p Rung');
   });
 
   test.each([
@@ -146,6 +160,7 @@ describe('a bad token gets 403 with no detail', () => {
   test.each([
     ['a path with .. out of the library', () => join(library, '../downloads/private.mkv')],
     ['a path in another area of /data', () => join(root, 'data/downloads/private.mkv')],
+    ['a kept original', () => join(root, 'data/originals/Film (2020).mkv')],
     ['a sibling whose name starts like the library', () => join(root, 'data/library-other.mkv')],
     ['the library folder itself', () => library],
     ['a link in the library to a file outside it', () => join(library, 'link-out.mkv')],
@@ -281,8 +296,8 @@ describe('cachedSubtitles', () => {
   });
 });
 
-test('a library root that is gone: the file is missing, not an error', async () => {
-  expect(await libraryFile('/gone/library/a.mkv', '/gone/library')).toEqual({ kind: 'missing' });
+test('a served root that is gone: the file is missing, not an error', async () => {
+  expect(await servedFile('/gone/library/a.mkv', ['/gone/library'])).toEqual({ kind: 'missing' });
 });
 
 describe('CORS', () => {

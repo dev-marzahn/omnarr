@@ -165,8 +165,10 @@ the model:
 - **File**: one file on disk (`files`), linked to the Units it holds
   through `fileUnits` (multi-episode files and packs). `fileVersions` says
   what a file is to a Unit: `primary` (the one Jellyfin plays), `staged`
-  (waiting for a publish or a preparation), or `original` (a source kept
-  under `/data/originals` when the profile keeps originals). A file records
+  (waiting for a publish or a preparation), `original` (a source kept
+  under `/data/originals` when the profile keeps originals), or `rung` (a
+  lower-resolution copy of a primary for the Player, under `/data/ladder`,
+  never linked through `fileUnits` and never published). A file records
   where it came from (`download`, `scan` or `prepared`) and whether it fits
   the library's playback profile.
 
@@ -252,6 +254,23 @@ re-encodes audio, converts subtitles or transcodes video with ffmpeg
 (`apps/worker/src/media/`), verifies the output with ffprobe, and the new
 file is published in place of the old. If preparation fails, the original
 stays playable.
+
+**Rungs** (`pipeline/ladder.ts`). Once a file is a Unit's primary and no
+preparation of its Units is pending, `syncRungs` queues a `rung` job for
+each height the profile ticks below the primary's own; a preparation that
+finds nothing to change or fails syncs its Units' primaries once it ends.
+A missing primary keeps its made Rungs but cancels its pending ones, and
+syncs them when it is found again. The worker writes each Rung under
+`/data/ladder`, outside every Jellyfin library, and the backend records it
+as a `rung` file version per Unit of the primary. A pending Rung never
+makes its Unit read "preparing". Ticking a Rung on a profile queues it for
+every primary, a page at a time; unticking cancels its pending jobs and
+deletes its files. An upgrade's primary releases the old primary's Rungs
+once it is visible, and a Rung of a multi-episode file goes when its last
+Unit lets go. A Rung missing from disk is dropped and queued again, as is
+every Rung recorded before a file check that finds its ladder folder
+missing, empty or gone. None of that raises an Issue. A failed Rung raises
+the preparation Issue while the primary keeps playing.
 
 **Upgrades** (`pipeline/upgrades.ts`). RSS and a weekly search look for a
 better release of a Unit that already plays; a candidate that isn't an

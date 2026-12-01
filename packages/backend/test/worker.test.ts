@@ -118,7 +118,7 @@ describe('worker.heartbeat', () => {
 });
 
 describe('storageUnavailable', () => {
-  const FIX = 'Put the library, staging and originals on the /data volume, and check the owner set in the compose file.';
+  const FIX = 'Put the library, staging, originals and ladder on the /data volume, and check the owner set in the compose file.';
   const storageIssues = () => openIssues('storageUnavailable');
   const connectWith = async (storage: Capabilities['storage']) => {
     const response = await t.mutation(api.jobs.worker.connect, { ...worker, workerId: 'w1', capabilities: { ...capabilities, storage } });
@@ -145,11 +145,19 @@ describe('storageUnavailable', () => {
 
     await beat(sessionId, onDevice('2050', 'series'));
     expect(await storageIssues()).toMatchObject([
-      { detail: `On different filesystems: staging, originals and movies (device 2049); series (device 2050). ${FIX}` },
+      { detail: `On different filesystems: staging, originals, ladder and movies (device 2049); series (device 2050). ${FIX}` },
     ]);
 
     await beat(sessionId, storageSpace());
     expect(await storageIssues()).toEqual([]);
+  });
+
+  test('a ladder on another device than staging raises it: a Rung is renamed from staging into the ladder', async () => {
+    const sessionId = await connectWith(capabilities.storage);
+    await beat(sessionId, onDevice('2050', 'ladder'));
+    expect(await storageIssues()).toMatchObject([
+      { detail: `On different filesystems: staging, originals, series and movies (device 2049); ladder (device 2050). ${FIX}` },
+    ]);
   });
 
   test('downloads on another device is not an Issue: imports copy instead', async () => {
@@ -175,6 +183,33 @@ describe('storageUnavailable', () => {
     await connectWith({ ...capabilities.storage, staging: { ...staging, writable: false } });
     await connectWith(capabilities.storage);
     expect(await storageIssues()).toEqual([]);
+  });
+});
+
+describe('a session stored before the ladder area', () => {
+  const { ladder: _, ...storageBeforeLadder } = capabilities.storage;
+  const storedBeforeLadder = () =>
+    t.run((ctx) =>
+      ctx.db.insert('workerSessions', {
+        workerId: 'w1',
+        protocolVersion: PROTOCOL_VERSION,
+        capabilities: { ...capabilities, storage: storageBeforeLadder },
+        connectedAt: Date.now(),
+        lastSeenAt: Date.now(),
+        accepted: true,
+      }),
+    );
+
+  test('still reads, and system.status shows its worker but no storage until a new session reports it', async () => {
+    await storedBeforeLadder();
+    const status = await (await asAdmin(t)).query(api.api.system.status, {});
+    expect(status.worker).toMatchObject({ workerId: 'w1', accepted: true, ffmpegVersion: '7.1' });
+    expect(status).not.toHaveProperty('storage');
+  });
+
+  test('a heartbeat on it is refused as sessionNotAccepted, so the worker connects again', async () => {
+    const sessionId = await storedBeforeLadder();
+    await expect(t.mutation(api.jobs.worker.heartbeat, { ...worker, sessionId, storage: storageSpace() })).rejects.toThrow(/sessionNotAccepted/);
   });
 });
 

@@ -9,11 +9,16 @@ import { z } from 'zod';
 import type { Doc, Id } from '../_generated/dataModel';
 import { internalMutation, type MutationCtx, type QueryCtx } from '../_generated/server';
 import { enqueueJob } from '../jobs/queue';
+import { pendingPreparationsOf } from '../lib/renditions';
 import { transition } from '../lib/stateMachine';
+import { syncRungs } from '../pipeline/ladder';
 import { publishKey } from '../pipeline/steps';
 
 /** The folder of a path, without its trailing slash. */
 export const folderOf = (path: string): string => path.slice(0, path.lastIndexOf('/'));
+const theCharacterAfterSlash = '0';
+export const filesUnder = (ctx: QueryCtx, folder: string) =>
+  ctx.db.query('files').withIndex('by_path', (q) => q.gte('path', `${folder}/`).lt('path', `${folder}${theCharacterAfterSlash}`));
 /** The last segment of a path. */
 export const fileNameOf = (path: string): string => path.slice(path.lastIndexOf('/') + 1);
 /** The extension with its dot, `''` for none. */
@@ -102,21 +107,13 @@ export async function namingContextOf(ctx: QueryCtx, work: Doc<'works'>, file: D
   };
 }
 
-/** A pending Rendition of any file of these Units: a rename would race its swap. */
-async function preparing(ctx: QueryCtx, units: Doc<'units'>[]): Promise<boolean> {
+async function preparationRacesTheRename(ctx: QueryCtx, units: Doc<'units'>[]): Promise<boolean> {
   for (const unit of units) {
     const links = await ctx.db
       .query('fileUnits')
       .withIndex('by_unit', (q) => q.eq('unitId', unit._id))
       .collect();
-    for (const { fileId } of links) {
-      const pending = await ctx.db
-        .query('renditions')
-        .withIndex('by_source_file', (q) => q.eq('sourceFileId', fileId))
-        .filter((q) => q.eq(q.field('state'), 'pending'))
-        .first();
-      if (pending) return true;
-    }
+    for (const { fileId } of links) if (await pendingPreparationsOf(ctx, fileId).first()) return true;
   }
   return false;
 }
@@ -143,7 +140,7 @@ export async function unitsRetitled(ctx: MutationCtx, unitIds: Id<'units'>[]): P
     if (!file?.probe || file.keepsName) continue;
     const units = await unitsOfFile(ctx, fileId);
     const work = units[0] && (await ctx.db.get(units[0].workId));
-    if (!work || (await preparing(ctx, units))) continue;
+    if (!work || (await preparationRacesTheRename(ctx, units))) continue;
     const naming = await namingContextOf(ctx, work, file);
     if (!naming) continue;
     const folder = folderOf(file.path);
@@ -246,6 +243,7 @@ export async function renamed(
     ...(file.sidecars ? { sidecars: file.sidecars.map((sidecar) => ({ ...sidecar, path: to.get(sidecar.path) ?? sidecar.path })) } : {}),
   });
   await publishAt(ctx, fileId, result.path, { visible: true });
+  await syncRungs(ctx, fileId, 'retry');
 }
 
 /**
@@ -261,6 +259,7 @@ export async function moved(ctx: MutationCtx, job: Doc<'jobs'>, result: Extract<
   if (!(await ctx.db.get(fileId))) return;
   await ctx.db.patch(fileId, { path: result.path, keepsName: undefined, ...(result.sidecars?.length ? { sidecars: result.sidecars } : {}) });
   await publishAt(ctx, fileId, result.path, { visible: true, failed: true, waiting: true });
+  await syncRungs(ctx, fileId, 'retry');
 }
 
 /**

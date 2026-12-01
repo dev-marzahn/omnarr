@@ -6,12 +6,12 @@ import { FakeBackend } from './fakeBackend.ts';
 import { IMPORT_PAYLOAD } from './payloads.ts';
 
 const area = { freeBytes: 1, device: '42' };
-const SPACE: StorageSpace = { downloads: area, staging: area, originals: area, series: area, movies: area };
+const SPACE: StorageSpace = { downloads: area, staging: area, originals: area, ladder: area, series: area, movies: area };
 const writable = { ...area, writable: true };
 const capabilities: Capabilities = {
   ffmpegVersion: '7.1',
   encoders: [],
-  storage: { downloads: writable, staging: writable, originals: writable, series: writable, movies: writable },
+  storage: { downloads: writable, staging: writable, originals: writable, ladder: writable, series: writable, movies: writable },
 };
 
 let backend: FakeBackend;
@@ -279,7 +279,7 @@ describe('the heartbeat', () => {
 
   test.each(['EACCES', 'EROFS'])('after a job fails with %s, the next beat runs the write check again and sends it once', async (code) => {
     const checks: string[] = [];
-    const READ_ONLY = { downloads: true, staging: true, originals: true, series: false, movies: true };
+    const READ_ONLY = { downloads: true, staging: true, originals: true, ladder: true, series: false, movies: true };
     worker = startWorker({
       backend,
       workerId: 'w1',
@@ -312,7 +312,7 @@ describe('the heartbeat', () => {
       workerId: 'w1',
       capabilities: async () => capabilities,
       storage: async () => SPACE,
-      writeCheck: async () => (checks.push('check'), { downloads: true, staging: true, originals: true, series: true, movies: true }),
+      writeCheck: async () => (checks.push('check'), { downloads: true, staging: true, originals: true, ladder: true, series: true, movies: true }),
       handlers: {
         maintenance: async () => {
           throw Object.assign(new Error('gone'), { code: 'ENOENT' });

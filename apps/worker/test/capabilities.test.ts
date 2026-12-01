@@ -15,7 +15,7 @@ let layout: DataLayout;
 beforeEach(async () => {
   root = await mkdtemp(join(tmpdir(), 'omnarr-capabilities-'));
   layout = dataLayout(root);
-  for (const folder of [layout.usenetDownloads, layout.torrentDownloads, layout.staging, layout.series, layout.movies, layout.originals])
+  for (const folder of [layout.usenetDownloads, layout.torrentDownloads, layout.staging, layout.series, layout.movies, layout.originals, layout.ladder])
     await mkdir(folder, { recursive: true });
 });
 afterEach(async () => {
@@ -48,7 +48,7 @@ describe('storage', () => {
   test('one device: every area reports the same device and its free bytes', async () => {
     const space = await storageSpace(layout);
     const device = String((await stat(root)).dev);
-    expect(Object.keys(space).sort()).toEqual(['downloads', 'movies', 'originals', 'series', 'staging']);
+    expect(Object.keys(space).sort()).toEqual(['downloads', 'ladder', 'movies', 'originals', 'series', 'staging']);
     for (const area of Object.values(space)) {
       expect(area.device).toBe(device);
       expect(area.freeBytes).toBeGreaterThan(0);
@@ -71,7 +71,7 @@ describe('storage', () => {
   });
 
   test('the write check: every area writable, and no file is left behind or written under downloads', async () => {
-    expect(await writeCheck(layout, 'w1')).toEqual({ downloads: true, staging: true, originals: true, series: true, movies: true });
+    expect(await writeCheck(layout, 'w1')).toEqual({ downloads: true, staging: true, originals: true, ladder: true, series: true, movies: true });
     expect(await tree(layout.downloads)).toEqual(['torrents', 'usenet']);
     expect(await tree(layout.staging)).toEqual(['.omnarr']);
     expect(await tree(layout.series)).toEqual(['.omnarr']);
@@ -79,7 +79,7 @@ describe('storage', () => {
 
   test.skipIf(process.getuid?.() === 0)('an unwritable area fails the write check', async () => {
     await chmod(layout.staging, 0o555);
-    expect(await writeCheck(layout, 'w1')).toEqual({ downloads: true, staging: false, originals: true, series: true, movies: true });
+    expect(await writeCheck(layout, 'w1')).toEqual({ downloads: true, staging: false, originals: true, ladder: true, series: true, movies: true });
   });
 
   test('capabilities carry the storage with the write check', async () => {
@@ -95,6 +95,7 @@ describe('the layout', () => {
     expect(areaOf(layout, join(layout.series, 'Show (2019) [tmdbid-1]', 'Season 01', 'a.mkv'))).toBe('series');
     expect(areaOf(layout, join(layout.staging, 'job1'))).toBe('staging');
     expect(areaOf(layout, join(layout.originals, 'movies', 'a.mkv'))).toBe('originals');
+    expect(areaOf(layout, join(layout.ladder, 'series', 'a - 720p.mp4'))).toBe('ladder');
     expect(areaOf(layout, '/etc/passwd')).toBeUndefined();
   });
 

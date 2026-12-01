@@ -14,6 +14,7 @@ import type { Doc, Id } from '../_generated/dataModel';
 import type { QueryCtx } from '../_generated/server';
 import { durationSecondsOf, primaryFileOf } from '../library/primary';
 import { IMAGE_SIZE, storedUrl, workImages } from '../metadata/images';
+import { playableSourcesOf } from './play';
 import { unitWatch, watchStateOf } from './watch';
 
 type WatchedUnit = { unit: Doc<'units'>; durationSeconds: number | null; watch: UnitWatch; watchedAt: number };
@@ -170,12 +171,16 @@ export async function playerWork(ctx: QueryCtx, viewerId: string, workId: Id<'wo
   const partway = partwayMostRecently(watched);
   const watch = { watched: watched.every((entry) => entry.watch.watched), progress: partway ? progressAt(partway.watch, partway.durationSeconds) : null };
   const card = cardOf(work, images, { units: watched.map((entry) => entry.unit), watch, durationSeconds: watched[0].durationSeconds });
+  const nextUnitId = (partway ?? watched.find((entry) => !entry.watch.watched) ?? watched[0]).unit._id;
+  const nextPlayable = await playableSourcesOf(ctx, nextUnitId);
+  if (!nextPlayable) return null;
   return {
     ...card,
     ...(images.backdropUrl ? { backdropUrl: images.backdropUrl } : {}),
     ...(images.meta?.overview ? { overview: images.meta.overview } : {}),
     units: await Promise.all(watched.map((entry) => rowOf(ctx, entry))),
-    nextUnitId: (partway ?? watched.find((entry) => !entry.watch.watched) ?? watched[0]).unit._id,
+    nextUnitId,
+    nextPlayable,
   };
 }
 
@@ -184,6 +189,7 @@ export async function playerUnit(ctx: QueryCtx, viewerId: string, unitId: Id<'un
   const work = unit && (await ctx.db.get(unit.workId));
   if (!unit || !work || !(await hasPrimary(ctx, unit))) return null;
   const [watched] = await watchedUnitsOf(ctx, [unit], await watchesOfUnits(ctx, viewerId, [unit]));
-  if (!watched) return null;
-  return { ...(await rowOf(ctx, watched)), work: workHead(work, await workImages(ctx, work._id)) };
+  const playable = await playableSourcesOf(ctx, unitId);
+  if (!watched || !playable) return null;
+  return { ...(await rowOf(ctx, watched)), work: workHead(work, await workImages(ctx, work._id)), playable };
 }

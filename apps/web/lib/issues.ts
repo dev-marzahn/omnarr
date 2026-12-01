@@ -47,7 +47,7 @@ export const issueTitle = (code: FailureCode): string => TITLES[code];
 const HELP: Partial<Record<FailureCode, string>> = {
   workerOffline: 'Restart the worker container: docker compose up -d worker.',
   protocolMismatch: 'Run the worker of the same omnarr release as the backend, then restart it.',
-  storageUnavailable: 'Put staging, originals and the libraries on the /data volume, and check their owner.',
+  storageUnavailable: 'Put staging, originals, ladder and the libraries on the /data volume, and check their owner.',
   vpnDown: 'Check the VPN settings under Settings › Downloads. A saved change reaches the VPN container on its own.',
 };
 export const issueExplanation = (row: IssueRow): string | undefined => row.detail ?? HELP[row.failureCode];

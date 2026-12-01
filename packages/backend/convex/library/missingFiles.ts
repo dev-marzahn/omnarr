@@ -18,16 +18,15 @@ import { appendEvent } from '../lib/events';
 import { workerError, workerMutation } from '../lib/functions';
 import { raiseIssue, resolveIssuesForUnit, resolveSystemIssue } from '../lib/issues';
 import { limits } from '../lib/limits';
-import { publishAt } from './naming';
+import { pendingPreparationsOf } from '../lib/renditions';
+import { ladderRootOf } from '../pipeline/fileContext';
+import { dropRungsUnder, replaceMissingRung, syncRungs } from '../pipeline/ladder';
+import { filesUnder, publishAt } from './naming';
 
 type CheckPayload = Extract<Doc<'jobs'>['payload'] & {}, { action: 'checkLibraryFiles' }>;
 type CheckResult = Extract<z.infer<typeof MaintenanceResult>, { action: 'checkLibraryFiles' }>;
 
 const NOT_ENDED_STATUSES = ['queued', 'waiting', 'leased'] as const;
-
-const theCharacterAfterSlash = '0';
-const filesUnderRoot = (ctx: QueryCtx, root: string) =>
-  ctx.db.query('files').withIndex('by_path', (q) => q.gte('path', `${root}/`).lt('path', `${root}${theCharacterAfterSlash}`));
 
 async function leasedCheckPayload(ctx: MutationCtx, jobId: Id<'jobs'>, leaseEpoch: number): Promise<CheckPayload> {
   const job = await fenced(ctx, jobId, leaseEpoch);
@@ -56,8 +55,12 @@ export async function enqueueFileCheck(ctx: MutationCtx): Promise<Id<'jobs'> | n
   const libraries = await ctx.db.query('libraries').collect();
   if (libraries.length === 0) return null;
   const aNewRunEachTime = `checkLibraryFiles:${crypto.randomUUID()}`;
+  const roots = libraries.flatMap((library) => [
+    { libraryId: library._id, path: library.rootPath },
+    { libraryId: library._id, path: ladderRootOf(library) },
+  ]);
   return await enqueueJob(ctx, {
-    payload: { class: 'maintenance', action: 'checkLibraryFiles', roots: libraries.map((library) => ({ libraryId: library._id, path: library.rootPath })) },
+    payload: { class: 'maintenance', action: 'checkLibraryFiles', roots },
     idempotencyKey: aNewRunEachTime,
   });
 }
@@ -77,7 +80,7 @@ export const page = workerMutation({
   handler: async (ctx, { jobId, leaseEpoch, root, cursor }) => {
     const payload = await leasedCheckPayload(ctx, jobId, leaseEpoch);
     if (!payload.roots.some((known) => known.path === root)) throw workerError('invalidResult', { expected: 'a root of the job' });
-    const result = await filesUnderRoot(ctx, root).paginate({ cursor, numItems: DEFAULT_LIMITS.fileCheckPageSize });
+    const result = await filesUnder(ctx, root).paginate({ cursor, numItems: DEFAULT_LIMITS.fileCheckPageSize });
     return { files: result.page.map((file) => ({ fileId: file._id, path: file.path })), cursor: result.continueCursor, done: result.isDone };
   },
 });
@@ -88,12 +91,7 @@ async function mayBeMovingNow(ctx: QueryCtx, file: Doc<'files'>, maintenance: Do
     .withIndex('by_file', (q) => q.eq('fileId', file._id))
     .collect())
     if ((await ctx.db.get(link.unitId))?.activeGrabId !== undefined) return true;
-  const pendingRendition = await ctx.db
-    .query('renditions')
-    .withIndex('by_source_file', (q) => q.eq('sourceFileId', file._id))
-    .filter((q) => q.eq(q.field('state'), 'pending'))
-    .first();
-  if (pendingRendition) return true;
+  if (await pendingPreparationsOf(ctx, file._id).first()) return true;
   const versions = await ctx.db
     .query('fileVersions')
     .withIndex('by_file', (q) => q.eq('fileId', file._id))
@@ -136,6 +134,7 @@ async function markMissingAndRaiseOnlyWhereNothingPlays(ctx: MutationCtx, file: 
       data: { failureCode: 'fileMissing' },
     });
   }
+  await syncRungs(ctx, file._id, 'retry');
   await recomputeUnits(ctx, unitIds);
 }
 
@@ -187,6 +186,7 @@ async function markFoundAndPublishAgainOrKeepAsAlternate(ctx: MutationCtx, file:
     await appendEvent(ctx, { unitId, stage: 'system', kind: 'stageFinished', message: `${nameOf(file.path)} is back on disk.` });
   }
   await publishAt(ctx, file._id, file.path, { visible: true, failed: true }, 'Publishing the file again: it is back on disk.');
+  await syncRungs(ctx, file._id, 'retry');
   await recomputeUnits(ctx, unitIds);
 }
 
@@ -208,7 +208,8 @@ export const report = workerMutation({
       }
       if (file.missingSince !== undefined || (await mayBeMovingNow(ctx, file, maintenance))) continue;
       if (file.missingSeenAt === undefined) await ctx.db.patch(file._id, { missingSeenAt: now });
-      else if (now - file.missingSeenAt >= limits().fileMissingConfirmMs) await markMissingAndRaiseOnlyWhereNothingPlays(ctx, file, now);
+      else if (now - file.missingSeenAt >= limits().fileMissingConfirmMs && !(await replaceMissingRung(ctx, file)))
+        await markMissingAndRaiseOnlyWhereNothingPlays(ctx, file, now);
     }
     return null;
   },
@@ -228,20 +229,38 @@ const namedFolders = (folders: string[]): string =>
     ? folders.join(', ')
     : `${folders.slice(0, FOLDERS_NAMED_IN_ISSUE).join(', ')} and ${folders.length - FOLDERS_NAMED_IN_ISSUE} more`;
 
-export async function checked(ctx: MutationCtx, payload: CheckPayload, result: CheckResult): Promise<void> {
+const LADDER_STATES_WITHOUT_RUNGS: LibraryRootState[] = ['missing', 'empty', 'mostMissing'];
+
+async function makeGoneRungsAgain(
+  ctx: MutationCtx,
+  ladderRoot: string,
+  checkQueuedAt: number,
+  state: LibraryRootState,
+  goneFolders: string[] | undefined,
+): Promise<void> {
+  const gone = LADDER_STATES_WITHOUT_RUNGS.includes(state) ? [ladderRoot] : state === 'available' ? (goneFolders ?? []) : [];
+  for (const folder of gone) await dropRungsUnder(ctx, folder, checkQueuedAt);
+}
+
+export async function checked(ctx: MutationCtx, payload: CheckPayload, checkQueuedAt: number, result: CheckResult): Promise<void> {
   const problems: string[] = [];
   const gone: string[] = [];
-  for (const { libraryId, state, checkedWhenMostMissing: seen, missingWhenMostMissing: missing, goneFolders } of result.roots) {
+  for (const [at, { state, checkedWhenMostMissing: seen, missingWhenMostMissing: missing, goneFolders }] of result.roots.entries()) {
+    const root = payload.roots[at];
+    const library = root && (await ctx.db.get(root.libraryId));
+    if (!root || !library) continue;
+    if (root.path === ladderRootOf(library)) {
+      await makeGoneRungsAgain(ctx, root.path, checkQueuedAt, state, goneFolders);
+      continue;
+    }
     if (state === 'available') {
       gone.push(...(goneFolders ?? []));
       continue;
     }
-    const root = payload.roots.find((known) => known.libraryId === libraryId);
-    const aNewInstallsEmptyRoot = !root || !(await filesUnderRoot(ctx, root.path).first());
+    const aNewInstallsEmptyRoot = !(await filesUnder(ctx, root.path).first());
     if (aNewInstallsEmptyRoot) continue;
-    const library = await ctx.db.get(root.libraryId);
     const counts = state === 'mostMissing' && seen !== undefined && missing !== undefined ? ` (${missing} of ${seen})` : '';
-    problems.push(`The ${library?.kind === 'series' ? 'Series' : 'Movies'} folder ${root.path} ${ROOT_PROBLEM[state]}${counts}.`);
+    problems.push(`The ${library.kind === 'series' ? 'Series' : 'Movies'} folder ${root.path} ${ROOT_PROBLEM[state]}${counts}.`);
   }
   if (problems.length === 0 && gone.length === 0) return await resolveSystemIssue(ctx, 'libraryUnavailable');
   const lines = [

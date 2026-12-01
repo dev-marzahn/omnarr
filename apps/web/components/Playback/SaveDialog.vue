@@ -5,7 +5,7 @@
   demand, and the files that now fit.
 -->
 <script setup lang="ts">
-import type { SaveDialog } from '~/lib/playback';
+import { type SaveDialog, UNIVERSAL_LADDER } from '~/lib/playback';
 
 defineProps<{ dialog: SaveDialog; saving: boolean }>();
 const open = defineModel<boolean>('open', { required: true });
@@ -16,7 +16,7 @@ const emit = defineEmits<{ confirm: [] }>();
   <UModal v-model:open="open" :title="dialog.title">
     <template #body>
       <div class="space-y-3 text-sm">
-        <div class="rounded-md border border-default p-3 space-y-1">
+        <div v-if="dialog.headline || dialog.lines.length" class="rounded-md border border-default p-3 space-y-1">
           <p v-if="dialog.headline" class="flex items-center gap-2 font-medium">
             <UIcon name="i-lucide-triangle-alert" class="text-warning" />{{ dialog.headline }}
           </p>
@@ -28,6 +28,12 @@ const emit = defineEmits<{ confirm: [] }>();
             <dd>{{ row.value }}</dd>
           </template>
         </dl>
+        <div v-if="dialog.ladder.length" class="rounded-md border border-default p-3 space-y-1">
+          <p class="font-medium">{{ UNIVERSAL_LADDER.title }}</p>
+          <p v-for="line in dialog.ladder" :key="line.text" class="flex items-center gap-2">
+            <UIcon :name="line.icon" class="shrink-0 text-muted" />{{ line.text }}
+          </p>
+        </div>
         <p v-if="dialog.note" class="text-xs text-muted">{{ dialog.note }}</p>
         <p v-if="dialog.help" class="text-xs text-muted">{{ dialog.help }}</p>
       </div>

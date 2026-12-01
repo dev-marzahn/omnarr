@@ -110,7 +110,11 @@ describe('lines', () => {
   });
 
   test("a Work's meta: a series gives its seasons and counts its episodes, a movie its runtime", () => {
-    const detail = { units: [episode(1, 1), episode(1, 2), episode(2, 1)], nextUnitId: 's1e1' as Id<'units'> };
+    const detail = {
+      units: [episode(1, 1), episode(1, 2), episode(2, 1)],
+      nextUnitId: 's1e1' as Id<'units'>,
+      nextPlayable: { formats: [null], rungDue: false },
+    };
     expect(workMeta({ ...seriesCard('Severance', { year: 2022, seasons: 2 }), ...detail })).toEqual(['2022', '2 seasons', '3 episodes']);
     expect(workMeta({ ...movieCard('Arrival', { year: 2016, durationSeconds: 7200 }), ...detail })).toEqual(['2016', '2 h']);
   });

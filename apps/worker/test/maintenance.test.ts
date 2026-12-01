@@ -1,6 +1,6 @@
 // The maintenance handler: removing a download with
 // its folder, the provider login test, and the staging clean-up.
-import { mkdir, mkdtemp, rm, stat, symlink, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readdir, readFile, rename, rm, stat, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -9,6 +9,7 @@ import { afterEach, beforeEach, describe, expect, test } from 'vite-plus/test';
 
 import type { NzbgetClient, UsenetLogin } from '../src/clients/nzbget.ts';
 import { dataLayout, type DataLayout } from '../src/fs/layout.ts';
+import { inodeOf } from '../src/fs/space.ts';
 import type { JellyfinClient } from '../src/jellyfin/client.ts';
 import { maintenanceHandler, type MaintenanceDeps } from '../src/jobs/maintenance.ts';
 import { ClientRuntimeStore } from '../src/runtime/clientRuntime.ts';
@@ -333,6 +334,51 @@ describe("the playback target's actions", () => {
     );
     expect(result).toMatchObject({ removedPaths: ['/data/originals/series/Show/old.mkv', '/data/staging/held/import1'] });
     expect(await stat(download).then(() => true)).toBe(true);
+  });
+
+  test("deleteLibraryFiles removes a library's last Rung and the folders it emptied, keeping the ladder's library folder", async () => {
+    const { client: jf } = jellyfin();
+    const rung = join(layout.ladder, 'series', 'Show (2019)', 'Season 01', 'E1 - 720p.mp4');
+    await mkdir(join(rung, '..'), { recursive: true });
+    await writeFile(rung, 'x');
+    const path = '/data/ladder/series/Show (2019)/Season 01/E1 - 720p.mp4';
+    const result = await runWith(
+      { target: jf },
+      {
+        class: 'maintenance',
+        action: 'deleteLibraryFiles',
+        paths: [path],
+        libraryId: 'lib-series' as never,
+        folders: [],
+        onlyIfStill: [{ path, inode: inodeOf(await stat(rung)) }],
+      },
+    );
+    expect(result).toMatchObject({ removedPaths: [path] });
+    expect(await readdir(join(layout.ladder, 'series'))).toEqual([]);
+  });
+
+  test('deleteLibraryFiles leaves a path that now holds another file than the one recorded: a new Rung under an old Rung name', async () => {
+    const { client: jf } = jellyfin();
+    const rung = join(layout.ladder, 'series', 'Show (2019)', 'Season 01', 'E1 - 720p.mp4');
+    await mkdir(join(rung, '..'), { recursive: true });
+    await writeFile(rung, 'old');
+    const recorded = inodeOf(await stat(rung));
+    await writeFile(`${rung}.new`, 'new');
+    await rename(`${rung}.new`, rung);
+    const path = '/data/ladder/series/Show (2019)/Season 01/E1 - 720p.mp4';
+    const result = await runWith(
+      { target: jf },
+      {
+        class: 'maintenance',
+        action: 'deleteLibraryFiles',
+        paths: [path],
+        libraryId: 'lib-series' as never,
+        folders: [],
+        onlyIfStill: [{ path, inode: recorded }],
+      },
+    );
+    expect(result).toMatchObject({ removedPaths: [] });
+    expect(await readFile(rung, 'utf8')).toBe('new');
   });
 
   test('deleteLibraryFiles for a deleted Work removes its kept originals and the folders it emptied, never a root or a folder still holding anything', async () => {

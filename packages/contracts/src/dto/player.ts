@@ -1,6 +1,7 @@
 import { zid } from 'convex-helpers/server/zod4';
 import { z } from 'zod';
 
+import { AudioStream, ProbeContainer, VideoStream } from '../playback.ts';
 import { LanguageCode } from '../release.ts';
 import { LibraryKind, UnitKind, WorkKind } from './library.ts';
 
@@ -63,6 +64,25 @@ export const PlayerUnitRow = z
   .strict();
 export type PlayerUnitRow = z.infer<typeof PlayerUnitRow>;
 
+export const PlaySourceFormat = z
+  .object({
+    container: ProbeContainer,
+    heightClass: z.number(),
+    bitRateKbps: z.number().optional(),
+    video: VideoStream.pick({ codec: true, profile: true, bitDepth: true, hdr: true }).strict(),
+    audio: AudioStream.pick({ codec: true, channels: true }).strict().optional(),
+  })
+  .strict();
+export type PlaySourceFormat = z.infer<typeof PlaySourceFormat>;
+
+export const PlayableSources = z
+  .object({
+    formats: z.array(PlaySourceFormat.nullable()).min(1),
+    rungDue: z.boolean(),
+  })
+  .strict();
+export type PlayableSources = z.infer<typeof PlayableSources>;
+
 export const PlayerWorkRequest = z.object({ workId: zid('works') });
 export type PlayerWorkRequest = z.infer<typeof PlayerWorkRequest>;
 
@@ -71,6 +91,7 @@ const workDetail = {
   backdropUrl: z.string().optional(),
   units: z.array(PlayerUnitRow),
   nextUnitId: zid('units'),
+  nextPlayable: PlayableSources,
 };
 
 export const PlayerWork = z.discriminatedUnion('kind', [PlayerSeriesCard.extend(workDetail).strict(), PlayerMovieCard.extend(workDetail).strict()]);
@@ -81,6 +102,7 @@ export type PlayerUnitRequest = z.infer<typeof PlayerUnitRequest>;
 
 export const PlayerUnit = PlayerUnitRow.extend({
   work: PlayerWorkHead,
+  playable: PlayableSources,
 }).strict();
 export type PlayerUnit = z.infer<typeof PlayerUnit>;
 
@@ -95,9 +117,13 @@ export const PlaySubtitle = z
   .strict();
 export type PlaySubtitle = z.infer<typeof PlaySubtitle>;
 
+export const PlaySource = z.object({ fileId: z.string(), url: z.string(), format: PlaySourceFormat.nullable() }).strict();
+export type PlaySource = z.infer<typeof PlaySource>;
+
 export const PlayDto = z
   .object({
-    fileUrl: z.string(),
+    sources: z.array(PlaySource).min(1),
+    rungDue: z.boolean(),
     subtitles: z.array(PlaySubtitle),
     linksExpireInMs: z.number().positive(),
     durationSeconds: z.number().nullable(),

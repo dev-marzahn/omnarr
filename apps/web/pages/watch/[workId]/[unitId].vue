@@ -54,7 +54,7 @@ const longLink = (episode?: number, name?: string) => (name ? `E${episode ?? ''}
             <h1 class="text-xl font-bold leading-tight text-highlighted sm:text-2xl">{{ title }}</h1>
             <p v-if="unit.durationSeconds !== null" class="text-sm text-muted tabular-nums">{{ runtime(unit.durationSeconds) }}</p>
             <p v-if="unit.overview" class="max-w-2xl text-sm">{{ unit.overview }}</p>
-            <PlayerPlayButtons :unit-id="unit.unitId" :watch="unit.watch" :duration-seconds="unit.durationSeconds" />
+            <PlayerPlayButtons :unit-id="unit.unitId" :watch="unit.watch" :duration-seconds="unit.durationSeconds" :playable="unit.playable" />
             <PlayerWatchedToggle :unit-id="unit.unitId" :watched="unit.watch.watched" />
           </div>
         </div>

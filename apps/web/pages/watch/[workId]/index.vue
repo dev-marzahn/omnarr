@@ -72,6 +72,7 @@ const askOpen = computed({
               :unit-id="next.unitId"
               :watch="next.watch"
               :duration-seconds="next.durationSeconds"
+              :playable="work.nextPlayable"
               :code="isMovie ? undefined : episodeCode(next)"
             />
             <PlayerWatchedToggle v-if="isMovie" :unit-id="next.unitId" :watched="next.watch.watched" />

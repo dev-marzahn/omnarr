@@ -11,6 +11,8 @@ import {
   type PlanStep,
   type PlaybackDraft,
   type PlaybackProfileDetail,
+  RUNG_HEIGHTS,
+  type RungHeight,
   type SubtitleMode,
   type TargetContainer,
   type TargetFormat,
@@ -144,12 +146,13 @@ export function toggleDevice(devices: readonly DeviceId[], device: DeviceId, on:
 
 /** What the page edits, from the stored profile. */
 export function draftOf(detail: PlaybackProfileDetail): PlaybackDraft {
-  if (detail.mode === 'custom') return { mode: 'custom', target: detail.target, keepOriginal: detail.keepOriginal };
+  const shared = { keepOriginal: detail.keepOriginal, rungs: [...detail.rungs] };
+  if (detail.mode === 'custom') return { mode: 'custom', target: detail.target, ...shared };
   return {
     mode: 'devices',
     devices: [...detail.devices],
     ...(detail.maxHeightOverride === undefined ? {} : { maxHeightOverride: detail.maxHeightOverride }),
-    keepOriginal: detail.keepOriginal,
+    ...shared,
   };
 }
 
@@ -162,6 +165,7 @@ export const editDirectly = (draft: PlaybackDraft): PlaybackDraft => ({
   mode: 'custom',
   target: JSON.parse(JSON.stringify(draftTarget(draft))) as TargetFormat,
   keepOriginal: draft.keepOriginal,
+  rungs: [...draft.rungs],
 });
 
 /** "Reset to devices": back to the stored devices and cap, which custom mode keeps. */
@@ -170,6 +174,7 @@ export const resetToDevices = (draft: PlaybackDraft, detail: PlaybackProfileDeta
   devices: [...detail.devices],
   ...(detail.maxHeightOverride === undefined ? {} : { maxHeightOverride: detail.maxHeightOverride }),
   keepOriginal: draft.keepOriginal,
+  rungs: [...draft.rungs],
 });
 
 /** Deep equality for the plain objects a target is made of, ignoring key order. */
@@ -180,6 +185,9 @@ const same = (a: unknown, b: unknown): boolean => {
   const keys = new Set([...Object.keys(a), ...Object.keys(b)]);
   return [...keys].every((key) => same((a as Record<string, unknown>)[key], (b as Record<string, unknown>)[key]));
 };
+
+const tallestFirst = (rungs: readonly RungHeight[]): RungHeight[] => [...rungs].sort((a, b) => b - a);
+const sameRungs = (a: readonly RungHeight[], b: readonly RungHeight[]): boolean => same(tallestFirst(a), tallestFirst(b));
 
 /** The line beside Save ("You changed the device list"); undefined when nothing changed. */
 export function changeLine(draft: PlaybackDraft, detail: PlaybackProfileDetail): string | undefined {
@@ -192,6 +200,7 @@ export function changeLine(draft: PlaybackDraft, detail: PlaybackProfileDetail):
     if (!same([...draft.devices].sort(), [...detail.devices].sort())) changed.push('the device list');
     if (draft.maxHeightOverride !== detail.maxHeightOverride) changed.push('the resolution cap');
   }
+  if (!sameRungs(draft.rungs, detail.rungs)) changed.push('the Universal ladder');
   if (draft.keepOriginal !== detail.keepOriginal) changed.push('"Keep the original"');
   const parts = [...others, ...(changed.length ? [`changed ${listOf(changed)}`] : [])];
   return parts.length ? `You ${listOf(parts)}` : undefined;
@@ -202,6 +211,38 @@ export const KEEP_ORIGINAL = {
   label: 'Keep the original',
   description: 'The original is kept outside the library for re-preparation. Jellyfin only sees the prepared file. Applies to later preparations.',
 };
+
+export const UNIVERSAL_LADDER = {
+  title: 'Universal ladder',
+  description: "Smaller H.264 copies of each file, for devices that can't play the target format and for slow connections.",
+  noneTicked: 'None ticked: a device that can\'t play the target format shows "This can\'t be played right now."',
+};
+
+const RUNG_USE: Record<RungHeight, string> = {
+  1080: "For big screens that can't play the target format.",
+  720: 'For phones, older TVs and most mobile connections.',
+  480: 'For slow connections.',
+};
+
+export type RungItem = { value: RungHeight; label: string; description: string; disabled: boolean };
+
+const aboveCap = (height: RungHeight, cap: number | null): boolean => cap !== null && height > cap;
+
+export function rungItems(cap: number | null): RungItem[] {
+  return RUNG_HEIGHTS.map((height) => {
+    const disabled = aboveCap(height, cap);
+    const description = disabled ? `Above the ${heightLabel(cap)} resolution cap: never made.` : RUNG_USE[height];
+    return { value: height, label: heightLabel(height), description, disabled };
+  });
+}
+
+export function withRungsUnderCap(draft: PlaybackDraft): PlaybackDraft {
+  const cap = draftTarget(draft).video.maxHeight;
+  const rungs = draft.rungs.filter((height) => !aboveCap(height, cap));
+  return rungs.length === draft.rungs.length ? draft : { ...draft, rungs };
+}
+
+export const startingDraft = (detail: PlaybackProfileDetail): PlaybackDraft => withRungsUnderCap(draftOf(detail));
 
 // ---- The target edited directly ----
 
@@ -264,6 +305,7 @@ export type SaveDialog = {
   /** The files that stop fitting, by their most expensive step, cheapest first. */
   steps: { label: string; value: string }[];
   lines: string[];
+  ladder: { icon: string; text: string }[];
   /** Past `previewChangeLimit` versions: the counts are lower bounds. */
   note?: string;
   help?: string;
@@ -297,6 +339,16 @@ export function saveDialog(preview: ChangePreview, libraryName: string): SaveDia
     );
   if (preview.nowFit > 0) lines.push(`${files(preview.nowFit)} now ${one(preview.nowFit) ? 'fits' : 'fit'}.`);
 
+  const { rungs } = preview;
+  const copies = (n: number) => `${grouped(n)}${plus} ${one(n) ? 'copy' : 'copies'}`;
+  const ladder = [
+    ...(rungs.prepare > 0
+      ? [{ icon: 'i-lucide-plus', text: `Prepare ${copies(rungs.prepare)} · ${aboutSize(rungs.addBytes, preview.truncated || rungs.prepareUnsized > 0)} more` }]
+      : []),
+    ...(rungs.delete > 0 ? [{ icon: 'i-lucide-minus', text: `Delete ${copies(rungs.delete)} · frees ${aboutSize(rungs.freeBytes, preview.truncated)}` }] : []),
+  ];
+  const prepares = preview.willPrepare > 0 || rungs.prepare > 0;
+
   return {
     title: `Save the ${libraryName} playback profile?`,
     ...(stopFitting > 0 ? { headline: `${files(stopFitting)} no longer ${one(stopFitting) ? 'fits' : 'fit'}` } : {}),
@@ -305,10 +357,30 @@ export function saveDialog(preview: ChangePreview, libraryName: string): SaveDia
       value: `${files(preview.noLongerFit[step])}${suffix}`,
     })),
     lines,
+    ladder,
     ...(preview.truncated ? { note: `The library has more than ${grouped(LIMIT)} files; these counts are from the first ${grouped(LIMIT)}.` } : {}),
-    ...(preview.willPrepare > 0 ? { help: "Preparing runs in its own queue, so downloads and imports aren't held up." } : {}),
-    confirm: preview.willPrepare > 0 ? 'Save and prepare' : 'Save',
+    ...saveHelp(preview),
+    confirm: prepares ? 'Save and prepare' : rungs.delete > 0 ? 'Save and delete' : 'Save',
   };
+}
+
+function saveHelp({ willPrepare, rungs }: ChangePreview): { help?: string } {
+  if (rungs.prepare > 0) return { help: "Copies and files prepare in their own queue, so downloads and imports aren't held up." };
+  if (willPrepare > 0) return { help: "Preparing runs in its own queue, so downloads and imports aren't held up." };
+  if (rungs.delete > 0) return { help: 'Tick it again later and the copies are prepared again.' };
+  return {};
+}
+
+const MB = 1e6;
+const GB = 1e9;
+const TB = 1e12;
+
+function aboutSize(bytes: number, lowerBound: boolean): string {
+  const plus = lowerBound ? '+' : '';
+  const megabytes = Math.round(bytes / MB);
+  if (megabytes < 1000) return `about ${megabytes}${plus} MB`;
+  const gigabytes = Math.round(bytes / GB);
+  return gigabytes < 1000 ? `about ${gigabytes}${plus} GB` : `about ${(bytes / TB).toFixed(1)}${plus} TB`;
 }
 
 /** Nothing stops or starts fitting: the page saves without the dialog. */
@@ -317,6 +389,8 @@ export const changesNoFile = (preview: ChangePreview): boolean =>
   preview.willPrepare === 0 &&
   preview.scannedOnDemand === 0 &&
   preview.nowFit === 0 &&
+  preview.rungs.prepare === 0 &&
+  preview.rungs.delete === 0 &&
   Object.values(preview.noLongerFit).every((n) => n === 0);
 
 export const savedToast = (libraryName: string) => ({ title: 'Saved', description: `Every file in ${libraryName} still fits.` });

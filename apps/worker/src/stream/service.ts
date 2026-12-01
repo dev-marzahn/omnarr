@@ -6,13 +6,13 @@ import { pipeline } from 'node:stream/promises';
 import { type StreamKind, verifyStreamToken } from '@omnarr/contracts/stream';
 import { trustedWebOrigin, type WebOriginSettings } from '@omnarr/contracts/webOrigin';
 
-import { libraryFile } from './libraryFile.ts';
 import { rangeRequest } from './range.ts';
+import { servedFile } from './servedFile.ts';
 import type { Subtitles } from './webVtt.ts';
 
 export type StreamServiceOptions = {
   secret: string;
-  libraryRoot: string;
+  servedRoots: readonly string[];
   web: WebOriginSettings;
   subtitles: Subtitles;
   now?: () => number;
@@ -70,7 +70,7 @@ async function sendSubtitle(response: ServerResponse, vtt: Buffer | undefined): 
   response.writeHead(200, { 'Cache-Control': 'private', 'Content-Type': 'text/vtt; charset=utf-8', 'Content-Length': String(vtt.length) }).end(vtt);
 }
 
-export function streamService({ secret, libraryRoot, web, subtitles, now = Date.now }: StreamServiceOptions): Handler {
+export function streamService({ secret, servedRoots, web, subtitles, now = Date.now }: StreamServiceOptions): Handler {
   return async (request, response) => {
     const { pathname } = new URL(request.url ?? '/', 'http://stream');
     if (pathname === '/health') return finish(response, request.method === 'GET' || request.method === 'HEAD' ? 200 : 405);
@@ -85,7 +85,7 @@ export function streamService({ secret, libraryRoot, web, subtitles, now = Date.
 
     const claims = await verifyStreamToken(route[2] ?? '', secret, now());
     if (!claims || claims.kind !== kind) return finish(response, 403);
-    const file = await libraryFile(claims.path, libraryRoot);
+    const file = await servedFile(claims.path, servedRoots);
     if (file.kind === 'outside') return finish(response, 403);
     if (file.kind === 'missing') return finish(response, 404);
     if (claims.kind === 'file') return sendFile(request, response, file.path, file.size);

@@ -14,7 +14,7 @@ import type { DownloadClient } from '../clients/downloadClient.ts';
 import type { NzbgetClient } from '../clients/nzbget.ts';
 import { type DataLayout, inside, toData, toLocal } from '../fs/layout.ts';
 import { libraryTarget, moveSidecars, placeAt, placedAt } from '../fs/place.ts';
-import { inodeOf } from '../fs/space.ts';
+import { inodeOf, statIfExists } from '../fs/space.ts';
 import type { JellyfinClient } from '../jellyfin/client.ts';
 import type { ClientRuntimeStore } from '../runtime/clientRuntime.ts';
 import { type JobHandler, JobFailure } from '../runtime/lease.ts';
@@ -57,6 +57,15 @@ async function removeUnder(layout: DataLayout, folder: string, paths: string[], 
   return removed;
 }
 
+async function replacedSinceRecorded(layout: DataLayout, recorded: { path: string; inode: string }[]): Promise<Set<string>> {
+  const replaced = new Set<string>();
+  for (const { path, inode } of recorded) {
+    const found = await statIfExists(toLocal(layout, path));
+    if (found && inodeOf(found) !== inode) replaced.add(path);
+  }
+  return replaced;
+}
+
 /** The folders `pruneEmpty` never removes: the areas, the library roots and their originals/ twins. */
 const pruneStops = (layout: DataLayout): Set<string> =>
   new Set([
@@ -69,6 +78,9 @@ const pruneStops = (layout: DataLayout): Set<string> =>
     join(layout.originals, 'movies'),
     layout.staging,
     layout.held,
+    layout.ladder,
+    join(layout.ladder, 'series'),
+    join(layout.ladder, 'movies'),
   ]);
 
 /**
@@ -79,7 +91,7 @@ const pruneStops = (layout: DataLayout): Set<string> =>
  */
 async function pruneEmpty(layout: DataLayout, localPaths: string[]): Promise<void> {
   const stops = pruneStops(layout);
-  const areas = [layout.library, layout.originals, layout.held];
+  const areas = [layout.library, layout.originals, layout.held, layout.ladder];
   for (const path of localPaths)
     for (let folder = dirname(path); !stops.has(folder) && areas.some((area) => inside(area, folder)); folder = dirname(folder)) {
       const removed = await rmdir(folder).then(
@@ -208,8 +220,10 @@ export function maintenanceHandler(deps: MaintenanceDeps): JobHandler {
       case 'deleteLibraryFiles': {
         // The library, and an upgrade's leftovers: the old release's kept original and a held file whose preparation ended.
         const removedPaths = [];
-        for (const folder of [deps.layout.library, deps.layout.originals, deps.layout.held])
-          removedPaths.push(...(await removeUnder(deps.layout, folder, payload.paths)));
+        const replaced = await replacedSinceRecorded(deps.layout, payload.onlyIfStill ?? []);
+        const paths = payload.paths.filter((path) => !replaced.has(path));
+        for (const folder of [deps.layout.library, deps.layout.originals, deps.layout.held, deps.layout.ladder])
+          removedPaths.push(...(await removeUnder(deps.layout, folder, paths)));
         removedPaths.sort((a, b) => payload.paths.indexOf(a) - payload.paths.indexOf(b));
         // A deleted Work's kept originals go with their folder, then every folder the deletion emptied.
         // The folder goes whole on purpose: everything under a Work's originals/ folder is that Work's, and no

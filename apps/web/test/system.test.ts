@@ -379,7 +379,7 @@ describe("clientStatus: qBittorrent's VPN line", () => {
 describe('the free-space card', () => {
   const area = (freeBytes: number, device = 'sda1', writable = true) => ({ freeBytes, device, writable });
   const storage = (overrides: Partial<StorageStatus> = {}): StorageStatus => ({
-    areas: { downloads: area(3.2e12), staging: area(3.2e12), originals: area(3.2e12), series: area(3.2e12), movies: area(3.2e12) },
+    areas: { downloads: area(3.2e12), staging: area(3.2e12), originals: area(3.2e12), ladder: area(3.2e12), series: area(3.2e12), movies: area(3.2e12) },
     librarySameDevice: true,
     downloadsSameDevice: true,
     reportedAt: 0,
@@ -391,6 +391,7 @@ describe('the free-space card', () => {
       { area: 'downloads', label: 'downloads', free: '3.2 TB free', writable: true },
       { area: 'staging', label: 'staging', free: '3.2 TB free', writable: true },
       { area: 'originals', label: 'originals', free: '3.2 TB free', writable: true },
+      { area: 'ladder', label: 'ladder', free: '3.2 TB free', writable: true },
       { area: 'series', label: 'library/series', free: '3.2 TB free', writable: true },
       { area: 'movies', label: 'library/movies', free: '3.2 TB free', writable: true },
     ]);
@@ -398,21 +399,21 @@ describe('the free-space card', () => {
 
   // System's free-space rows: one row when the areas share a filesystem, a row per filesystem otherwise.
   test('grouped by filesystem: one row for one filesystem, with the libraries as "library"', () => {
-    expect(storageGroups(storage())).toEqual([{ label: 'downloads, staging, originals, library', free: '3.2 TB free', writable: true }]);
+    expect(storageGroups(storage())).toEqual([{ label: 'downloads, staging, originals, ladder, library', free: '3.2 TB free', writable: true }]);
   });
 
   test('downloads on another filesystem: two rows, in the tree order', () => {
     const { areas } = storage();
     expect(storageGroups(storage({ areas: { ...areas, downloads: area(8e11, 'sdb1') }, downloadsSameDevice: false }))).toEqual([
       { label: 'downloads', free: '800.0 GB free', writable: true },
-      { label: 'staging, originals, library', free: '3.2 TB free', writable: true },
+      { label: 'staging, originals, ladder, library', free: '3.2 TB free', writable: true },
     ]);
   });
 
   test('one library elsewhere keeps its own name, and an area that is not writable gets its own row', () => {
     const { areas } = storage();
     expect(storageGroups(storage({ areas: { ...areas, movies: area(1e12, 'sdc1'), originals: area(3.2e12, 'sda1', false) } }))).toEqual([
-      { label: 'downloads, staging, library/series', free: '3.2 TB free', writable: true },
+      { label: 'downloads, staging, ladder, library/series', free: '3.2 TB free', writable: true },
       { label: 'originals', free: '3.2 TB free', writable: false },
       { label: 'library/movies', free: '1.0 TB free', writable: true },
     ]);
@@ -481,7 +482,7 @@ describe('the free-space card', () => {
         color: 'error',
         title: 'Storage unavailable',
         description:
-          "Staging and originals aren't writable. Put the library, staging and originals on the /data volume, and check the owner set in the compose file.",
+          "Staging and originals aren't writable. Put the library, staging, originals and ladder on the /data volume, and check the owner set in the compose file.",
       },
     ]);
   });
@@ -493,7 +494,7 @@ describe('the free-space card', () => {
         color: 'error',
         title: 'Storage unavailable',
         description:
-          'Library/movies is on another filesystem than staging. Put the library, staging and originals on the /data volume, and check the owner set in the compose file.',
+          'Library/movies is on another filesystem than staging. Put the library, staging, originals and ladder on the /data volume, and check the owner set in the compose file.',
       },
     ]);
   });
@@ -501,7 +502,7 @@ describe('the free-space card', () => {
   test('storageUnavailableText names one area, and both problems together', () => {
     const { areas } = storage();
     expect(storageUnavailableText(storage({ areas: { ...areas, downloads: area(1e12, 'sda1', false) } }))).toBe(
-      "Downloads isn't writable. Put the library, staging and originals on the /data volume, and check the owner set in the compose file.",
+      "Downloads isn't writable. Put the library, staging, originals and ladder on the /data volume, and check the owner set in the compose file.",
     );
     expect(
       storageUnavailableText(
@@ -511,7 +512,7 @@ describe('the free-space card', () => {
         }),
       ),
     ).toBe(
-      "Library/series isn't writable. Originals, library/series and library/movies are on another filesystem than staging. Put the library, staging and originals on the /data volume, and check the owner set in the compose file.",
+      "Library/series isn't writable. Originals, library/series and library/movies are on another filesystem than staging. Put the library, staging, originals and ladder on the /data volume, and check the owner set in the compose file.",
     );
     expect(storageUnavailableText(storage())).toBeUndefined();
   });

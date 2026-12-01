@@ -19,6 +19,7 @@ import { subscribeWork } from '../api/library';
 import { enqueueJob } from '../jobs/queue';
 import { recomputeUnits } from '../lib/derivedState';
 import { moveToLibraryNaming, workFolderOf, workFolderPathOf } from '../library/naming';
+import { syncRungs } from '../pipeline/ladder';
 import { startSearch } from '../pipeline/search';
 import { publishKey } from '../pipeline/steps';
 import { targetOf } from '../playback/target';
@@ -95,6 +96,7 @@ export async function importFolderOf(
   else if (work.folder === undefined && items.length > 0) await ctx.db.patch(workId, { folder: await workFolderOf(ctx, work) });
   const workFolder = (await ctx.db.get(workId))!.folder;
   const publications: { _id: Id<'publications'>; generation: number; path: string }[] = [];
+  const importedFiles: Id<'files'>[] = [];
   const moving: Id<'files'>[] = [];
   const touched: Id<'units'>[] = [];
   let imported = 0;
@@ -124,6 +126,7 @@ export async function importFolderOf(
       release: parseRelease(stemOf(item.path), work.kind),
     });
     const moves = movesToLibraryNaming(item.match!, folder, workFolder);
+    importedFiles.push(fileId);
     if (moves) moving.push(fileId);
     for (const [i, unitId] of unitIds.entries()) {
       await ctx.db.insert('fileUnits', { fileId, unitId, ...(unitIds.length > 1 ? { part: i + 1 } : {}) });
@@ -149,6 +152,7 @@ export async function importFolderOf(
     });
     for (const publication of publications) await ctx.db.patch(publication._id, { jobId });
   }
+  for (const fileId of importedFiles) await syncRungs(ctx, fileId, 'import');
   for (const fileId of moving) await moveToLibraryNaming(ctx, fileId);
   await recomputeUnits(ctx, touched);
   await recount(ctx, scanRunId);

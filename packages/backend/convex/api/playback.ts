@@ -61,6 +61,7 @@ export const get = adminQuery({
       ...(profile.maxHeightOverride === undefined ? {} : { maxHeightOverride: profile.maxHeightOverride }),
       derivedMaxHeight: targetForDevices(devices).video.maxHeight,
       keepOriginal: profile.keepOriginal ?? false,
+      rungs: profile.rungs ?? [],
       deviceTableVersion: profile.deviceTableVersion ?? DEVICE_TABLE_VERSION,
       devicesAvailable: DEVICE_CARDS,
     };

@@ -2,7 +2,7 @@
 // started by the admin, read by the fake worker through the worker
 // functions, matched by the backend with TMDB behind the fake, reviewed and
 // imported through the public functions.
-import type { LeasedJob, ProbeSummary, ScanEntry, TargetReading } from '@omnarr/contracts';
+import { DEFAULT_DEVICES, type LeasedJob, type ProbeSummary, type RungHeight, type ScanEntry, type TargetReading } from '@omnarr/contracts';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vite-plus/test';
 
 import { api, internal } from '../convex/_generated/api';
@@ -174,6 +174,7 @@ async function scan(files: ScanFile[]): Promise<Id<'scanRuns'>> {
 }
 
 const OLD_SHOW = `${SERIES_ROOT}/Old Show (2015)`;
+const LADDER_OLD_SHOW = '/data/ladder/series/Old Show (2015)';
 /** A Sonarr folder: S01E01–S01E24 of Old Show, every other one already fitting. */
 const oldShowFiles = (count = 24): ScanFile[] =>
   Array.from({ length: count }, (_, i) => {
@@ -181,6 +182,18 @@ const oldShowFiles = (count = 24): ScanFile[] =>
     const title = i === 0 ? 'Pilot' : i === 1 ? 'Second' : `Episode ${i + 1}`;
     return { path: `${OLD_SHOW}/Season 1/Old Show - S01E${n} - ${title}.mkv`, probe: i % 2 === 0 ? MKV_PROBE : PREPARED_PROBE };
   });
+
+const tickRungs = async (rungs: RungHeight[]) => {
+  await admin.mutation(api.api.playback.update, {
+    libraryId: libraries.series,
+    draft: { mode: 'devices', devices: DEFAULT_DEVICES, keepOriginal: false, rungs },
+  });
+  await drainPool(t);
+};
+const rungJobs = async () =>
+  (await t.run((ctx) => ctx.db.query('jobs').collect())).flatMap((job) =>
+    job.payload?.class === 'rung' && !job.cancelRequested ? [{ ...job.payload, jobId: job._id }] : [],
+  );
 
 const folderOf = (scanRunId: Id<'scanRuns'>, libraryId: Id<'libraries'>, folder: string) => admin.query(api.api.scan.folder, { scanRunId, libraryId, folder });
 
@@ -410,6 +423,7 @@ describe('scan.import', () => {
     expect(versions.filter((v) => v.kind === 'primary' && !v.fits)).toHaveLength(12);
     expect(jobs.filter((j) => j.class === 'publish')).toHaveLength(1);
     expect(jobs.filter((j) => j.class === 'prepare')).toEqual([]);
+    expect(jobs.filter((j) => j.class === 'rung')).toEqual([]);
     expect(searches).toEqual([]);
 
     await w.publishAll();
@@ -451,6 +465,18 @@ describe('scan.import', () => {
     expect(JSON.stringify(timeline)).toContain('transcodeFailed');
     // "Retry preparation" is reachable: Prepare now queues a retry.
     expect(await admin.mutation(api.api.units.prepareNow, { unitId })).toEqual({ queued: 1 });
+  });
+
+  test('a scanned file that becomes the Primary queues one Rung job per ticked height below its own, from where it is', async () => {
+    await tickRungs([720, 480]);
+    const scanRunId = await scan(oldShowFiles(2));
+    await importOldShow(scanRunId, false);
+
+    const files = await t.run((ctx) => ctx.db.query('files').collect());
+    expect((await rungJobs()).map(({ sourceFileId, sourcePath, height }) => [sourceFileId, sourcePath, height])).toEqual(
+      expect.arrayContaining(files.flatMap((file) => [720, 480].map((height) => [file._id, file.path, height]))),
+    );
+    expect(await rungJobs()).toHaveLength(4);
   });
 
   test('a file an import recorded meanwhile is not added twice', async () => {
@@ -557,6 +583,89 @@ describe('scan.import', () => {
       const unitId = await unitAt(oldShow._id, 1, 25);
       const row = (await admin.query(api.api.library.detail, { workId: oldShow._id }))!.units.find((u) => u.unitId === unitId)!;
       expect(row).toMatchObject({ monitored: false, state: 'ready' });
+    });
+
+    const CLIP = `${SERIES_ROOT}/${HOLIDAY}/clip_0001.mp4`;
+    const clipRungs = async () => (await rungJobs()).filter((job) => job.sourcePath === CLIP || job.sourcePath.includes('S01E25'));
+    const claimClipMove = async () =>
+      (await w.claim('maintenance')).find(
+        (j) => j.payload.class === 'maintenance' && j.payload.action === 'moveLibraryFile' && j.payload.from.endsWith('clip_0001.mp4'),
+      )!;
+
+    test('a file that moves queues its Rungs from where it was scanned, and again from its library path once the move lands', async () => {
+      await tickRungs([720]);
+      await importAll(await mixedScan());
+      expect((await rungJobs()).map((job) => job.sourcePath).sort()).toEqual([
+        CLIP,
+        `${OLD_SHOW}/Season 1/Old Show - S01E01 - Pilot.mkv`,
+        `${OLD_SHOW}/Season 1/Old Show - S01E02 - Second.mkv`,
+        `${STAR}/Star Lantern - 013.mkv`,
+        `${STAR}/Star Lantern - 014.mkv`,
+      ]);
+
+      const NEW = `${OLD_SHOW}/Season 1/Old Show (2015) - S01E25 - Episode 25.mp4`;
+      await w.complete(await claimClipMove(), { class: 'maintenance', action: 'moveLibraryFile', path: NEW });
+
+      expect((await clipRungs()).map(({ sourcePath, height, outputPath }) => [sourcePath, height, outputPath])).toEqual([
+        [NEW, 720, `${LADDER_OLD_SHOW}/Season 1/Old Show (2015) - S01E25 - Episode 25 - 720p.mp4`],
+      ]);
+    });
+
+    test('a file whose move fails keeps the Rungs queued from where it was scanned', async () => {
+      await tickRungs([720]);
+      await importAll(await mixedScan());
+      const move = await claimClipMove();
+      for (let attempt = 0; attempt < 3; attempt++) {
+        const leased = attempt === 0 ? move : (await w.claim('maintenance')).find((j) => j.jobId === move.jobId);
+        if (leased) await w.fail(leased, 'pipelineError', 'The file could not be moved.');
+        vi.advanceTimersByTime(3_600_000);
+        await t.finishAllScheduledFunctions(() => vi.advanceTimersByTime(60_000));
+      }
+      expect((await t.run((ctx) => ctx.db.get(move.jobId)))?.status).toBe('failed');
+
+      expect((await clipRungs()).map(({ sourcePath, height, outputPath }) => [sourcePath, height, outputPath])).toEqual([
+        [CLIP, 720, `/data/ladder/series/${HOLIDAY}/clip_0001 - 720p.mp4`],
+      ]);
+    });
+
+    test('a Primary whose Rungs were made or queued at its scanned path drops them once a fix moves it, and queues them from its library path', async () => {
+      await tickRungs([720, 480]);
+      const workId = await subscribe('900008');
+      await importOldShow(await scan(oldShowFiles(1)), false);
+      const OLD = `${OLD_SHOW}/Season 1/Old Show - S01E01 - Pilot.mkv`;
+      const leased = await w.claim('rung');
+      const outputOf = (height: RungHeight) => {
+        const job = leased.find((each) => each.payload.class === 'rung' && each.payload.height === height)!;
+        return { job, outputPath: job.payload.class === 'rung' ? job.payload.outputPath : '' };
+      };
+      const made = outputOf(720);
+      const stillEncoding = outputOf(480);
+      await w.complete(made.job, { class: 'rung', outputPath: made.outputPath, sizeBytes: 300_000_000, inode: '2049:720', probe: PREPARED_PROBE });
+      expect((await rungJobs()).find((job) => job.height === 480)!.sourcePath).toBe(OLD);
+
+      await t.mutation(internal.library.naming.moveUnitToLibraryNaming, { unitId: await unitAt(workId, 1, 1) });
+      const NEW = `${OLD_SHOW}/Season 1/Old Show (2015) - S01E01 - Pilot [h264].mkv`;
+      const [move] = (await w.claim('maintenance')).filter((j) => j.payload.class === 'maintenance' && j.payload.action === 'moveLibraryFile');
+      await w.complete(move!, { class: 'maintenance', action: 'moveLibraryFile', path: NEW });
+
+      expect((await state()).files.map((file) => file.path)).toEqual([NEW]);
+      expect((await rungJobs()).map(({ sourcePath, height, outputPath }) => [sourcePath, height, outputPath]).sort()).toEqual([
+        [NEW, 480, `${LADDER_OLD_SHOW}/Season 1/Old Show (2015) - S01E01 - Pilot [h264] - 480p.mp4`],
+        [NEW, 720, `${LADDER_OLD_SHOW}/Season 1/Old Show (2015) - S01E01 - Pilot [h264] - 720p.mp4`],
+      ]);
+
+      await w.complete(stillEncoding.job, {
+        class: 'rung',
+        outputPath: stillEncoding.outputPath,
+        sizeBytes: 100_000_000,
+        inode: '2049:480',
+        probe: PREPARED_PROBE,
+      });
+      const deleted = (await state()).jobs.flatMap((job) =>
+        job.payload?.class === 'maintenance' && job.payload.action === 'deleteLibraryFiles' ? job.payload.paths : [],
+      );
+      expect(deleted.sort()).toEqual([stillEncoding.outputPath, made.outputPath].sort());
+      expect((await state()).files.map((file) => file.path)).toEqual([NEW]);
     });
 
     test("a Sonarr folder outside its Work's folder moves into it at import: one Work, one folder", async () => {
