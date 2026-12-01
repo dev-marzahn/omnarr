@@ -152,7 +152,7 @@ test('settings.blocklist reads the newest entries up to the cap, and each Work o
   expect(tables).toEqual({ blocklist: SETTINGS_BLOCKLIST_CAP, get: 3 });
 });
 
-test("player.library reads each Work's Units, one Primary per Work and per partway row, and only the Viewer's watch states", async () => {
+test("player.library reads each Work's Units, the Primary of each Unit not in the target format, one more per Work and per partway row, and only the Viewer's watch states", async () => {
   const libraries = await seedLibraries(t);
   const shows: Id<'units'>[][] = [];
   for (let w = 0; w < 3; w++) {
@@ -182,7 +182,15 @@ test("player.library reads each Work's Units, one Primary per Work and per partw
     ['Show 1', { watched: false, progress: 600 / 1440 }, 3],
     ['Show 2', { watched: false, progress: null }, 3],
   ]);
-  expect(tables).toEqual({ libraries: 2, works: 3, units: 3 * (UNFILED_SPECIALS + 20), workMetadata: 0, watchStates: 2, fileVersions: 3 + 1, get: 3 + 1 });
+  expect(tables).toEqual({
+    libraries: 2,
+    works: 3,
+    units: 3 * (UNFILED_SPECIALS + 20),
+    workMetadata: 0,
+    watchStates: 2,
+    fileVersions: 3 * 20 + 3 + 1,
+    get: 3 * 20 + 3 + 1,
+  });
 });
 
 test('player.home reads the most recent watched Works, the newest playable Units only, and each library row at most 20 Works', async () => {

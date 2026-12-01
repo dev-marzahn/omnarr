@@ -15,11 +15,11 @@ const inViewerOrder = (a: Doc<'units'>, b: Doc<'units'>): number => seasonRank(a
 
 const isSpecial = (unit: Doc<'units'>): boolean => unit.tmdbSeason === SPECIALS_SEASON;
 
-const PUBLISHED_STATES: ReadonlySet<UnitState> = new Set(['ready', 'notInTargetFormat']);
+const STATES_THAT_MAY_HAVE_A_PRIMARY: ReadonlySet<UnitState> = new Set(['notInTargetFormat', 'preparing']);
 
 async function hasPrimary(ctx: QueryCtx, unit: Doc<'units'>): Promise<boolean> {
-  if (PUBLISHED_STATES.has(unit.derivedState)) return true;
-  return unit.derivedState === 'preparing' && (await primaryFileOf(ctx, unit._id)) !== null;
+  if (unit.derivedState === 'ready') return true;
+  return STATES_THAT_MAY_HAVE_A_PRIMARY.has(unit.derivedState) && (await primaryFileOf(ctx, unit._id)) !== null;
 }
 
 async function unmonitoredFilesArePreparing(ctx: QueryCtx, unit: Doc<'units'>, now: number): Promise<boolean> {

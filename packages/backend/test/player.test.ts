@@ -99,6 +99,21 @@ describe('the Viewer Unit states', () => {
     expect(await stateOf(preparing)).toEqual({ name: 'preparing' });
   });
 
+  test('a Unit whose Primary file is gone is not playable and carries no sources, before its stored state catches up', async () => {
+    await t.run(async (ctx) => {
+      const versions = await ctx.db
+        .query('fileVersions')
+        .withIndex('by_unit', (q) => q.eq('unitId', pilot))
+        .collect();
+      await Promise.all(versions.map(({ fileId }) => ctx.db.patch(fileId, { missingSince: Date.now() })));
+    });
+    expect((await t.run((ctx) => ctx.db.get(pilot)))?.derivedState).toBe('notInTargetFormat');
+    const unit = await mara.as.query(api.api.player.unit, { unitId: pilot });
+    expect(unit?.state).toEqual({ name: 'comingSoon' });
+    expect(unit).not.toHaveProperty('playable');
+    expect(await mara.as.query(api.api.player.work, { workId })).not.toHaveProperty('nextPlayable');
+  });
+
   test('only a playable Unit carries its play sources, on its own page and as the next Unit of its Work', async () => {
     const preparing = await preparingFirstImport(2, 1);
     await settleUnitStates(t);
@@ -750,13 +765,12 @@ describe('the home', () => {
     const shows = await Promise.all(['A', 'B', 'C', 'D', 'E'].map((title) => seedShow(t, libraries, { title, folder: title })));
     const firsts: Id<'units'>[] = [];
     const nexts: Id<'units'>[] = [];
-    for (const show of shows) {
+    for (const [i, show] of shows.entries()) {
       firsts.push(await playableEpisode(show, 1, 1));
-      nexts.push(await seedUnit(t, show, 2));
+      nexts.push(i === 0 ? await playableEpisode(show, 1, 2) : await seedUnit(t, show, 2));
     }
     await settleUnitStates(t);
     const [playable, preparing, comingSoon, airsLater, airsSooner] = nexts as [Id<'units'>, Id<'units'>, Id<'units'>, Id<'units'>, Id<'units'>];
-    await patchUnit(playable, { derivedState: 'ready' });
     await patchUnit(preparing, { derivedState: 'preparing' });
     await patchUnit(airsLater, { airDateUtc: startOfToday() + 9 * DAY_MS });
     await patchUnit(airsSooner, { airDateUtc: startOfToday() + 2 * DAY_MS });
