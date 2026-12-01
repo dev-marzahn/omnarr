@@ -14,6 +14,7 @@ import type { Doc, Id } from '../convex/_generated/dataModel';
 import authSchema from '../convex/betterAuth/schema';
 import { NYAA_CAPS, NYAA_CATEGORIES } from '../convex/indexers/nyaa';
 import { parseAnimeList } from '../convex/mapping/animeListsParse';
+import { METADATA_POOL_RETRY } from '../convex/metadata/pool';
 import { setupDefaults } from '../convex/playback/profiles';
 import schema from '../convex/schema';
 import animeListXml from './fixtures/animeLists/anime-list.xml?raw';
@@ -24,9 +25,32 @@ const authModules = import.meta.glob('../convex/betterAuth/**/*.ts');
 
 export const WORKER_TOKEN = 'test-worker-token-0123456789';
 
+const realWork = (() => {
+  let inFlight = 0;
+  let settled = 0;
+  return {
+    none: () => inFlight === 0,
+    settledSoFar: () => settled,
+    async during<T>(work: () => Promise<T>): Promise<T> {
+      inFlight += 1;
+      try {
+        return await work();
+      } finally {
+        inFlight -= 1;
+        settled += 1;
+      }
+    },
+  };
+})();
+
+const loadingAsRealWork = (loaders: typeof modules): typeof modules =>
+  Object.fromEntries(Object.entries(loaders).map(([path, load]) => [path, () => realWork.during(load)]));
+
 export function setup(extraModules: typeof modules = {}) {
   process.env.WORKER_TOKEN = WORKER_TOKEN;
-  const t = convexTest(schema, { ...modules, ...extraModules });
+  const t = convexTest(schema, loadingAsRealWork({ ...modules, ...extraModules }));
+  const registerComponent = t.registerComponent.bind(t);
+  t.registerComponent = (name, componentSchema, componentModules) => registerComponent(name, componentSchema, loadingAsRealWork(componentModules));
   t.registerComponent('betterAuth', authSchema, authModules);
   workpool.register(t, 'metadataPool');
   // The Grab run's components: workflow (with its workpool) and workflowMigrations.
@@ -37,18 +61,11 @@ export function setup(extraModules: typeof modules = {}) {
 export type Backend = ReturnType<typeof setup>;
 
 /** The latest time a JavaScript Date holds. */
-const LAST_DATE_MS = 8.64e15;
+const SESSION_NEVER_EXPIRES_AT = 8.64e15;
 
 /**
  * The backend as a signed-in admin: a Better Auth user with role `admin`
  * and a session that lasts `sessionMs`, else one that never expires.
- *
- * The default can't be any fixed length. While a scheduled function runs,
- * `finishAllScheduledFunctions` advances the fake timers on every real
- * event-loop turn, so a drain moves the fake clock by an amount that depends
- * on how slow the host is: a 1.5 s stall in one function moves it over a day.
- * A session counted in fake time would then expire mid-test, and the next
- * admin call would fail as `unauthorized`.
  */
 export async function asAdmin(t: Backend, sessionMs?: number) {
   return (await signedInWith(t, { role: 'admin', username: 'admin', token: 'session-token', sessionMs })).as;
@@ -68,23 +85,78 @@ async function signedInWith(t: Backend, { role, username, token, sessionMs }: Ac
     });
     const session = await create({
       model: 'session',
-      data: { userId: user._id, token, expiresAt: sessionMs === undefined ? LAST_DATE_MS : now + sessionMs, createdAt: now, updatedAt: now },
+      data: { userId: user._id, token, expiresAt: sessionMs === undefined ? SESSION_NEVER_EXPIRES_AT : now + sessionMs, createdAt: now, updatedAt: now },
     });
     return { userId: user._id, sessionId: session._id };
   });
   return { id: userId, as: t.withIdentity({ subject: userId, sessionId }) };
 }
 
-/** How far the fake clock moves per round of `drainPool`: the pool's first retry delay. */
-export const POOL_STEP_MS = 30_000;
+export const IDLE_STEP_MS = METADATA_POOL_RETRY.initialBackoffMs;
 
-/**
- * Runs the metadata pool's work to its end under fake timers, moving the
- * clock by a fixed step per round. `vi.runAllTimers` would move it to the
- * latest pending timer, which under load can be hours ahead and break tests
- * that count hours from "now".
- */
-export const drainPool = (t: Backend) => t.finishAllScheduledFunctions(() => vi.advanceTimersByTime(POOL_STEP_MS));
+export const HELD_PUMPS_THAT_MEAN_REAL_WORK_HUNG = 2_000;
+
+function countFetchesAsRealWork() {
+  const fetchBeforeDrain = globalThis.fetch;
+  const countingFetch: typeof fetch = (input, init) => realWork.during(() => fetchBeforeDrain(input, init));
+  globalThis.fetch = countingFetch;
+  return {
+    stop() {
+      globalThis.fetch = fetchBeforeDrain;
+    },
+  };
+}
+
+function realWorkHungFor(heldPumps: number) {
+  let held = 0;
+  let settledWhenHoldBegan = realWork.settledSoFar();
+  return () => {
+    if (realWork.settledSoFar() !== settledWhenHoldBegan) {
+      settledWhenHoldBegan = realWork.settledSoFar();
+      held = 0;
+    }
+    held += 1;
+    return held > heldPumps;
+  };
+}
+
+function stepWhenIdleHoldDuringRealWorkElseNextTimer(t: Backend, idleStepMs: number): () => void {
+  let running = false;
+  let idleStepOnPreviousCall = false;
+  const realWorkHung = realWorkHungFor(HELD_PUMPS_THAT_MEAN_REAL_WORK_HUNG);
+  const settle = () => {
+    running = false;
+  };
+  const move = (advanceClock: () => void) => {
+    advanceClock();
+    if (running) return;
+    running = true;
+    t.finishInProgressScheduledFunctions().then(settle, settle);
+  };
+  return () => {
+    const firstPumpInTheIdleStepsTick = idleStepOnPreviousCall;
+    idleStepOnPreviousCall = !running;
+    if (!running) move(() => vi.advanceTimersByTime(idleStepMs));
+    else if (!firstPumpInTheIdleStepsTick && (realWork.none() || realWorkHung())) move(() => vi.advanceTimersToNextTimer());
+  };
+}
+
+async function drainStepWhenIdleHoldDuringRealWorkElseNextTimer(t: Backend, idleStepMs: number): Promise<void> {
+  const fetches = countFetchesAsRealWork();
+  try {
+    await t.finishAllScheduledFunctions(stepWhenIdleHoldDuringRealWorkElseNextTimer(t, idleStepMs));
+  } finally {
+    fetches.stop();
+  }
+  await moveClockPastEveryCommit(t);
+}
+
+async function moveClockPastEveryCommit(t: Backend): Promise<void> {
+  const latestCommitMs = await t.run(async () => Date.now());
+  vi.setSystemTime(latestCommitMs + 1);
+}
+
+export const drainPool = (t: Backend) => drainStepWhenIdleHoldDuringRealWorkElseNextTimer(t, IDLE_STEP_MS);
 
 export const STEP_WITHIN_SEARCH_BUDGET_MS = 1_000;
 
@@ -92,8 +164,8 @@ export const STEP_WITHIN_SEARCH_BUDGET_MS = 1_000;
  * Lets the searches subscribe starts run to their end. Without
  * an indexer each ends `failed`, so its Units show "wanted" again.
  */
-export const settleSearches = (t: Backend, stepMs = POOL_STEP_MS) =>
-  t.finishAllScheduledFunctions(() => (vi.isFakeTimers() ? vi.advanceTimersByTime(stepMs) : undefined));
+export const settleSearches = (t: Backend, idleStepMs = IDLE_STEP_MS) =>
+  vi.isFakeTimers() ? drainStepWhenIdleHoldDuringRealWorkElseNextTimer(t, idleStepMs) : t.finishAllScheduledFunctions(() => undefined);
 
 /**
  * A Nyaa indexer at `https://<host>`, as createSite saves it.
