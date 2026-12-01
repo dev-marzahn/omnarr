@@ -191,7 +191,7 @@ describe('the search action', () => {
       await seedIndexer(t);
       await admin.mutation(api.api.playback.update, {
         libraryId: libraries.series,
-        draft: { mode: 'devices', devices: ['jellyfinFireTv'], keepOriginal: false },
+        draft: { mode: 'devices', devices: ['jellyfinFireTv'], keepOriginal: false, rungs: [] },
       });
       await subscribe('900001', [1]);
       await settleSearches(t);

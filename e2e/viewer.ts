@@ -1,0 +1,98 @@
+import { randomBytes } from 'node:crypto';
+
+import { StreamClaims } from '@omnarr/contracts/stream';
+import { makeFunctionReference } from 'convex/server';
+import type { Browser, Page, Response } from 'playwright';
+
+import { NEWZNAB_KEY, ports, setUpJellyfinThroughProduct, waitFor, type Deployment } from './stack.ts';
+
+type Args = Record<string, unknown>;
+type SeriesLibrary = { library: { libraryId: string; defaultReleaseProfileId: string } };
+type DetailUnit = { unitId: string; tmdbSeason?: number; tmdbEpisode?: number; state: string };
+
+export type Viewer = { username: string; password: string };
+export type Published = { workId: string; unitId: string };
+
+export const PAGE_MS = 30_000;
+export const PUBLISHED_MS = 1_200_000;
+
+export const newViewer = (): Viewer => ({ username: 'e2e_viewer', password: `e2e-viewer-${randomBytes(8).toString('hex')}` });
+
+export const adminCalls = (d: Deployment) => ({
+  query: <T>(name: string, args: Args = {}): Promise<T> => d.admin.query(makeFunctionReference<'query', Args, T>(name), args),
+  mutation: <T>(name: string, args: Args): Promise<T> => d.admin.mutation(makeFunctionReference<'mutation', Args, T>(name), args),
+  action: <T>(name: string, args: Args): Promise<T> => d.admin.action(makeFunctionReference<'action', Args, T>(name), args),
+});
+
+export async function seriesLibrary(d: Deployment): Promise<SeriesLibrary['library']> {
+  return (await adminCalls(d).query<SeriesLibrary>('api/library:list', { kind: 'series' })).library;
+}
+
+const HARBOUR_LIGHTS = '900001';
+
+export async function subscribeToSeasonOne(d: Deployment, tmdbId: string): Promise<string> {
+  const library = await seriesLibrary(d);
+  const { workId } = await adminCalls(d).action<{ workId: string }>('api/library:subscribe', {
+    tmdbId,
+    kind: 'series',
+    libraryId: library.libraryId,
+    releaseProfileId: library.defaultReleaseProfileId,
+    seasons: [1],
+  });
+  return workId;
+}
+
+export const unitsOf = async (d: Deployment, workId: string): Promise<DetailUnit[]> =>
+  (await adminCalls(d).query<{ units: DetailUnit[] }>('api/library:detail', { workId })).units;
+
+export async function publishFirstEpisode(d: Deployment): Promise<Published> {
+  await setUpJellyfinThroughProduct(d);
+  await adminCalls(d).action('api/indexers:create', { name: 'Newznab Main', url: 'http://newznab:4120/api', apiKey: NEWZNAB_KEY, priority: 10 });
+  const workId = await subscribeToSeasonOne(d, HARBOUR_LIGHTS);
+  const unit = await waitFor(
+    'S01E01 to be ready',
+    async () => (await unitsOf(d, workId)).find((u) => u.tmdbSeason === 1 && u.tmdbEpisode === 1 && u.state === 'ready'),
+    600_000,
+    1_000,
+  );
+  return { workId, unitId: unit.unitId };
+}
+
+export async function signedInViewer(browser: Browser, d: Deployment, viewer: Viewer): Promise<Page> {
+  const page = await browser.newPage({ baseURL: d.webUrl });
+  page.setDefaultTimeout(PAGE_MS);
+  await page.goto('/login?next=/watch');
+  await page.getByLabel('Username').fill(viewer.username);
+  await page.getByLabel('Password', { exact: true }).fill(viewer.password);
+  await page.getByRole('button', { name: 'Sign in' }).click();
+  await page.waitForURL((url) => url.pathname === '/watch');
+  return page;
+}
+
+export const unitPage = ({ workId, unitId }: Published) => `/watch/${workId}/${unitId}`;
+
+export const streamOrigin = () => `http://127.0.0.1:${ports.stream}`;
+
+const fileUrlPrefix = () => `${streamOrigin()}/v1/file/`;
+
+export const isFileResponse = (response: Response) => response.url().startsWith(fileUrlPrefix());
+
+export const fileTokenOf = (fileUrl: string) => fileUrl.slice(fileUrlPrefix().length);
+
+export function tokenParts(token: string): { payload: string; signature: string } {
+  const [payload, signature, ...rest] = token.split('.');
+  if (!payload || !signature || rest.length > 0) throw new Error(`Not a signed stream token: ${token}`);
+  return { payload, signature };
+}
+
+export const claimsOf = (token: string): StreamClaims => StreamClaims.parse(JSON.parse(Buffer.from(tokenParts(token).payload, 'base64url').toString('utf8')));
+
+export const servedPathOf = (fileUrl: string): string => claimsOf(fileTokenOf(fileUrl)).path;
+
+export const pausedOnceItPlays = (page: Page) =>
+  page.waitForFunction(() => {
+    const video = document.querySelector('video');
+    if (video === null || video.paused || video.currentTime === 0) return false;
+    video.pause();
+    return true;
+  });

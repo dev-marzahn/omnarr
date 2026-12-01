@@ -152,18 +152,30 @@ export async function runChild(options: RunOptions): Promise<void> {
  * "Output check failed: <reason>".
  */
 export function checkOutput(sourceProbe: ProbeSummary, outputProbe: ProbeSummary, target: TargetFormat, plan: Comparison): void {
-  const failed = (reason: string) => new JobFailure('transcodeFailed', `Output check failed: ${reason}.`);
   const planned = (kind: 'video' | 'audio') => plan.streams.filter((stream) => stream.kind === kind && stream.action !== 'drop').length;
-  const found = (kind: 'video' | 'audio') => outputProbe.streams.filter((stream) => stream.kind === kind).length;
-  if (planned('video') > 0 && found('video') === 0) throw failed('it has no video stream');
-  if (found('audio') !== planned('audio')) throw failed(`it has ${found('audio')} audio streams; the plan has ${planned('audio')}`);
+  if (planned('video') > 0 && streamsOf(outputProbe, 'video') === 0) throw outputCheckFailed('it has no video stream');
+  if (streamsOf(outputProbe, 'audio') !== planned('audio'))
+    throw outputCheckFailed(`it has ${streamsOf(outputProbe, 'audio')} audio streams; the plan has ${planned('audio')}`);
   const comparison = compare(outputProbe, target);
-  if (!comparison.fits) throw failed(`it doesn't fit the target (${comparison.steps.join(', ')})`);
+  if (!comparison.fits) throw outputCheckFailed(`it doesn't fit the target (${comparison.steps.join(', ')})`);
+  const duration = durationMismatch(sourceProbe, outputProbe);
+  if (duration) throw outputCheckFailed(duration);
+}
+
+export function refuseDolbyVisionWithoutFallback(plan: Comparison): void {
+  if (plan.streams.some((stream) => stream.reason === 'dvNoFallback'))
+    throw new JobFailure('transcodeFailed', "Dolby Vision without an HDR10 base layer can't be converted on CPU.");
+}
+
+export const outputCheckFailed = (reason: string) => new JobFailure('transcodeFailed', `Output check failed: ${reason}.`);
+export const streamsOf = (probe: ProbeSummary, kind: 'video' | 'audio') => probe.streams.filter((stream) => stream.kind === kind).length;
+
+export function durationMismatch(sourceProbe: ProbeSummary, outputProbe: ProbeSummary): string | undefined {
   const source = sourceProbe.durationMs;
-  if (source !== undefined) {
-    const output = outputProbe.durationMs;
-    const tolerance = Math.max(DEFAULT_LIMITS.durationToleranceMs, DEFAULT_LIMITS.durationToleranceRatio * source);
-    if (output === undefined) throw failed('it has no duration');
-    if (Math.abs(output - source) > tolerance) throw failed(`its duration is ${seconds(output)}, the source's ${seconds(source)}`);
-  }
+  if (source === undefined) return undefined;
+  const output = outputProbe.durationMs;
+  const tolerance = Math.max(DEFAULT_LIMITS.durationToleranceMs, DEFAULT_LIMITS.durationToleranceRatio * source);
+  if (output === undefined) return 'it has no duration';
+  if (Math.abs(output - source) > tolerance) return `its duration is ${seconds(output)}, the source's ${seconds(source)}`;
+  return undefined;
 }

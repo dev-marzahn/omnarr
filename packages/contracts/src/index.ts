@@ -19,6 +19,7 @@ export * from './failures.ts';
 export * from './indexer.ts';
 export * from './jellyfin.ts';
 export * from './jobs.ts';
+export * from './ladder.ts';
 export * from './library.ts';
 export * from './metadata.ts';
 export * from './naming.ts';

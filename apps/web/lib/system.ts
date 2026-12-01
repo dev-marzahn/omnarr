@@ -6,10 +6,12 @@ import {
   type JellyfinStatus,
   type LibrarySize,
   type NewerRelease,
+  RENAMED_BETWEEN_AREAS,
   type RerunSetupResponse,
   type SetupStep,
   type SetupStepState,
   STORAGE_AREAS,
+  STORAGE_FIX,
   type StorageArea,
   type StorageStatus,
   type SystemStatus,
@@ -258,6 +260,7 @@ const AREA_LABEL: Record<StorageArea, string> = {
   downloads: 'downloads',
   staging: 'staging',
   originals: 'originals',
+  ladder: 'ladder',
   series: 'library/series',
   movies: 'library/movies',
 };
@@ -337,8 +340,7 @@ export function librarySizeView(size: LibrarySize | undefined, failed = false): 
 const listOf = (items: readonly string[]): string => (items.length < 2 ? (items[0] ?? '') : `${items.slice(0, -1).join(', ')} and ${items.at(-1)}`);
 const capitalised = (text: string): string => text.charAt(0).toUpperCase() + text.slice(1);
 
-/** The areas imports and preparation rename between: they must share staging's filesystem. */
-const ONE_DEVICE_AREAS: readonly StorageArea[] = ['originals', 'series', 'movies'];
+const OFF_STAGING_AREAS = RENAMED_BETWEEN_AREAS.filter((area) => area !== 'staging');
 
 /**
  * The `storageUnavailable` Issue's text: which areas aren't writable,
@@ -350,12 +352,12 @@ export function storageUnavailableText(storage: StorageStatus): string | undefin
   const unwritable = STORAGE_AREAS.filter((area) => !storage.areas[area].writable).map((area) => AREA_LABEL[area]);
   if (unwritable.length) sentences.push(`${capitalised(listOf(unwritable))} ${unwritable.length === 1 ? "isn't" : "aren't"} writable.`);
   if (!storage.librarySameDevice) {
-    const elsewhere = ONE_DEVICE_AREAS.filter((area) => storage.areas[area].device !== storage.areas.staging.device).map((area) => AREA_LABEL[area]);
+    const elsewhere = OFF_STAGING_AREAS.filter((area) => storage.areas[area].device !== storage.areas.staging.device).map((area) => AREA_LABEL[area]);
     if (elsewhere.length) sentences.push(`${capitalised(listOf(elsewhere))} ${elsewhere.length === 1 ? 'is' : 'are'} on another filesystem than staging.`);
-    else sentences.push("Staging, originals and the libraries aren't on one filesystem.");
+    else sentences.push("Staging, originals, ladder and the libraries aren't on one filesystem.");
   }
   if (!sentences.length) return undefined;
-  return [...sentences, 'Put the library, staging and originals on the /data volume, and check the owner set in the compose file.'].join(' ');
+  return [...sentences, STORAGE_FIX].join(' ');
 }
 
 export type StorageWarning = { color: 'warning' | 'error'; title: string; description: string };

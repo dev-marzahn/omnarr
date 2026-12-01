@@ -1,6 +1,7 @@
 import { api } from '@omnarr/backend/api';
 import type { Id } from '@omnarr/backend/dataModel';
 
+import { browserSettledHeight, decodesHere } from '~/lib/playerDevice';
 import { playerSession } from '~/lib/playerSession';
 import { streamFileUrl } from '~/lib/urls';
 
@@ -12,6 +13,8 @@ export function usePlayer(unitId: Id<'units'>, startAt: number, video: Readonly<
     play: () => leaveOnSignOut(() => play({ unitId })),
     savePosition: (seconds) => leaveOnSignOut(() => savePosition({ unitId, seconds })),
     streamUrl: (url) => streamFileUrl(url, stream),
+    decodes: decodesHere,
+    settledHeight: browserSettledHeight,
   });
 
   watch(video, (element, _previous, onCleanup) => {

@@ -1,5 +1,6 @@
 import {
   type LibraryKind,
+  type PlayableSources,
   type PlayerUnit,
   type PlayerUnitCard,
   type PlayerUnitRow,
@@ -16,6 +17,7 @@ import type { QueryCtx } from '../_generated/server';
 import { durationSecondsOf, primaryFileOf } from '../library/primary';
 import { IMAGE_SIZE, storedUrl, workImages } from '../metadata/images';
 import { titleDetails } from './details';
+import { playableSourcesOf } from './play';
 import { calendarDate, canPlay, nextEpisode, shownAmong, shownUnitOf, shownUnitsOf, type ShownUnit, unitsOfWork } from './shown';
 import { unitWatch, watchStateOf } from './watch';
 
@@ -162,6 +164,9 @@ function endYearOf(work: Doc<'works'>, meta: Doc<'workMetadata'> | null, units: 
   return airDates.length === 0 ? {} : { endYear: new Date(Math.max(...airDates)).getUTCFullYear() };
 }
 
+const sourcesWhenPlayable = async (ctx: QueryCtx, entry: ShownUnit): Promise<PlayableSources | null> =>
+  canPlay(entry) ? playableSourcesOf(ctx, entry.unit._id) : null;
+
 const mainUnit = (watched: WatchedUnit[], partway: WatchedUnit | undefined): WatchedUnit | undefined =>
   partway ?? nextEpisode(watched, (entry) => entry.watch.watched) ?? watched.find(canPlay) ?? watched[0];
 
@@ -177,6 +182,7 @@ export async function playerWork(ctx: QueryCtx, viewerId: string, workId: Id<'wo
   const watch = { watched: allPlayableWatched(watched, (entry) => entry.watch.watched), progress: progressOf(partway) };
   const durationSeconds = watched.find(canPlay)?.durationSeconds ?? null;
   const next = mainUnit(watched, partway);
+  const nextPlayable = next && (await sourcesWhenPlayable(ctx, next));
   return {
     ...cardOf(work, images, { shown, watch, durationSeconds }),
     ...endYearOf(work, images.meta, units),
@@ -184,6 +190,7 @@ export async function playerWork(ctx: QueryCtx, viewerId: string, workId: Id<'wo
     ...(images.meta?.overview ? { overview: images.meta.overview } : {}),
     units: await Promise.all(watched.map((entry) => rowOf(ctx, entry))),
     ...(next ? { nextUnitId: next.unit._id } : {}),
+    ...(nextPlayable ? { nextPlayable } : {}),
     details: await titleDetails(ctx, workId),
   };
 }
@@ -198,5 +205,6 @@ export async function playerUnit(ctx: QueryCtx, viewerId: string, unitId: Id<'un
   const shown = unit && (await shownUnitOf(ctx, unit, now));
   if (!work || !shown) return null;
   const card = await unitCardOf(ctx, await watchedUnitOf(ctx, shown, await watchesOfUnits(ctx, viewerId, [shown])), work);
-  return { ...card, details: await titleDetails(ctx, work._id) };
+  const playable = await sourcesWhenPlayable(ctx, shown);
+  return { ...card, details: await titleDetails(ctx, work._id), ...(playable ? { playable } : {}) };
 }

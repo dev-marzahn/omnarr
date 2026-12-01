@@ -16,6 +16,7 @@ import { moveUnitFiles, publishAt } from '../library/naming';
 import { enqueueSourceFetch } from '../metadata/pool';
 import { addToBlocklist, blocklistEntryFor, removeForCandidate } from '../pipeline/blocklist';
 import { cancelGrab, startGrab } from '../pipeline/grabs';
+import { retryRung } from '../pipeline/ladder';
 import { sourceForUnit, start as startPreparation } from '../pipeline/preparation';
 import { startSearch } from '../pipeline/search';
 import { playablePrimary } from '../pipeline/upgrades';
@@ -165,6 +166,11 @@ export async function act(ctx: MutationCtx, issueId: Id<'issues'>, action: Issue
       await removeForCandidate(ctx, (await grabOf(ctx, issue)).candidateId);
       break;
     case 'retryPreparation': {
+      const job = issue.jobId ? await ctx.db.get(issue.jobId) : null;
+      if (job?.class === 'rung') {
+        if (!(await retryRung(ctx, job))) refuse('The Rung is no longer wanted, or is already made.');
+        break;
+      }
       const sourceId = issue.unitId ? await sourceForUnit(ctx, issue.unitId) : null;
       if (!sourceId || !(await startPreparation(ctx, sourceId, 'retry'))) refuse('The file has nothing left to prepare.');
       break;

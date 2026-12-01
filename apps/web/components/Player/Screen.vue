@@ -2,6 +2,7 @@
 import type { Id } from '@omnarr/backend/dataModel';
 
 import { clock, CONTROLS_HIDE_MS, SEEK_STEP_SECONDS } from '~/lib/player';
+import { heightMenu } from '~/lib/playerHeights';
 import { isOverlay } from '~/lib/playerSession';
 
 const props = defineProps<{ unitId: Id<'units'>; startAt: number; title: string; context: string }>();
@@ -10,7 +11,8 @@ const emit = defineEmits<{ leave: [] }>();
 const root = ref<HTMLDivElement | null>(null);
 const video = ref<HTMLVideoElement | null>(null);
 const player = usePlayer(props.unitId, props.startAt, video);
-const { screen, playback, paused, buffering, currentTime, duration, subtitlesOn, subtitleLine, endedWatched } = player;
+const { screen, playback, paused, buffering, currentTime, duration, subtitlesOn, subtitleLine, endedWatched, heights, choice, quality } = player;
+const heightItems = computed(() => heightMenu(heights.value, choice.value, (next) => player.choose(next)));
 
 const controlsShown = ref(true);
 const muted = ref(false);
@@ -86,11 +88,11 @@ const roundButton = 'grid place-items-center rounded-full bg-black/45 text-white
 </script>
 
 <template>
-  <div ref="root" class="fixed inset-0 overflow-hidden bg-black text-white" :class="controlsShown || overlay ? '' : 'cursor-none'" @pointermove="reveal">
+  <div ref="root" class="dark fixed inset-0 overflow-hidden bg-black text-white" :class="controlsShown || overlay ? '' : 'cursor-none'" @pointermove="reveal">
     <video
       v-if="playback"
       ref="video"
-      :src="playback.fileUrl"
+      :src="playback.url"
       class="absolute inset-0 size-full object-contain"
       crossorigin="anonymous"
       playsinline
@@ -133,6 +135,11 @@ const roundButton = 'grid place-items-center rounded-full bg-black/45 text-white
         <template v-else-if="screen === 'dropped'">
           <p class="text-xl font-semibold">The connection dropped.</p>
           <p class="text-sm text-white/80">Playback goes on from {{ clock(currentTime) }} once it's back.</p>
+        </template>
+        <template v-else-if="screen === 'preparing'">
+          <UIcon name="i-lucide-hourglass" class="size-8 text-white/80" />
+          <p class="text-xl font-semibold">Preparing for this device</p>
+          <p class="text-sm text-white/80">It can be played here once it's ready. Your place is kept.</p>
         </template>
         <template v-else-if="screen === 'notSetUp'">
           <p class="text-xl font-semibold">Playing here isn't set up yet.</p>
@@ -254,6 +261,15 @@ const roundButton = 'grid place-items-center rounded-full bg-black/45 text-white
                 />
               </div>
               <span class="flex-1" />
+              <UDropdownMenu
+                v-if="heights.length > 1"
+                :items="heightItems"
+                :content="{ side: 'top', align: 'end' }"
+                :portal="root ?? true"
+                :ui="{ content: 'dark', item: 'py-2 text-base' }"
+              >
+                <UButton :label="quality" trailing-icon="i-lucide-chevron-up" color="neutral" variant="link" class="text-white tabular-nums" />
+              </UDropdownMenu>
               <UButton
                 v-if="playback?.subtitle"
                 :icon="subtitlesOn ? 'i-lucide-captions' : 'i-lucide-captions-off'"

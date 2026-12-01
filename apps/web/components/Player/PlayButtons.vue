@@ -1,17 +1,27 @@
 <script setup lang="ts">
-import type { UnitWatch } from '@omnarr/contracts';
+import type { PlayableSources, UnitWatch } from '@omnarr/contracts';
 
 import { playActions, playPath, progressOf, timeLeft } from '~/lib/player';
+import { decodesHere } from '~/lib/playerDevice';
+import { preparingHere } from '~/lib/playerFormats';
 
-const props = defineProps<{ unitId: string; watch: UnitWatch; durationSeconds: number | null; code?: string }>();
+const props = defineProps<{ unitId: string; watch: UnitWatch; durationSeconds: number | null; playable: PlayableSources; code?: string }>();
 const actions = computed(() => playActions(props.watch, props.code));
 const progress = computed(() => progressOf(props.watch, props.durationSeconds));
 const left = computed(() => [props.code, timeLeft(props.watch, props.durationSeconds)].filter((part) => part !== undefined).join(' · '));
+const preparing = computed(() => preparingHere(props.playable, decodesHere));
 </script>
 
 <template>
   <div class="max-w-md space-y-3 pt-2">
-    <div class="grid grid-cols-2 gap-3 sm:flex">
+    <div v-if="preparing" class="flex items-start gap-3 rounded-lg bg-elevated p-4 ring ring-default" role="status">
+      <UIcon name="i-lucide-hourglass" class="mt-0.5 size-5 shrink-0 text-muted" />
+      <div>
+        <p class="font-semibold text-highlighted">Preparing for this device</p>
+        <p class="text-sm text-muted">Play shows up here by itself once it's ready.</p>
+      </div>
+    </div>
+    <div v-else class="grid grid-cols-2 gap-3 sm:flex">
       <UButton
         :to="playPath(unitId, actions.main.at)"
         :icon="actions.main.icon"

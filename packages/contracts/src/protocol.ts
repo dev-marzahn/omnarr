@@ -12,7 +12,7 @@ import { ActivePlay, ProbeSummary } from './playback.ts';
 import { SeedGoal } from './seedGoal.ts';
 
 /** Rises on any breaking change to this package. */
-export const PROTOCOL_VERSION = 4;
+export const PROTOCOL_VERSION = 5;
 
 /** The arguments every worker call carries. */
 export const WorkerCall = z.object({
@@ -45,6 +45,11 @@ export const Capabilities = z.object({
   storage: Storage,
 });
 export type Capabilities = z.infer<typeof Capabilities>;
+
+export const StoredStorage = Storage.extend({ ladder: AreaStorage.optional() });
+export type StoredStorage = z.infer<typeof StoredStorage>;
+export const StoredCapabilities = Capabilities.extend({ storage: StoredStorage });
+export type StoredCapabilities = z.infer<typeof StoredCapabilities>;
 
 export const ConnectRequest = z.object({
   workerId: z.string(),

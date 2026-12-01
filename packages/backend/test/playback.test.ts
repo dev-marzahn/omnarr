@@ -2,12 +2,20 @@
 // one row per library, a saved draft and its cap override, a new device
 // table, the read playback.get gives, the save dialog's previewChange, and the
 // recomputeFits a changed target runs.
-import { DEVICE_TABLE_VERSION, type DeviceId, type PlaybackDraft, type ProbeSummary, type TargetFormat } from '@omnarr/contracts';
+import {
+  DEVICE_TABLE_VERSION,
+  rungSizeBytes,
+  type DeviceId,
+  type PlaybackDraft,
+  type ProbeSummary,
+  type RungHeight,
+  type TargetFormat,
+} from '@omnarr/contracts';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vite-plus/test';
 
 import { api } from '../convex/_generated/api';
 import type { Id } from '../convex/_generated/dataModel';
-import { applyDraft, recomputeForTable } from '../convex/playback/profiles';
+import { applyDraft, previewChange, recomputeForTable } from '../convex/playback/profiles';
 import { HEVC_PROBE, MKV_PROBE, SEASON_1, type SeedFile, seedFile, seedShow, seedUnit, WEBDL_PROBE } from './fakePrepare';
 import { asAdmin, seedLibraries, setup, shippedProfile, worker, type Backend, type Libraries } from './setup';
 
@@ -112,6 +120,7 @@ describe('playback.update', () => {
     mode: 'devices',
     devices: DEVICES,
     keepOriginal: false,
+    rungs: [],
     ...extra,
   });
 
@@ -135,36 +144,43 @@ describe('playback.update', () => {
   });
 
   test('changes only the library’s own profile, and saves "Keep the original"', async () => {
-    await update(devices({ devices: ['jellyfinFireTv'], keepOriginal: true }));
-    expect(await profileOf(libraries.series)).toMatchObject({ devices: ['jellyfinFireTv'], target: FIRE_TV_TARGET, keepOriginal: true });
+    await update(devices({ devices: ['jellyfinFireTv'], keepOriginal: true, rungs: [] }));
+    expect(await profileOf(libraries.series)).toMatchObject({ devices: ['jellyfinFireTv'], target: FIRE_TV_TARGET, keepOriginal: true, rungs: [] });
     expect(await profileOf(libraries.movies)).toMatchObject({ devices: DEVICES, target: DEFAULT_TARGET });
+  });
+
+  test('saves the ticked Rungs once each, tallest first, and keeps the target', async () => {
+    await update(devices({ rungs: [480, 1080, 480] }));
+    expect(await profileOf(libraries.series)).toMatchObject({ rungs: [1080, 480], target: DEFAULT_TARGET });
+    await update(devices());
+    expect((await profileOf(libraries.series)).rungs).toEqual([]);
   });
 
   test('custom mode takes the draft’s target as it is', async () => {
     const target: TargetFormat = { ...FIRE_TV_TARGET, containers: ['mkv', 'mp4'], subtitles: { mode: 'keep', textFormats: ['srt'] } };
-    await update({ mode: 'custom', target, keepOriginal: false });
+    await update({ mode: 'custom', target, keepOriginal: false, rungs: [] });
     expect(await profileOf(libraries.series)).toMatchObject({ mode: 'custom', devices: DEVICES, target });
   });
 
   test('refuses "keep" subtitles unless mkv is the first container', async () => {
     const target: TargetFormat = { ...FIRE_TV_TARGET, subtitles: { mode: 'keep', textFormats: ['srt'] } };
-    await expect(update({ mode: 'custom', target, keepOriginal: false })).rejects.toThrow(/mkv/);
+    await expect(update({ mode: 'custom', target, keepOriginal: false, rungs: [] })).rejects.toThrow(/mkv/);
     expect((await profileOf(libraries.series)).target).toEqual(DEFAULT_TARGET);
   });
 
   test('refuses devices mode without a device', async () => {
     await expect(update(devices({ devices: [] }))).rejects.toThrow();
     const profileId = (await library(libraries.series)).playbackProfileId;
-    await expect(t.run((ctx) => applyDraft(ctx, profileId, { mode: 'devices', devices: [], keepOriginal: false }))).rejects.toThrow(/device/);
+    await expect(t.run((ctx) => applyDraft(ctx, profileId, { mode: 'devices', devices: [], keepOriginal: false, rungs: [] }))).rejects.toThrow(/device/);
   });
 
   test('applyDraft says whether the target changed', async () => {
     const profileId = (await library(libraries.series)).playbackProfileId;
     const apply = (draft: PlaybackDraft) => t.run((ctx) => applyDraft(ctx, profileId, draft));
     expect(await apply(devices())).toEqual({ targetChanged: false });
-    expect(await apply(devices({ keepOriginal: true }))).toEqual({ targetChanged: false });
+    expect(await apply(devices({ keepOriginal: true, rungs: [] }))).toEqual({ targetChanged: false });
     expect(await apply(devices({ maxHeightOverride: 720 }))).toEqual({ targetChanged: true });
-    expect(await apply({ mode: 'custom', target: DEFAULT_TARGET, keepOriginal: true })).toEqual({ targetChanged: true });
+    expect(await apply({ mode: 'custom', target: DEFAULT_TARGET, keepOriginal: true, rungs: [] })).toEqual({ targetChanged: true });
   });
 });
 
@@ -174,8 +190,8 @@ const LOOSE_TARGET: TargetFormat = {
   containers: ['mp4', 'mkv'],
   video: { ...DEFAULT_TARGET.video, codecs: ['h264', 'hevc'], maxBitDepth: { h264: 8, hevc: 10, av1: 8 } },
 };
-const DEFAULT_DRAFT: PlaybackDraft = { mode: 'devices', devices: DEVICES, keepOriginal: false };
-const LOOSE_DRAFT: PlaybackDraft = { mode: 'custom', target: LOOSE_TARGET, keepOriginal: false };
+const DEFAULT_DRAFT: PlaybackDraft = { mode: 'devices', devices: DEVICES, keepOriginal: false, rungs: [] };
+const LOOSE_DRAFT: PlaybackDraft = { mode: 'custom', target: LOOSE_TARGET, keepOriginal: false, rungs: [] };
 
 describe('a save that changes the target', () => {
   let libraries: Libraries;
@@ -238,6 +254,7 @@ describe('playback.previewChange (the save dialog)', () => {
       willPrepare: 3,
       scannedOnDemand: 1,
       nowFit: 0,
+      rungs: { prepare: 0, prepareUnsized: 0, delete: 0, addBytes: 0, freeBytes: 0 },
       truncated: false,
     });
     // Nothing is written.
@@ -249,6 +266,123 @@ describe('playback.previewChange (the save dialog)', () => {
     await file(HEVC_PROBE, false);
     await file(WEBDL_PROBE, false);
     expect(await preview(LOOSE_DRAFT)).toMatchObject({ noLongerFit: { remux: 0, audio: 0, subtitle: 0, video: 0 }, nowFit: 2, truncated: false });
+  });
+
+  const storeRungs = (rungs: RungHeight[]) => t.run(async (ctx) => ctx.db.patch((await ctx.db.get(libraries.series))!.playbackProfileId, { rungs }));
+  const madeRung = (primary: Awaited<ReturnType<typeof file>>, height: RungHeight, sizeBytes = 1) =>
+    t.run(async (ctx) => {
+      const { unitId, playbackProfileId } = (await ctx.db.get(primary.versionIds[0]!))!;
+      const fileId = await ctx.db.insert('files', {
+        path: `/data/ladder/${primary.fileId}-${height}.mp4`,
+        sizeBytes,
+        inode: `9:${primary.fileId}-${height}`,
+        origin: 'download',
+        role: 'source',
+      });
+      await ctx.db.insert('fileVersions', { unitId, fileId, kind: 'rung', height, primaryFileId: primary.fileId, playbackProfileId, fits: true });
+    });
+
+  test('counts the Rungs to prepare with their estimated size, and the Rungs to delete with their size on disk', async () => {
+    const primary = await file(HEVC_PROBE, true);
+    await madeRung(primary, 1080, 900_000_000);
+    await madeRung(primary, 480, 200_000_000);
+    await storeRungs([1080, 480]);
+
+    expect((await preview({ ...LOOSE_DRAFT, rungs: [1080, 720] })).rungs).toEqual({
+      prepare: 1,
+      prepareUnsized: 0,
+      delete: 1,
+      addBytes: rungSizeBytes(720, HEVC_PROBE.durationMs!),
+      freeBytes: 200_000_000,
+    });
+    expect((await preview({ ...LOOSE_DRAFT, rungs: [] })).rungs).toMatchObject({ prepare: 0, delete: 2, freeBytes: 1_100_000_000 });
+  });
+
+  test('a Primary without a duration counts its Rungs apart, outside the bytes', async () => {
+    await file({ ...HEVC_PROBE, durationMs: undefined }, true);
+    expect((await preview({ ...LOOSE_DRAFT, rungs: [720] })).rungs).toEqual({ prepare: 1, prepareUnsized: 1, delete: 0, addBytes: 0, freeBytes: 0 });
+  });
+
+  test("a Primary the new target re-prepares loses its Rungs, and the new Primary's are prepared", async () => {
+    const primary = await file(MKV_PROBE, true);
+    await madeRung(primary, 720, 300_000_000);
+    await storeRungs([720]);
+    expect((await preview({ ...LOOSE_DRAFT, rungs: [720] })).rungs).toMatchObject({ prepare: 0, delete: 0 });
+    expect((await preview({ ...DEFAULT_DRAFT, rungs: [720] })).rungs).toMatchObject({ prepare: 1, delete: 1, freeBytes: 300_000_000 });
+  });
+
+  test("finds a Primary's Rungs past the versions it reads", async () => {
+    const primary = await file(HEVC_PROBE, true);
+    await t.run(async (ctx) => {
+      const { unitId, playbackProfileId } = (await ctx.db.get(primary.versionIds[0]!))!;
+      for (let n = 0; n < 4_000; n++) await ctx.db.insert('fileVersions', { unitId, fileId: primary.fileId, kind: 'staged', playbackProfileId, fits: false });
+    });
+    await madeRung(primary, 720);
+    await storeRungs([720]);
+    expect(await preview({ ...LOOSE_DRAFT, rungs: [720] })).toMatchObject({ truncated: true, rungs: { prepare: 0, delete: 0 } });
+  });
+
+  const READ_LIMIT = 20;
+  const previewWithin = (draft: PlaybackDraft) =>
+    t.run(async (ctx) => previewChange(ctx, (await ctx.db.get(libraries.series))!.playbackProfileId, draft, READ_LIMIT));
+
+  test('with Rungs to count, stops at its read limit and says so, and counts each Primary it reads whole', async () => {
+    await t.run(async (ctx) => {
+      const unitId = await ctx.db.insert('units', { workId, kind: 'episode', monitored: true, derivedState: 'ready' });
+      const playbackProfileId = (await ctx.db.get(libraries.series))!.playbackProfileId;
+      for (let n = 0; n < READ_LIMIT; n++) {
+        const fileId = await ctx.db.insert('files', {
+          path: `/x/${n}.mkv`,
+          sizeBytes: 1,
+          inode: `1:${n}`,
+          probe: HEVC_PROBE,
+          origin: 'download',
+          role: 'source',
+        });
+        await ctx.db.insert('fileVersions', { unitId, fileId, kind: 'primary', playbackProfileId, fits: true });
+      }
+    });
+    const { truncated, rungs } = await previewWithin({ ...LOOSE_DRAFT, rungs: [720] });
+    const primariesRead = READ_LIMIT / 2;
+    expect(truncated).toBe(true);
+    expect(rungs).toMatchObject({ prepare: primariesRead, addBytes: primariesRead * rungSizeBytes(720, HEVC_PROBE.durationMs!) });
+  });
+
+  test('stops before a Primary whose Rungs to delete would pass the read limit, and counts none of it', async () => {
+    await t.run(async (ctx) => {
+      const unitId = await ctx.db.insert('units', { workId, kind: 'episode', monitored: true, derivedState: 'ready' });
+      const playbackProfileId = (await ctx.db.get(libraries.series))!.playbackProfileId;
+      const insertFile = (n: number) =>
+        ctx.db.insert('files', { path: `/x/${n}.mkv`, sizeBytes: 1, inode: `1:${n}`, probe: HEVC_PROBE, origin: 'download', role: 'source' });
+      for (let n = 0; n < READ_LIMIT / 2 - 1; n++)
+        await ctx.db.insert('fileVersions', { unitId, fileId: await insertFile(n), kind: 'primary', playbackProfileId, fits: true });
+      const last = await insertFile(READ_LIMIT);
+      await ctx.db.insert('fileVersions', { unitId, fileId: last, kind: 'primary', playbackProfileId, fits: true });
+      for (let n = 0; n < 3; n++)
+        await ctx.db.insert('fileVersions', {
+          unitId,
+          fileId: await insertFile(READ_LIMIT + 1 + n),
+          kind: 'rung',
+          height: 480,
+          primaryFileId: last,
+          playbackProfileId,
+          fits: true,
+        });
+    });
+    await storeRungs([480]);
+    expect(await previewWithin({ ...LOOSE_DRAFT, rungs: [] })).toMatchObject({ truncated: true, rungs: { prepare: 0, delete: 0 } });
+  });
+
+  test("Rungs another profile made from the same file are not this profile's", async () => {
+    const primary = await file(HEVC_PROBE, true);
+    await t.run(async (ctx) => {
+      const { unitId } = (await ctx.db.get(primary.versionIds[0]!))!;
+      const playbackProfileId = (await ctx.db.get(libraries.movies))!.playbackProfileId;
+      const fileId = await ctx.db.insert('files', { path: '/data/ladder/other.mp4', sizeBytes: 1, inode: '9:other', origin: 'download', role: 'source' });
+      await ctx.db.insert('fileVersions', { unitId, fileId, kind: 'rung', height: 480, primaryFileId: primary.fileId, playbackProfileId, fits: true });
+    });
+    await storeRungs([480]);
+    expect((await preview({ ...LOOSE_DRAFT, rungs: [] })).rungs).toMatchObject({ delete: 0 });
   });
 
   test('reads at most 4,000 versions and says so ("4,000+")', async () => {
@@ -310,7 +444,7 @@ describe('playback.get', () => {
     const profileId = (await library(libraries.series)).playbackProfileId;
     await admin.mutation(api.api.playback.update, {
       libraryId: libraries.series,
-      draft: { mode: 'devices', devices: DEVICES, maxHeightOverride: 720, keepOriginal: true },
+      draft: { mode: 'devices', devices: DEVICES, maxHeightOverride: 720, keepOriginal: true, rungs: [] },
     });
     const detail = await admin.query(api.api.playback.get, { libraryId: libraries.series });
     expect(detail).toEqual({
@@ -324,6 +458,7 @@ describe('playback.get', () => {
       maxHeightOverride: 720,
       derivedMaxHeight: 1080,
       keepOriginal: true,
+      rungs: [],
       deviceTableVersion: 1,
       devicesAvailable: [
         {
@@ -360,6 +495,12 @@ describe('playback.get', () => {
     });
   });
 
+  test('a profile written before Rungs has none', async () => {
+    const { series } = await sharedLibraries();
+    expect(await profileOf(series)).not.toHaveProperty('rungs');
+    expect((await admin.query(api.api.playback.get, { libraryId: series })).rungs).toEqual([]);
+  });
+
   test('an unknown library is notFound', async () => {
     const libraries = await seedLibraries(t);
     await t.run((ctx) => ctx.db.delete(libraries.movies));
@@ -378,7 +519,7 @@ describe('the public functions', () => {
 
   test('each refuses a caller without an admin session, and a worker', async () => {
     const { series } = await seedLibraries(t);
-    const draft: PlaybackDraft = { mode: 'devices', devices: DEVICES, keepOriginal: false };
+    const draft: PlaybackDraft = { mode: 'devices', devices: DEVICES, keepOriginal: false, rungs: [] };
     await expect(t.query(api.api.playback.get, { libraryId: series })).rejects.toThrow(/unauthorized/);
     await expect(t.mutation(api.api.playback.update, { libraryId: series, draft })).rejects.toThrow(/unauthorized/);
     await expect(t.mutation(api.api.playback.setupDefaults, { devices: DEVICES })).rejects.toThrow(/unauthorized/);

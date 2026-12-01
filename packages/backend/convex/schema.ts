@@ -11,7 +11,7 @@ import {
   BuildState,
   CandidateReason,
   CandidateTorrent,
-  Capabilities,
+  StoredCapabilities,
   FirstRunStep,
   ItemLeftInClient,
   ResolveProblem,
@@ -44,6 +44,7 @@ import {
   DeviceId,
   DownloadState,
   FileVersionKind,
+  RungHeight,
   StoredPlayMethod,
   RenditionReason,
   Sidecar,
@@ -104,6 +105,13 @@ const protocol = v.union(v.literal('usenet'), v.literal('torrent'));
 
 /** One source's health: written only when a value changes. */
 const sourceHealth = zodToConvex(SourceHealth);
+
+const fileVersionFields = {
+  unitId: v.id('units'),
+  fileId: v.id('files'),
+  playbackProfileId: v.id('playbackProfiles'),
+  fits: v.boolean(),
+};
 
 export default defineSchema({
   // Library and identity
@@ -209,16 +217,16 @@ export default defineSchema({
     .index('by_unit', ['unitId'])
     .index('by_file', ['fileId']),
 
-  fileVersions: defineTable({
-    unitId: v.id('units'),
-    fileId: v.id('files'),
-    kind: zodToConvex(FileVersionKind),
-    playbackProfileId: v.id('playbackProfiles'),
-    fits: v.boolean(),
-  })
+  fileVersions: defineTable(
+    v.union(
+      v.object({ ...fileVersionFields, kind: zodToConvex(FileVersionKind) }),
+      v.object({ ...fileVersionFields, kind: v.literal('rung'), height: zodToConvex(RungHeight), primaryFileId: v.id('files') }),
+    ),
+  )
     .index('by_unit', ['unitId'])
     .index('by_profile', ['playbackProfileId'])
-    .index('by_file', ['fileId']),
+    .index('by_file', ['fileId'])
+    .index('by_primary', ['primaryFileId', 'playbackProfileId']),
 
   // Pipeline
 
@@ -369,6 +377,7 @@ export default defineSchema({
     state: zodToConvex(RenditionState),
     outputFileId: v.optional(v.id('files')),
     encoder: v.optional(v.string()),
+    rungHeight: v.optional(zodToConvex(RungHeight)),
   })
     .index('by_source_file', ['sourceFileId'])
     .index('by_state', ['state']),
@@ -447,7 +456,7 @@ export default defineSchema({
     workerId: v.string(),
     protocolVersion: v.number(),
     // Omitted on a rejected session: another release's shape isn't parsed.
-    capabilities: v.optional(zodToConvex(Capabilities)),
+    capabilities: v.optional(zodToConvex(StoredCapabilities)),
     connectedAt: v.number(),
     lastSeenAt: v.number(),
     accepted: v.boolean(),
@@ -574,6 +583,7 @@ export default defineSchema({
     maxHeightOverride: v.optional(v.union(v.number(), v.null())),
     deviceTableVersion: v.optional(v.number()),
     keepOriginal: v.optional(v.boolean()),
+    rungs: v.optional(v.array(zodToConvex(RungHeight))),
   }),
 
   // Metadata. Every table keys on the library's IDs.

@@ -352,7 +352,7 @@ const area = { freeBytes: 1e12, device: '2049', writable: true };
 export const capabilities: Capabilities = {
   ffmpegVersion: '7.1',
   encoders: ['libx264', 'aac'],
-  storage: { downloads: area, staging: area, originals: area, series: area, movies: area },
+  storage: { downloads: area, staging: area, originals: area, ladder: area, series: area, movies: area },
 };
 
 /** What a heartbeat carries: each area's free bytes and device, without the write check. */

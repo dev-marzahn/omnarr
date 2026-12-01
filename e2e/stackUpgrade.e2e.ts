@@ -131,7 +131,8 @@ describe('an upgrade with a migration', () => {
 
   test('this release starts the stream service, which serves a signed URL for the upgraded library', async () => {
     const { play } = await mutation('api/player:play', { unitId: e1 });
-    const served = await fetch(`http://127.0.0.1:${ports.stream}${play.fileUrl}`, { headers: { range: 'bytes=0-0' } });
+    const [primary] = play.sources;
+    const served = await fetch(`http://127.0.0.1:${ports.stream}${primary.url}`, { headers: { range: 'bytes=0-0' } });
     await served.body?.cancel();
     expect(served.status).toBe(206);
   });

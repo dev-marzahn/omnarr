@@ -11,6 +11,10 @@ import {
   type LibraryKind,
   mostExpensive,
   type PlaybackDraft,
+  RUNG_HEIGHTS,
+  type RungHeight,
+  rungSizeBytes,
+  rungsToMake,
   type TargetFormat,
   targetForDevices,
 } from '@omnarr/contracts';
@@ -119,35 +123,93 @@ export function draftTarget(draft: PlaybackDraft): TargetFormat {
  * prepare and the scanned ones it leaves alone, and those that would start
  * fitting. At most `previewChangeLimit` versions are read (`truncated`).
  */
-export async function previewChange(ctx: QueryCtx, profileId: Id<'playbackProfiles'>, draft: PlaybackDraft): Promise<ChangePreview> {
+export async function previewChange(
+  ctx: QueryCtx,
+  profileId: Id<'playbackProfiles'>,
+  draft: PlaybackDraft,
+  readLimit: number = DEFAULT_LIMITS.previewChangeLimit,
+): Promise<ChangePreview> {
   const target = draftTarget(draft);
-  const limit = DEFAULT_LIMITS.previewChangeLimit;
+  const profile = await ctx.db.get(profileId);
+  const countsRungs = draft.rungs.length > 0 || (profile?.rungs ?? []).length > 0;
+  const readsBeforeDeletes = countsRungs ? 2 : 1;
   const versions = await ctx.db
     .query('fileVersions')
     .withIndex('by_profile', (q) => q.eq('playbackProfileId', profileId))
-    .take(limit + 1);
+    .take(readLimit + 1);
   const preview: ChangePreview = {
     noLongerFit: { remux: 0, audio: 0, subtitle: 0, video: 0 },
     willPrepare: 0,
     scannedOnDemand: 0,
     nowFit: 0,
-    truncated: versions.length > limit,
+    truncated: versions.length > readLimit,
+    rungs: { prepare: 0, prepareUnsized: 0, delete: 0, addBytes: 0, freeBytes: 0 },
   };
+  let readsLeft = readLimit;
   const seen = new Set<Id<'files'>>();
-  for (const version of versions.slice(0, limit)) {
+  for (const version of versions.slice(0, readLimit)) {
     if (version.kind !== 'primary' || seen.has(version.fileId)) continue;
+    if (readsLeft < readsBeforeDeletes) {
+      preview.truncated = true;
+      break;
+    }
     seen.add(version.fileId);
+    readsLeft -= 1;
     const file = await ctx.db.get(version.fileId);
     if (!file?.probe) continue;
     const { fits, steps } = compare(file.probe, target);
+    const stopsFitting = !fits && version.fits;
+    const reprepared = stopsFitting && file.origin !== 'scan';
+    if (countsRungs) {
+      readsLeft -= 1;
+      const change = rungChangeOf(await madeRungsOf(ctx, file._id, profileId), rungsToMake(file.probe, draft.rungs), reprepared);
+      if (readsLeft < change.deleted.length) {
+        preview.truncated = true;
+        break;
+      }
+      readsLeft -= change.deleted.length;
+      await addRungChange(ctx, preview.rungs, change, file.probe.durationMs);
+    }
     if (fits && !version.fits) preview.nowFit += 1;
-    if (fits || !version.fits) continue;
+    if (!stopsFitting) continue;
     const step = mostExpensive(steps);
     if (step !== 'none') preview.noLongerFit[step] += 1;
-    if (file.origin === 'scan') preview.scannedOnDemand += 1;
-    else preview.willPrepare += 1;
+    if (reprepared) preview.willPrepare += 1;
+    else preview.scannedOnDemand += 1;
   }
   return preview;
+}
+
+type RungVersion = Extract<Doc<'fileVersions'>, { kind: 'rung' }>;
+
+async function madeRungsOf(ctx: QueryCtx, primaryFileId: Id<'files'>, profileId: Id<'playbackProfiles'>): Promise<Map<Id<'files'>, RungVersion>> {
+  const versions = await ctx.db
+    .query('fileVersions')
+    .withIndex('by_primary', (q) => q.eq('primaryFileId', primaryFileId).eq('playbackProfileId', profileId))
+    .collect();
+  return new Map(versions.flatMap((version) => (version.kind === 'rung' ? [[version.fileId, version] as const] : [])));
+}
+
+type RungChange = { prepare: RungHeight[]; deleted: Id<'files'>[] };
+
+function rungChangeOf(made: Map<Id<'files'>, RungVersion>, wanted: RungHeight[], reprepared: boolean): RungChange {
+  const kept = reprepared ? [] : [...made.values()].filter((rung) => wanted.includes(rung.height));
+  return {
+    prepare: wanted.filter((height) => !kept.some((rung) => rung.height === height)),
+    deleted: [...made.keys()].filter((fileId) => !kept.some((rung) => rung.fileId === fileId)),
+  };
+}
+
+async function addRungChange(ctx: QueryCtx, change: ChangePreview['rungs'], { prepare, deleted }: RungChange, durationMs: number | undefined): Promise<void> {
+  for (const height of prepare) {
+    change.prepare += 1;
+    if (durationMs === undefined) change.prepareUnsized += 1;
+    else change.addBytes += rungSizeBytes(height, durationMs);
+  }
+  for (const fileId of deleted) {
+    change.delete += 1;
+    change.freeBytes += (await ctx.db.get(fileId))?.sizeBytes ?? 0;
+  }
 }
 
 /**
@@ -159,21 +221,24 @@ export async function applyDraft(ctx: MutationCtx, profileId: Id<'playbackProfil
   const profile = await ctx.db.get(profileId);
   if (!profile) throw new ConvexError({ code: 'notFound' });
   const target = draftTarget(draft);
+  const shared = { target, keepOriginal: draft.keepOriginal, rungs: RUNG_HEIGHTS.filter((height) => draft.rungs.includes(height)) };
   if (draft.mode === 'devices') {
     await ctx.db.patch(profileId, {
+      ...shared,
       mode: 'devices',
       devices: draft.devices,
       maxHeightOverride: draft.maxHeightOverride,
-      target,
       deviceTableVersion: DEVICE_TABLE_VERSION,
-      keepOriginal: draft.keepOriginal,
     });
   } else {
     // The devices and the cap stay, for "Reset to devices".
-    await ctx.db.patch(profileId, { mode: 'custom', target, keepOriginal: draft.keepOriginal });
+    await ctx.db.patch(profileId, { ...shared, mode: 'custom' });
   }
   const targetChanged = !sameTarget(profile.target, target);
   if (targetChanged) await onTargetChanged(ctx, profileId);
+  const before = profile.rungs ?? [];
+  const rungsChanged = before.length !== shared.rungs.length || shared.rungs.some((height) => !before.includes(height));
+  if (rungsChanged) await ctx.scheduler.runAfter(0, internal.pipeline.ladder.rungsChanged, { playbackProfileId: profileId });
   return { targetChanged };
 }
 

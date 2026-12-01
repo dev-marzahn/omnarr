@@ -1,8 +1,18 @@
-import { languageName, type LanguageCode, type PlayResult, type PlaySubtitle } from '@omnarr/contracts';
+import {
+  heightClass,
+  languageName,
+  type LanguageCode,
+  type PlayableSources,
+  type PlayResult,
+  type PlaySource,
+  type PlaySourceFormat,
+  type PlaySubtitle,
+} from '@omnarr/contracts';
 import type { StreamTarget } from '@omnarr/contracts/stream';
 
 import type { Doc, Id } from '../_generated/dataModel';
 import type { QueryCtx } from '../_generated/server';
+import { live, pendingRungsOf, withJobs } from '../lib/renditions';
 import { durationSecondsOf, primaryFileOf } from '../library/primary';
 import { streamSigner } from '../stream/sign';
 import { unitWatch, watchStateOf } from './watch';
@@ -16,6 +26,28 @@ const labelOf = ({ language, forced, hearingImpaired }: TrackTraits): string =>
 
 const knownLanguage = (language: LanguageCode | 'und' | undefined): { language?: LanguageCode } =>
   language === undefined || language === 'und' || language === 'multi' ? {} : { language };
+
+type PlayableFiles = { files: [primary: Doc<'files'>, ...rungs: Doc<'files'>[]]; rungDue: boolean };
+
+type RungVersion = Extract<Doc<'fileVersions'>, { kind: 'rung' }>;
+
+const bitRateKbpsOf = ({ probe, sizeBytes }: Doc<'files'>): number | undefined =>
+  probe?.bitRateKbps ?? (probe?.durationMs ? Math.round((sizeBytes * 8) / probe.durationMs) : undefined);
+
+function sourceFormatOf(file: Doc<'files'>): PlaySourceFormat | null {
+  const { probe } = file;
+  const video = probe?.streams.find((stream) => stream.kind === 'video');
+  if (!probe || !video) return null;
+  const audio = probe.streams.find((stream) => stream.kind === 'audio');
+  const bitRateKbps = bitRateKbpsOf(file);
+  return {
+    container: probe.container,
+    heightClass: heightClass(video),
+    ...(bitRateKbps === undefined ? {} : { bitRateKbps }),
+    video: { codec: video.codec, ...(video.profile === undefined ? {} : { profile: video.profile }), bitDepth: video.bitDepth, hdr: video.hdr },
+    ...(audio && { audio: { codec: audio.codec, channels: audio.channels } }),
+  };
+}
 
 function subtitleTracksOf(file: Doc<'files'>, viewerId: string): SubtitleTrack[] {
   const embedded = (file.probe?.streams ?? []).flatMap((stream) =>
@@ -41,17 +73,52 @@ function subtitleTracksOf(file: Doc<'files'>, viewerId: string): SubtitleTrack[]
   return [...embedded, ...sidecars];
 }
 
+async function readyRungFilesOf(ctx: QueryCtx, unitId: Id<'units'>, primary: Doc<'files'>): Promise<Doc<'files'>[]> {
+  const versions = await ctx.db
+    .query('fileVersions')
+    .withIndex('by_unit', (q) => q.eq('unitId', unitId))
+    .collect();
+  const rungsTallestFirst = versions
+    .filter((version): version is RungVersion => version.kind === 'rung' && version.primaryFileId === primary._id)
+    .sort((a, b) => b.height - a.height);
+  const files = await Promise.all(rungsTallestFirst.map((version) => ctx.db.get(version.fileId)));
+  return files.filter((file): file is Doc<'files'> => file !== null && file.missingSince === undefined);
+}
+
+async function rungDueOf(ctx: QueryCtx, primaryFileId: Id<'files'>): Promise<boolean> {
+  return (await withJobs(ctx, await pendingRungsOf(ctx, primaryFileId).collect())).some(live);
+}
+
+async function playableFilesOf(ctx: QueryCtx, unitId: Id<'units'>): Promise<PlayableFiles | null> {
+  const primary = await primaryFileOf(ctx, unitId);
+  if (!primary) return null;
+  const [rungs, rungDue] = await Promise.all([readyRungFilesOf(ctx, unitId, primary), rungDueOf(ctx, primary._id)]);
+  return { files: [primary, ...rungs], rungDue };
+}
+
+export async function playableSourcesOf(ctx: QueryCtx, unitId: Id<'units'>): Promise<PlayableSources | null> {
+  const playable = await playableFilesOf(ctx, unitId);
+  return playable && { formats: playable.files.map(sourceFormatOf), rungDue: playable.rungDue };
+}
+
 export async function playInfo(ctx: QueryCtx, viewerId: string, unitId: Id<'units'>, now: number): Promise<PlayResult> {
-  const file = await primaryFileOf(ctx, unitId);
-  if (!file) return { error: 'notPlayable' };
+  const playable = await playableFilesOf(ctx, unitId);
+  if (!playable) return { error: 'notPlayable' };
+  const [primary] = playable.files;
   const signer = streamSigner(now);
   if (!signer) return { error: 'streamNotSetUp' };
   const { sign, expiresAt } = signer;
-  const [fileUrl, subtitles] = await Promise.all([
-    sign({ viewerId, path: file.path, kind: 'file' }),
-    Promise.all(subtitleTracksOf(file, viewerId).map(async ({ target, ...track }): Promise<PlaySubtitle> => ({ ...track, url: await sign(target) }))),
+  const [sources, subtitles] = await Promise.all([
+    Promise.all(
+      playable.files.map(async (file): Promise<PlaySource> => ({
+        fileId: file._id,
+        url: await sign({ viewerId, path: file.path, kind: 'file' }),
+        format: sourceFormatOf(file),
+      })),
+    ),
+    Promise.all(subtitleTracksOf(primary, viewerId).map(async ({ target, ...track }): Promise<PlaySubtitle> => ({ ...track, url: await sign(target) }))),
   ]);
-  const durationSeconds = durationSecondsOf(file);
+  const durationSeconds = durationSecondsOf(primary);
   const { watched, resumeSeconds } = unitWatch(await watchStateOf(ctx, viewerId, unitId), durationSeconds);
-  return { play: { fileUrl, subtitles, linksExpireInMs: expiresAt - now, durationSeconds, resumeSeconds, watched } };
+  return { play: { sources, rungDue: playable.rungDue, subtitles, linksExpireInMs: expiresAt - now, durationSeconds, resumeSeconds, watched } };
 }

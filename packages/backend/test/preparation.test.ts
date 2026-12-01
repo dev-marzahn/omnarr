@@ -119,7 +119,10 @@ describe('decide', () => {
   });
 
   test('a file that keeps its name is prepared under its own base name; "Keep the original" makes the disposition keep', async () => {
-    await admin.mutation(api.api.playback.update, { libraryId: libraries.series, draft: { mode: 'devices', devices: DEFAULT_DEVICES, keepOriginal: true } });
+    await admin.mutation(api.api.playback.update, {
+      libraryId: libraries.series,
+      draft: { mode: 'devices', devices: DEFAULT_DEVICES, keepOriginal: true, rungs: [] },
+    });
     const path = '/data/library/series/Old Show (2015)/Season 1/Old Show - S01E01 - Pilot.mkv';
     const { fileId } = await seedFile(t, { unitIds: [pilot], origin: 'scan', keepsName: true, release: null, path });
     const renditionId = (await runStart(fileId, 'manual'))!;
@@ -186,7 +189,7 @@ const LOOSE_TARGET: TargetFormat = {
   video: { ...DEFAULT_TARGET.video, codecs: ['h264', 'hevc'], maxBitDepth: { h264: 8, hevc: 10, av1: 8 } },
 };
 const setTarget = (target: TargetFormat, libraryId = libraries.series) =>
-  admin.mutation(api.api.playback.update, { libraryId, draft: { mode: 'custom', target, keepOriginal: false } });
+  admin.mutation(api.api.playback.update, { libraryId, draft: { mode: 'custom', target, keepOriginal: false, rungs: [] } });
 
 describe('recomputeFits and the claim order', () => {
   test('a new import’s remux is claimed before 142 profile-edit jobs; video jobs come after the no-video ones of their group; undoing the edit cancels them', async () => {
@@ -261,7 +264,7 @@ describe('recomputeFits and the claim order', () => {
     // A 720p cap: the import's Rendition is restarted for the new target, still in group 0.
     await admin.mutation(api.api.playback.update, {
       libraryId: libraries.series,
-      draft: { mode: 'devices', devices: DEFAULT_DEVICES, maxHeightOverride: 720, keepOriginal: false },
+      draft: { mode: 'devices', devices: DEFAULT_DEVICES, maxHeightOverride: 720, keepOriginal: false, rungs: [] },
     });
     await settle();
     const renditions = await renditionsOf(fileId);
@@ -346,7 +349,10 @@ describe('prepareAll', () => {
 
 /** Movies with "Keep the original" on, and a Bluray film. */
 async function seedFilm() {
-  await admin.mutation(api.api.playback.update, { libraryId: libraries.movies, draft: { mode: 'devices', devices: DEFAULT_DEVICES, keepOriginal: true } });
+  await admin.mutation(api.api.playback.update, {
+    libraryId: libraries.movies,
+    draft: { mode: 'devices', devices: DEFAULT_DEVICES, keepOriginal: true, rungs: [] },
+  });
   const filmWorkId = await t.run(async (ctx) => {
     const id = await ctx.db.insert('works', {
       libraryId: libraries.movies,
@@ -441,7 +447,7 @@ describe('results.prepared', () => {
     expect(await stateOf(film)).toBe('ready');
     await admin.mutation(api.api.playback.update, {
       libraryId: libraries.movies,
-      draft: { mode: 'devices', devices: DEFAULT_DEVICES, maxHeightOverride: 720, keepOriginal: true },
+      draft: { mode: 'devices', devices: DEFAULT_DEVICES, maxHeightOverride: 720, keepOriginal: true, rungs: [] },
     });
     await settle();
     const again = (await all('renditions')).filter((rendition) => rendition.state === 'pending');
@@ -661,8 +667,44 @@ describe('a kept original that fits is restored', () => {
     expect(await stateOf(pilot)).toBe('ready');
   });
 
+  test('a restored original queues its Rungs from its library path once it is the Primary', async () => {
+    const { originalId } = await seedKeptOriginal();
+    await admin.mutation(api.api.playback.update, {
+      libraryId: libraries.series,
+      draft: { mode: 'custom', target: MKV_TARGET, keepOriginal: false, rungs: [720] },
+    });
+    await settle();
+    const [job] = await w.claim();
+    const restoredPath = `${SEASON_1}/Show (2019) - S01E02 - Pilot [AMZN][WEBDL-1080p][AAC 2.0][h264]-GRP.mkv`;
+    await w.complete(job!, {
+      class: 'prepare',
+      noChange: false,
+      restored: true,
+      outputPath: restoredPath,
+      sizeBytes: 1_500_000_000,
+      inode: '2049:100',
+      probe: MKV_PROBE,
+      encoder: 'copy',
+      steps: [],
+      sidecars: [],
+      droppedTracks: [],
+      sourceRemoved: true,
+    });
+    const rungSources = async () =>
+      (await all('jobs')).flatMap((j) =>
+        j.payload?.class === 'rung' && !j.cancelRequested ? [[j.payload.sourceFileId, j.payload.sourcePath, j.payload.height]] : [],
+      );
+    expect(await rungSources()).toEqual([]);
+
+    await w.publishAll();
+    expect(await rungSources()).toEqual([[originalId, restoredPath, 720]]);
+  });
+
   test('re-preparing from a kept original that does not fit: the worker replaces the old primary, so no deleteLibraryFiles job', async () => {
-    await admin.mutation(api.api.playback.update, { libraryId: libraries.series, draft: { mode: 'devices', devices: DEFAULT_DEVICES, keepOriginal: true } });
+    await admin.mutation(api.api.playback.update, {
+      libraryId: libraries.series,
+      draft: { mode: 'devices', devices: DEFAULT_DEVICES, keepOriginal: true, rungs: [] },
+    });
     const { originalId, primaryId } = await seedKeptOriginal(WEBDL_PROBE);
     // The primary fits, so this one is "Prepare now".
     await runStart(originalId, 'manual');
@@ -680,7 +722,10 @@ describe('a kept original that fits is restored', () => {
   });
 
   test('a primary that moved after the job was queued is not the one the worker replaced: its file and sidecars are deleted by a deleteLibraryFiles job', async () => {
-    await admin.mutation(api.api.playback.update, { libraryId: libraries.series, draft: { mode: 'devices', devices: DEFAULT_DEVICES, keepOriginal: true } });
+    await admin.mutation(api.api.playback.update, {
+      libraryId: libraries.series,
+      draft: { mode: 'devices', devices: DEFAULT_DEVICES, keepOriginal: true, rungs: [] },
+    });
     const { originalId, primaryId } = await seedKeptOriginal(WEBDL_PROBE);
     await runStart(originalId, 'manual');
     const [job] = await w.claim();
@@ -768,7 +813,10 @@ describe('a primary the tracked-file check found gone is never retired', () => {
   });
 
   test('a kept original’s job never names a missing primary as the file it replaces, and leaves it be', async () => {
-    await admin.mutation(api.api.playback.update, { libraryId: libraries.series, draft: { mode: 'devices', devices: DEFAULT_DEVICES, keepOriginal: true } });
+    await admin.mutation(api.api.playback.update, {
+      libraryId: libraries.series,
+      draft: { mode: 'devices', devices: DEFAULT_DEVICES, keepOriginal: true, rungs: [] },
+    });
     const { originalId, primaryId } = await seedKeptOriginal(WEBDL_PROBE);
     await missing(primaryId);
     await runStart(originalId, 'manual');

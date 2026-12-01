@@ -62,7 +62,7 @@ omnarr supports a public URL only behind your own HTTPS reverse proxy. The platf
 6. Jellyfin's remote access stays on. To reach Jellyfin from outside, give it its own proxy route and set `OMNARR_JELLYFIN_URL`. Add that route only after first run shows "Setup complete": until then Jellyfin's own start-up wizard is open.
 7. The web Player plays from the stream service. Give it its own proxy route to the stream port, pass the `Range` header through, and don't buffer or cache its answers. Allow it a read timeout of 30 minutes: the first request for a subtitle inside a large file waits while the service extracts it, which can take minutes, and a shorter timeout, such as nginx's default of 60 seconds, ends it with a 504.
 
-**The stream service** serves a library file, or a subtitle as WebVTT, only for a signed link the backend hands a signed-in viewer. A link lasts 6 hours and reaches nothing outside `library/` in the media folder. The service mounts the media folder read-only, runs as `PUID:PGID`, and holds only its signing key, which `setup` creates on the first `up` that has it.
+**The stream service** serves a library file or one of its smaller versions for slow connections and old devices, or a subtitle as WebVTT, only for a signed link the backend hands a signed-in viewer. A link lasts 6 hours and reaches nothing outside `library/` and `ladder/` in the media folder. The service mounts the media folder read-only, runs as `PUID:PGID`, and holds only its signing key, which `setup` creates on the first `up` that has it.
 
 Without a web URL, omnarr accepts sign-in from any address on the web port, which is right for a LAN.
 

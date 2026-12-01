@@ -1,10 +1,10 @@
 // The ffmpeg argument sets for extraction and the transcode: pure, so each
 // case is the exact argument list. Comparisons are written by
 // hand, as `compare` would give them.
-import type { AudioStream, Comparison, ProbeSummary, SubtitleStream, TargetFormat, VideoStream } from '@omnarr/contracts';
+import { type AudioStream, type Comparison, compare, type ProbeSummary, type SubtitleStream, type TargetFormat, type VideoStream } from '@omnarr/contracts';
 import { describe, expect, test } from 'vite-plus/test';
 
-import { mainArgs, outputContainer, subtitleArgs, videoEncoder } from '../src/media/ffmpegArgs.ts';
+import { encodeRateUnder, mainArgs, SHORTEST_CLIP_ASSUMED_MS, outputContainer, rungArgs, subtitleArgs, videoEncoder } from '../src/media/ffmpegArgs.ts';
 
 const SRC = '/data/library/series/Show (2021)/Season 01/Show (2021) - S01E01.mkv';
 const OUT_MP4 = '/data/staging/job1/out.mp4';
@@ -214,10 +214,30 @@ describe('mainArgs', () => {
     expect(args).toEqual([...HEAD, ...META, '-map', '0:0', '-c:v', 'libsvtav1', '-preset', '8', '-crf', '32', '-pix_fmt', 'yuv420p10le', '-sn', ...MP4]);
   });
 
-  test('a bit-rate cap: -maxrate and twice the cap as -bufsize', () => {
+  test('a bit-rate cap: -maxrate under the cap by the buffer a 22-minute encode may overshoot, and two seconds of it as -bufsize', () => {
     const target: TargetFormat = { ...DEFAULT_TARGET, video: { ...DEFAULT_TARGET.video, maxBitrateKbps: 8000 } };
     const args = mainArgs(SRC, plan([transcodeVideo('bitrate', 'h264', 'h264')]), target, { output: OUT_MP4, sourceProbe: probeOf('matroska', h264()) });
-    expect(args).toEqual([...HEAD, ...META, '-map', '0:0', ...X264, ...BT709, '-maxrate', '8000k', '-bufsize', '16000k', '-sn', ...MP4]);
+    expect(args).toEqual([...HEAD, ...META, '-map', '0:0', ...X264, ...BT709, '-maxrate', '7987k', '-bufsize', '15974k', '-sn', ...MP4]);
+  });
+
+  test.each([1_000, 10_000, 120_000, 1_320_000, 7_200_000])(
+    'a %i ms Primary encoded under an 8000 kbps cap that overshoots -maxrate by a whole VBV buffer still fits the target',
+    (durationMs) => {
+      const target: TargetFormat = { ...DEFAULT_TARGET, video: { ...DEFAULT_TARGET.video, maxBitrateKbps: 8000 } };
+      const { maxrateKbps, bufsizeKbps } = encodeRateUnder(8000, durationMs);
+      const worstKbps = Math.ceil(maxrateKbps + bufsizeKbps / (durationMs / 1000));
+      const output: ProbeSummary = { container: 'mp4', durationMs, streams: [h264({ bitRateKbps: worstKbps })] };
+      expect(compare(output, target).fits).toBe(true);
+    },
+  );
+
+  test('a source of unknown duration is capped as a 10 s clip, so its worst overshoot still fits a target any longer output is measured against', () => {
+    const target: TargetFormat = { ...DEFAULT_TARGET, video: { ...DEFAULT_TARGET.video, maxBitrateKbps: 8000 } };
+    const rate = encodeRateUnder(8000, undefined);
+    expect(rate).toEqual(encodeRateUnder(8000, SHORTEST_CLIP_ASSUMED_MS));
+    const worstKbps = Math.ceil(rate.maxrateKbps + rate.bufsizeKbps / (SHORTEST_CLIP_ASSUMED_MS / 1000));
+    const output: ProbeSummary = { container: 'mp4', durationMs: SHORTEST_CLIP_ASSUMED_MS, streams: [h264({ bitRateKbps: worstKbps })] };
+    expect(compare(output, target).fits).toBe(true);
   });
 
   test('filters in order: deinterlace, HDR to SDR, the resolution cap, then the text burn-in', () => {
@@ -431,5 +451,77 @@ describe('subtitleArgs', () => {
       'copy',
       '/data/staging/job1/subs/burn.mkv',
     ]);
+  });
+});
+
+describe('rungArgs', () => {
+  const OUT = '/data/staging/job1/rung.mp4';
+  const FIT_720 = "scale='min(iw,1280)':'min(ih,720)':force_original_aspect_ratio=decrease:force_divisible_by=2";
+  const RUNG_AUDIO = ['-c:a', 'aac', '-ac', '2', '-b:a', '160k', '-disposition:a:0', 'default'];
+  const TAIL = ['-movflags', '+faststart', '-f', 'mp4', OUT];
+
+  test('a 1080p SDR Primary to 720p: scaled into the 720p frame with an even width, the first audio track as AAC stereo, text subtitles kept as mov_text', () => {
+    const source = probeOf(
+      'mp4',
+      h264(),
+      audio(1, 'eac3', 6),
+      audio(2, 'aac', 2, { default: true }),
+      subtitle(3, 'subrip'),
+      subtitle(4, 'hdmv_pgs_subtitle'),
+      subtitle(5, 'ass'),
+    );
+    expect(rungArgs(SRC, source, 720, OUT)).toEqual([
+      ...HEAD,
+      ...META,
+      '-map', '0:0', '-vf', FIT_720, ...X264, ...BT709, '-maxrate', '2995k', '-bufsize', '5990k',
+      '-map', '0:1', ...RUNG_AUDIO,
+      '-map', '0:3', '-map', '0:5', '-c:s', 'mov_text',
+      ...TAIL,
+    ]); // prettier-ignore
+  });
+
+  test('an HDR10 2.39:1 Primary to 720p: tone-mapped to SDR, then scaled by its width', () => {
+    const source = probeOf('matroska', hevcHdr10({ width: 3840, height: 1600 }), audio(1, 'truehd', 8));
+    expect(rungArgs(SRC, source, 720, OUT)).toEqual([
+      ...HEAD,
+      ...META,
+      '-map', '0:0', '-vf', `${TONEMAP},${FIT_720}`, ...X264, ...BT709, '-maxrate', '2995k', '-bufsize', '5990k',
+      '-map', '0:1', ...RUNG_AUDIO,
+      '-sn',
+      ...TAIL,
+    ]); // prettier-ignore
+  });
+
+  test('a 1920×800 HDR Primary to 1080p: already inside the frame, so only tone-mapped', () => {
+    const source = probeOf('matroska', hevcHdr10({ width: 1920, height: 800 }), audio(1, 'eac3', 6));
+    expect(rungArgs(SRC, source, 1080, OUT)).toEqual([
+      ...HEAD,
+      ...META,
+      '-map', '0:0', '-vf', TONEMAP, ...X264, ...BT709, '-maxrate', '5990k', '-bufsize', '11980k',
+      '-map', '0:1', ...RUNG_AUDIO,
+      '-sn',
+      ...TAIL,
+    ]); // prettier-ignore
+  });
+
+  test('an interlaced PAL Primary to 480p: deinterlaced and scaled, its BT.601 tags kept; no audio gives -an', () => {
+    const source = probeOf(
+      'mpegts',
+      h264({ width: 720, height: 576, interlaced: true, colorPrimaries: 'bt470bg', colorTransfer: 'bt709', colorSpace: 'bt470bg' }),
+    );
+    expect(rungArgs(SRC, source, 480, OUT)).toEqual([
+      ...HEAD,
+      ...META,
+      '-map', '0:0', '-vf', "bwdif=mode=send_frame,scale='min(iw,853)':'min(ih,480)':force_original_aspect_ratio=decrease:force_divisible_by=2",
+      ...X264, '-color_primaries', 'bt470bg', '-color_trc', 'bt709', '-colorspace', 'bt470bg', '-maxrate', '1198k', '-bufsize', '2396k',
+      '-an',
+      '-sn',
+      ...TAIL,
+    ]); // prettier-ignore
+  });
+
+  test('refuses a relative source and a source without video', () => {
+    expect(() => rungArgs('in.mkv', probeOf('matroska', h264()), 720, OUT)).toThrow(/absolute/);
+    expect(() => rungArgs(SRC, probeOf('matroska', audio(0, 'aac', 2)), 720, OUT)).toThrow(/no video/);
   });
 });

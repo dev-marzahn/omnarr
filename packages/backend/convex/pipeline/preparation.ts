@@ -20,50 +20,28 @@ import { v } from 'convex/values';
 import { internal } from '../_generated/api';
 import type { Doc, Id } from '../_generated/dataModel';
 import { internalMutation, type MutationCtx, type QueryCtx } from '../_generated/server';
-import { cancelJob, enqueueJob, enqueueWith } from '../jobs/queue';
+import { enqueueJob, enqueueWith } from '../jobs/queue';
 import { isMissing, recomputeUnits } from '../lib/derivedState';
 import { appendEvent } from '../lib/events';
 import { raiseIssue, resolveIssuesForUnit } from '../lib/issues';
+import { cancelRendition, live, pendingPreparationsOf, pendingRenditionsOf, withJobs } from '../lib/renditions';
 import { transition } from '../lib/stateMachine';
 import { baseNameOf, folderOf, namedUnits, namingContextOf, unitsOfFile, unitsRetitled, workFolderPathOf } from '../library/naming';
 import { sameTarget } from '../playback/profiles';
 import { targetOf } from '../playback/target';
+import { contextOf, twinIn } from './fileContext';
+import { releaseRungsOfOtherPrimaries, syncRungs, syncRungsOfUnits } from './ladder';
 import { publishKey } from './steps';
 
 /** Pages of `recomputeFits` and `prepareAll`. */
 const PAGE = 100;
-
-type FileContext = { file: Doc<'files'>; units: Doc<'units'>[]; work: Doc<'works'>; library: Doc<'libraries'>; profile: Doc<'playbackProfiles'> };
-
-/** A file with its Units in part order, their Work, library and playback profile; null once any is gone. */
-async function contextOf(ctx: QueryCtx, fileId: Id<'files'>): Promise<FileContext | null> {
-  const file = await ctx.db.get(fileId);
-  if (!file) return null;
-  const units = await unitsOfFile(ctx, fileId);
-  const work = units[0] ? await ctx.db.get(units[0].workId) : null;
-  const library = work ? await ctx.db.get(work.libraryId) : null;
-  const profile = library ? await ctx.db.get(library.playbackProfileId) : null;
-  if (!work || !library || !profile) return null;
-  return { file, units, work, library, profile };
-}
 
 const ids = (units: Doc<'units'>[]) => units.map((unit) => unit._id);
 
 /** An upgrade import's file waiting for its preparation, under `staging/held/<jobId>/`. */
 export const isHeld = (path: string): boolean => path.startsWith('/data/staging/held/');
 
-/**
- * `/data/library/<series|movies>/…` → `/data/originals/<series|movies>/…`
- *: the same path under the Work folder, in the originals tree
- * beside the library roots. A path outside the library root keeps its folder.
- */
-export function originalsTwin(library: Pick<Doc<'libraries'>, 'rootPath' | 'kind'>, folder: string): string {
-  const root = library.rootPath.replace(/\/+$/, '');
-  const data = folderOf(folderOf(root));
-  const originals = `${data}/originals/${library.kind}`;
-  if (folder === root || folder.startsWith(`${root}/`)) return `${originals}${folder.slice(root.length)}`;
-  return folder;
-}
+export const originalsTwin = (library: Pick<Doc<'libraries'>, 'rootPath' | 'kind'>, folder: string): string => twinIn('originals', library, folder);
 
 /** The library twin of a folder under the originals tree: where a kept original's prepared copy goes. */
 function libraryTwin(library: Pick<Doc<'libraries'>, 'rootPath' | 'kind'>, folder: string): string {
@@ -100,36 +78,17 @@ export async function decide(ctx: MutationCtx, sourceFileId: Id<'files'>): Promi
   const comparison = compare(context.file.probe, await targetOf(ctx, context.library._id));
   await writeFits(ctx, sourceFileId, comparison.fits);
   await recomputeUnits(ctx, ids(context.units));
-  if (!comparison.fits && context.file.origin !== 'scan') await start(ctx, sourceFileId, 'import');
+  const needsPreparing = !comparison.fits && context.file.origin !== 'scan';
+  if (needsPreparing) await start(ctx, sourceFileId, 'import');
+  else await syncRungs(ctx, sourceFileId, 'import');
 }
 
-/** The file's `pending` Renditions with their jobs. */
 async function pendingRenditions(ctx: QueryCtx, fileId: Id<'files'>): Promise<{ rendition: Doc<'renditions'>; job: Doc<'jobs'> | null }[]> {
-  const renditions = await ctx.db
-    .query('renditions')
-    .withIndex('by_source_file', (q) => q.eq('sourceFileId', fileId))
-    .filter((q) => q.eq(q.field('state'), 'pending'))
-    .collect();
-  return await Promise.all(renditions.map(async (rendition) => ({ rendition, job: await ctx.db.get(rendition.jobId) })));
+  return await withJobs(ctx, await pendingPreparationsOf(ctx, fileId).collect());
 }
-
-/** A pending Rendition whose job still runs as planned: not one already asked to stop. */
-const live = ({ job }: { job: Doc<'jobs'> | null }) => job !== null && !job.cancelRequested;
 
 /** The target a pending Rendition's job prepares for, from its payload. */
-const targetOfJob = (job: Doc<'jobs'> | null): TargetFormat | undefined => (job?.payload?.class === 'prepare' ? job.payload.target : undefined);
-
-/**
- * Cancels a Rendition through its job: a queued or waiting job ends
- * now, and `applyEnd` moves the Rendition to `cancelled`; a leased one is
- * asked to stop, and its Rendition follows when the worker ends it.
- */
-async function cancelRendition(ctx: MutationCtx, rendition: Doc<'renditions'>): Promise<void> {
-  const ended = await cancelJob(ctx, rendition.jobId);
-  // A job already gone (or never there) leaves nothing to end the Rendition.
-  if (!ended && (await ctx.db.get(rendition._id))?.state === 'pending')
-    await transition(ctx, 'rendition', rendition._id, 'cancelled', { kind: 'cancelled', message: 'Preparation cancelled.' });
-}
+const targetOfJob = (job: Doc<'jobs'>): TargetFormat | undefined => (job.payload?.class === 'prepare' ? job.payload.target : undefined);
 
 /** `group × 2 + (video ? 1 : 0)`: within a group, files with no video step first. */
 export const priorityOf = (reason: RenditionReason, steps: readonly string[]): number =>
@@ -310,7 +269,7 @@ export async function cancelForUnit(ctx: MutationCtx, unitId: Id<'units'>): Prom
     .collect();
   let cancelled = 0;
   for (const { fileId } of links)
-    for (const { rendition } of await pendingRenditions(ctx, fileId)) {
+    for (const rendition of await pendingRenditionsOf(ctx, fileId).collect()) {
       await cancelRendition(ctx, rendition);
       cancelled += 1;
     }
@@ -427,7 +386,7 @@ export async function retireOldVersions(ctx: MutationCtx, unitId: Id<'units'>, f
       await unitsRetitled(ctx, others);
       continue;
     }
-    for (const { rendition } of await pendingRenditions(ctx, old._id)) await cancelRendition(ctx, rendition);
+    for (const rendition of await pendingRenditionsOf(ctx, old._id).collect()) await cancelRendition(ctx, rendition);
     await enqueueJob(ctx, {
       payload: {
         class: 'maintenance',
@@ -440,6 +399,7 @@ export async function retireOldVersions(ctx: MutationCtx, unitId: Id<'units'>, f
     });
     await ctx.db.delete(old._id);
   }
+  await releaseRungsOfOtherPrimaries(ctx, unitId, fileId, work.libraryId);
 }
 
 /**
@@ -467,7 +427,9 @@ export async function prepared(ctx: MutationCtx, job: Doc<'jobs'>, result: Extra
   if (result.noChange) {
     await writeFits(ctx, payload.sourceFileId, true);
     await done('The file already fits: nothing to prepare.');
-    if (context) await recomputeUnits(ctx, ids(context.units));
+    if (!context) return;
+    await recomputeUnits(ctx, ids(context.units));
+    if (rendition) await syncRungsOfUnits(ctx, ids(context.units), rendition.reason);
     return;
   }
   if (!context) return await done('Prepared.');
@@ -557,7 +519,7 @@ export async function prepared(ctx: MutationCtx, job: Doc<'jobs'>, result: Extra
   } else if (result.sourceRemoved) {
     // `replace`: only the library's path went; a torrent's seeding copy belongs to the download client.
     await removeVersions(ctx, source._id, true);
-    for (const { rendition: other } of await pendingRenditions(ctx, source._id)) await cancelRendition(ctx, other);
+    for (const other of await pendingRenditionsOf(ctx, source._id).collect()) await cancelRendition(ctx, other);
   }
 
   if (!result.restored)
@@ -621,6 +583,7 @@ async function heldEnded(
     });
   await removeVersions(ctx, source._id, true);
   await recomputeUnits(ctx, ids(units));
+  if (outcome === 'failed') await syncRungsOfUnits(ctx, ids(units), rendition.reason);
 }
 
 /**
@@ -658,4 +621,5 @@ export async function prepareEnded(
   const code: FailureCode = failureCode === 'pipelineError' ? 'pipelineError' : 'transcodeFailed';
   for (const unit of units) await raiseIssue(ctx, { code, unitId: unit._id, jobId: job._id, ...(lastError ? { detail: lastError } : {}) });
   await recomputeUnits(ctx, ids(units));
+  await syncRungsOfUnits(ctx, ids(units), rendition.reason);
 }

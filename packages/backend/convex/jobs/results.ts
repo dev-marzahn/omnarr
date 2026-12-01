@@ -28,6 +28,7 @@ import { transition, unitsOfGrab } from '../lib/stateMachine';
 import { checked, enqueueFileCheck, resolveFileMissingOnceAFileOfItPlays } from '../library/missingFiles';
 import { moved, renamed } from '../library/naming';
 import { metadataPool } from '../metadata/pool';
+import { rungEnded, rungMade, syncRungs } from '../pipeline/ladder';
 import { prepared, prepareEnded, retireOldVersions } from '../pipeline/preparation';
 import { targetOf } from '../playback/target';
 import { enqueueJob } from './queue';
@@ -381,6 +382,7 @@ async function retireNeverPlayed(ctx: MutationCtx, unitId: Id<'units'>, fileId: 
 export async function published(ctx: MutationCtx, job: Doc<'jobs'>, result: ResultOf<'publish'>): Promise<void> {
   if (job.payload?.class !== 'publish') return;
   const units: Id<'units'>[] = [];
+  const newPrimaries = new Set<Id<'files'>>();
   for (const publicationId of job.payload.publicationIds) {
     const publication = await ctx.db.get(publicationId);
     if (publication?.state !== 'pending') continue;
@@ -389,6 +391,7 @@ export async function published(ctx: MutationCtx, job: Doc<'jobs'>, result: Resu
       await ctx.db.patch(version._id, { kind: 'primary' });
       // An upgrade's file replaces the release before it, with any kept original of it.
       await retireOldVersions(ctx, publication.unitId, version.fileId);
+      newPrimaries.add(version.fileId);
     }
     units.push(publication.unitId);
     const reading = result.readings?.[publicationId];
@@ -422,6 +425,7 @@ export async function published(ctx: MutationCtx, job: Doc<'jobs'>, result: Resu
     if (version?.kind === 'primary' || version?.kind === 'staged') await resolveFileMissingOnceAFileOfItPlays(ctx, publication.unitId, version.fileId);
     await resolveIssuesForUnit(ctx, publication.unitId, job.grabId ? ['jellyfinMisread'] : ['jellyfinUnavailable', 'jellyfinMisread']);
   }
+  for (const fileId of newPrimaries) await syncRungs(ctx, fileId, 'import');
   await recomputeUnits(ctx, units);
 }
 
@@ -462,7 +466,7 @@ export async function maintenance(ctx: MutationCtx, job: Doc<'jobs'>, result: Re
       if (result.action === 'scanLibrary') await scanRead(ctx, job.payload.scanRunId, result);
       return;
     case 'checkLibraryFiles':
-      if (result.action === 'checkLibraryFiles') await checked(ctx, job.payload, result);
+      if (result.action === 'checkLibraryFiles') await checked(ctx, job.payload, job._creationTime, result);
       return;
   }
 }
@@ -481,6 +485,7 @@ export async function applyResult(ctx: MutationCtx, job: Doc<'jobs'>, result: Jo
   if (result.class === 'download.submit') await downloadSubmitted(ctx, job, result);
   else if (result.class === 'import') await imported(ctx, job, result);
   else if (result.class === 'prepare') await prepared(ctx, job, result);
+  else if (result.class === 'rung') await rungMade(ctx, job, result);
   else if (result.class === 'publish') await published(ctx, job, result);
   else if (result.class === 'maintenance') await maintenance(ctx, job, result);
   else if (result.class === 'indexer') await indexerAnswered(ctx, job, result);
@@ -575,6 +580,8 @@ export async function applyEnd(
       });
   } else if (payload?.class === 'prepare') {
     await prepareEnded(ctx, job, outcome, failureCode, detail);
+  } else if (payload?.class === 'rung') {
+    await rungEnded(ctx, job, outcome, failureCode, detail);
   } else if (payload?.class === 'maintenance' && payload.action === 'scanLibrary') {
     const run = await ctx.db.get(payload.scanRunId);
     if (run?.state === 'reading') await ctx.db.patch(run._id, { state: outcome, finishedAt: Date.now() });

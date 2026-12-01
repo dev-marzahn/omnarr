@@ -4,7 +4,6 @@ import { api } from '@omnarr/backend/api';
 import { episodeCode, neighbours, runtime } from '~/lib/player';
 import { routeId } from '~/lib/routeId';
 import { shortDate } from '~/lib/viewerDates';
-import { isPlayable } from '~/lib/viewerStates';
 
 definePageMeta({ layout: 'player' });
 
@@ -29,7 +28,6 @@ const facts = computed(() =>
       ].filter((part) => part !== undefined)
     : [],
 );
-const playable = computed(() => loaded.value !== undefined && isPlayable(loaded.value.state));
 const title = computed(() => loaded.value?.title ?? `Episode ${loaded.value?.episode ?? ''}`);
 const shortLink = (episode?: number) => `Episode ${episode ?? ''}`;
 const longLink = (episode?: number, name?: string) => (name ? `E${episode ?? ''} · ${name}` : shortLink(episode));
@@ -67,15 +65,15 @@ const longLink = (episode?: number, name?: string) => (name ? `E${episode ?? ''}
             kind="still"
             size="fill"
             class="sm:w-80"
-            :class="!(playable && unit.stillUrl) && 'opacity-60 grayscale'"
+            :class="!(unit.playable && unit.stillUrl) && 'opacity-60 grayscale'"
           />
           <div class="min-w-0 flex-1 space-y-2">
             <p class="text-sm text-muted">{{ kicker }}</p>
             <h1 class="text-xl font-bold leading-tight text-highlighted sm:text-2xl">{{ title }}</h1>
             <p v-if="facts.length > 0" class="text-sm text-muted tabular-nums">{{ facts.join(' · ') }}</p>
             <p v-if="unit.overview" class="max-w-2xl text-sm">{{ unit.overview }}</p>
-            <template v-if="playable">
-              <PlayerPlayButtons :unit-id="unit.unitId" :watch="unit.watch" :duration-seconds="unit.durationSeconds" />
+            <template v-if="unit.playable">
+              <PlayerPlayButtons :unit-id="unit.unitId" :watch="unit.watch" :duration-seconds="unit.durationSeconds" :playable="unit.playable" />
               <PlayerWatchedToggle :unit-id="unit.unitId" :watched="unit.watch.watched" />
             </template>
             <PlayerWaitBlock v-else :state="unit.state" :kind="unit.work.kind" />
