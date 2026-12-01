@@ -117,13 +117,14 @@ function commitSlide() {
 }
 
 const overlay = computed(() => isOverlay(player.value.screen));
+const buffering = computed(() => player.value.screen !== 'loading' && player.value.buffering && !overlay.value);
 const roundButton = 'grid place-items-center rounded-full bg-black/45 text-white backdrop-blur-sm transition hover:bg-black/60';
 </script>
 
 <template>
   <div
     ref="root"
-    class="dark fixed inset-0 overflow-hidden bg-black text-white"
+    class="dark fixed inset-0 overflow-hidden bg-black text-white [--centre-button:4rem]"
     :class="controlsShown || overlay ? '' : 'cursor-none'"
     @pointermove="reveal"
     @pointerdown="end.touched()"
@@ -157,13 +158,24 @@ const roundButton = 'grid place-items-center rounded-full bg-black/45 text-white
       {{ player.subtitleLine }}
     </p>
 
-    <div v-if="player.screen === 'loading' || (player.buffering && !overlay)" class="pointer-events-none absolute inset-0 grid place-items-center">
-      <div class="flex flex-col items-center gap-3">
-        <UIcon name="i-lucide-loader-circle" class="size-10 animate-spin" />
-        <p v-if="player.screen === 'loading'" class="text-sm">{{ title }}</p>
-        <p v-else class="text-sm">Buffering…</p>
-      </div>
+    <div
+      v-if="player.screen === 'loading'"
+      class="pointer-events-none absolute inset-x-0 top-1/2 flex -translate-y-1/2 flex-col items-center gap-3 px-6 text-center"
+    >
+      <UIcon name="i-lucide-loader-circle" class="size-10 animate-spin" />
+      <p class="max-w-full text-sm text-balance break-words">{{ title }}</p>
     </div>
+    <div
+      v-else-if="buffering"
+      class="pointer-events-none absolute inset-x-0 top-[calc(50%+var(--centre-button)/2+1rem)] flex justify-center px-6 [@media(max-height:30rem)]:top-[calc(50%-var(--centre-button)/2-1rem)] [@media(max-height:30rem)]:-translate-y-full"
+      aria-hidden="true"
+    >
+      <p class="flex items-center gap-2 rounded-full bg-black/45 px-3 py-1.5 text-sm backdrop-blur-sm">
+        <UIcon name="i-lucide-loader-circle" class="size-4 animate-spin" />
+        Buffering…
+      </p>
+    </div>
+    <p class="sr-only" role="status">{{ buffering ? 'Buffering…' : '' }}</p>
 
     <PlayerEndScreen
       v-if="endScreen"
@@ -236,7 +248,7 @@ const roundButton = 'grid place-items-center rounded-full bg-black/45 text-white
             <button type="button" :class="[roundButton, 'size-12']" aria-label="Back 10 seconds" @click="seekBy(-SEEK_STEP_SECONDS)">
               <UIcon name="i-lucide-rotate-ccw" class="size-6" />
             </button>
-            <button type="button" :class="[roundButton, 'size-16']" :aria-label="player.paused ? 'Play' : 'Pause'" @click="player.togglePlay()">
+            <button type="button" :class="[roundButton, 'size-(--centre-button)']" :aria-label="player.paused ? 'Play' : 'Pause'" @click="player.togglePlay()">
               <UIcon :name="player.paused ? 'i-lucide-play' : 'i-lucide-pause'" class="size-8" />
             </button>
             <button type="button" :class="[roundButton, 'size-12']" aria-label="Forward 10 seconds" @click="seekBy(SEEK_STEP_SECONDS)">
@@ -246,7 +258,7 @@ const roundButton = 'grid place-items-center rounded-full bg-black/45 text-white
           <button
             v-if="player.paused"
             type="button"
-            :class="[roundButton, 'pointer-events-auto absolute left-1/2 top-1/2 hidden size-16 -translate-x-1/2 -translate-y-1/2 sm:grid']"
+            :class="[roundButton, 'pointer-events-auto absolute left-1/2 top-1/2 hidden size-(--centre-button) -translate-x-1/2 -translate-y-1/2 sm:grid']"
             aria-label="Play"
             @click="player.togglePlay()"
           >
