@@ -6,7 +6,7 @@ import type { PlayerUnitRow } from '@omnarr/contracts';
 import { clock, CONTROLS_HIDE_MS, SEEK_STEP_SECONDS } from '~/lib/player';
 import { decodesHere } from '~/lib/playerDevice';
 import { heightMenu } from '~/lib/playerHeights';
-import { isOverlay } from '~/lib/playerSession';
+import { frameToHold, isOverlay, switchScreen } from '~/lib/playerSession';
 import { playOn, upcoming } from '~/lib/playOn';
 
 const props = defineProps<{ unitId: Id<'units'>; startAt: number; title: string; context: string; workTitle: string }>();
@@ -49,9 +49,31 @@ let hideTimer: ReturnType<typeof setTimeout> | undefined;
 function reveal() {
   controlsShown.value = true;
   clearTimeout(hideTimer);
-  if (!player.value.paused && !player.value.buffering) hideTimer = setTimeout(() => (controlsShown.value = false), CONTROLS_HIDE_MS);
+  const { paused, buffering, heightSwitch } = player.value;
+  if (!paused && !buffering && !heightSwitch) hideTimer = setTimeout(() => (controlsShown.value = false), CONTROLS_HIDE_MS);
 }
-watch(() => [player.value.paused, player.value.buffering], reveal);
+watch(() => [player.value.paused, player.value.buffering, player.value.heightSwitch], reveal);
+
+const heldFrame = ref<HTMLCanvasElement | null>(null);
+const holding = ref(false);
+
+function holdFrame(): boolean {
+  const from = video.value;
+  const canvas = heldFrame.value;
+  if (!from || !canvas || !frameToHold(from.readyState)) return false;
+  canvas.width = from.videoWidth;
+  canvas.height = from.videoHeight;
+  canvas.getContext('2d')?.drawImage(from, 0, 0);
+  return true;
+}
+watch(
+  () => player.value.heightSwitch !== undefined,
+  (switching) => (holding.value = switching && holdFrame()),
+);
+
+const switchShown = computed(() => player.value.heightSwitch && switchScreen(player.value.heightSwitch, holding.value));
+const switchLine = computed(() => (switchShown.value?.shows === 'heldFrame' ? switchShown.value.line : undefined));
+const loadingShown = computed(() => player.value.screen === 'loading' || switchShown.value?.shows === 'loading');
 
 function onPicture(event: PointerEvent) {
   if (event.pointerType === 'touch') {
@@ -117,7 +139,7 @@ function commitSlide() {
 }
 
 const overlay = computed(() => isOverlay(player.value.screen));
-const buffering = computed(() => player.value.screen !== 'loading' && player.value.buffering && !overlay.value);
+const buffering = computed(() => !loadingShown.value && !switchLine.value && player.value.buffering && !overlay.value);
 const roundButton = 'grid place-items-center rounded-full bg-black/45 text-white backdrop-blur-sm transition hover:bg-black/60';
 </script>
 
@@ -147,6 +169,8 @@ const roundButton = 'grid place-items-center rounded-full bg-black/45 text-white
         :label="player.playback.subtitle.label"
       />
     </video>
+    <canvas v-show="holding" ref="heldFrame" class="absolute inset-0 size-full object-contain" />
+    <div v-if="switchLine" class="absolute inset-0 bg-black/50" />
 
     <div v-if="!overlay" class="absolute inset-0" @pointerup="onPicture" />
 
@@ -159,11 +183,11 @@ const roundButton = 'grid place-items-center rounded-full bg-black/45 text-white
     </p>
 
     <div
-      v-if="player.screen === 'loading'"
+      v-if="loadingShown || switchLine"
       class="pointer-events-none absolute inset-x-0 top-1/2 flex -translate-y-1/2 flex-col items-center gap-3 px-6 text-center"
     >
       <UIcon name="i-lucide-loader-circle" class="size-10 animate-spin" />
-      <p class="max-w-full text-sm text-balance break-words">{{ title }}</p>
+      <p class="max-w-full text-sm text-balance break-words">{{ loadingShown ? title : switchLine }}</p>
     </div>
     <div
       v-else-if="buffering"
@@ -256,7 +280,7 @@ const roundButton = 'grid place-items-center rounded-full bg-black/45 text-white
             </button>
           </div>
           <button
-            v-if="player.paused"
+            v-if="player.paused && !player.heightSwitch"
             type="button"
             :class="[roundButton, 'pointer-events-auto absolute left-1/2 top-1/2 hidden size-(--centre-button) -translate-x-1/2 -translate-y-1/2 sm:grid']"
             aria-label="Play"

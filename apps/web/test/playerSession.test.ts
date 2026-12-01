@@ -9,11 +9,12 @@ import {
   type WatchResult,
 } from '@omnarr/contracts';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vite-plus/test';
+import { watch } from 'vue';
 
 import { DROPPED_AFTER_MS, RENEW_BEFORE_EXPIRY_MS, SAVE_EVERY_MS } from '../lib/player';
 import { READ_EVERY_MS } from '../lib/playerAuto';
 import { BUSY_TRIES, BUSY_WAIT_MS } from '../lib/playerRemux';
-import { FIRST_PLAY, isOverlay, playerSession, type PlayerLinks, type PlayerScreen, type PlayOn } from '../lib/playerSession';
+import { FIRST_PLAY, frameToHold, isOverlay, playerSession, switchScreen, type PlayerLinks, type PlayerScreen, type PlayOn } from '../lib/playerSession';
 
 class FakeVideo extends EventTarget {
   public currentTime = 0;
@@ -23,6 +24,13 @@ class FakeVideo extends EventTarget {
   public seeking = false;
   public bufferedEnd = 0;
   public loads = 0;
+  private source = '';
+
+  public set src(url: string) {
+    if (url === this.source) return;
+    this.source = url;
+    this.paused = true;
+  }
 
   public load() {
     this.loads++;
@@ -38,6 +46,7 @@ class FakeVideo extends EventTarget {
   }
 
   public pause() {
+    if (this.paused) return;
     this.paused = true;
     this.fire('pause');
   }
@@ -98,6 +107,13 @@ async function playingOn(playOn: PlayOn, overrides: Partial<PlayerLinks>, startA
   const session = playerSession(startAt, { ...fake, ...overrides }, playOn);
   const video = new FakeVideo();
   session.attach(video);
+  watch(
+    () => session.playback.value?.url,
+    (url) => {
+      if (url) video.src = url;
+    },
+    { flush: 'sync' },
+  );
   await session.start();
   video.fire('loadedmetadata');
   video.fire('playing');
@@ -358,6 +374,148 @@ describe('the height the Player plays', () => {
   });
 });
 
+describe('the screen while the Player switches height', () => {
+  const openedAt = (video: FakeVideo, seconds: number) => {
+    video.currentTime = 0;
+    video.fire('loadedmetadata');
+    expect(video.currentTime).toBe(seconds);
+  };
+
+  test('Auto names the height it opens from the switch until the new file plays', async () => {
+    const { session, video } = await playing(0, { play: ladder('a') });
+    video.currentTime = 47;
+    video.fire('waiting');
+    video.fire('playing');
+    video.fire('waiting');
+    await vi.waitFor(() => expect(session.playback.value?.url).toBe('http://stream/a/480'));
+    expect(session.heightSwitch.value?.to).toBe('480p');
+    openedAt(video, 47);
+    expect(session.heightSwitch.value?.to).toBe('480p');
+    video.fire('playing');
+    expect(session.heightSwitch.value?.to).toBeUndefined();
+  });
+
+  test('a height picked by hand is named from the pick until the new file plays', async () => {
+    const { session, video } = await playing(0, { play: ladder('a') });
+    expect(session.heightSwitch.value?.to).toBeUndefined();
+    video.currentTime = 754;
+    await session.choose(480);
+    expect(session.heightSwitch.value?.to).toBe('480p');
+    openedAt(video, 754);
+    expect(session.heightSwitch.value?.to).toBe('480p');
+    video.fire('playing');
+    expect(session.heightSwitch.value?.to).toBeUndefined();
+  });
+
+  test('paused before the pick, the new file opens at the second and stays paused once its frame is ready', async () => {
+    const { session, video } = await playing(0, { play: ladder('a') });
+    video.currentTime = 754;
+    session.togglePlay();
+    await session.choose(480);
+    openedAt(video, 754);
+    expect(video.paused).toBe(true);
+    expect(session.heightSwitch.value?.to).toBe('480p');
+    video.fire('seeked');
+    expect(session.heightSwitch.value?.to).toBeUndefined();
+    expect(session.paused.value).toBe(true);
+    expect(session.buffering.value).toBe(false);
+    expect(video.paused).toBe(true);
+  });
+
+  test('paused during the switch, the new file stays paused once its frame is ready', async () => {
+    const { session, video } = await playing(0, { play: ladder('a') });
+    video.currentTime = 754;
+    await session.choose(480);
+    expect(video.paused).toBe(true);
+    expect(session.paused.value).toBe(false);
+    session.togglePlay();
+    expect(session.paused.value).toBe(true);
+    openedAt(video, 754);
+    expect(video.paused).toBe(true);
+    video.fire('seeked');
+    expect(session.heightSwitch.value?.to).toBeUndefined();
+    expect(session.paused.value).toBe(true);
+  });
+
+  test('Play during a switch that started paused plays the new file once it opens', async () => {
+    const { session, video } = await playing(0, { play: ladder('a') });
+    video.currentTime = 754;
+    session.togglePlay();
+    await session.choose(480);
+    session.togglePlay();
+    openedAt(video, 754);
+    expect(video.paused).toBe(false);
+    video.fire('seeked');
+    expect(session.heightSwitch.value?.to).toBe('480p');
+    video.fire('playing');
+    expect(session.heightSwitch.value?.to).toBeUndefined();
+    expect(session.paused.value).toBe(false);
+  });
+
+  test('a seek during the switch keeps it named until the frame at the sought second is ready', async () => {
+    const { session, video } = await playing(0, { play: ladder('a') });
+    video.currentTime = 754;
+    session.togglePlay();
+    await session.choose(480);
+    openedAt(video, 754);
+    const named = session.heightSwitch.value;
+    await session.seekTo(900);
+    expect(video.currentTime).toBe(900);
+    expect(session.heightSwitch.value).toBe(named);
+    video.fire('seeked');
+    expect(session.heightSwitch.value?.to).toBeUndefined();
+    expect(session.currentTime.value).toBe(900);
+  });
+
+  test('a second pick during the switch names the new height', async () => {
+    const { session, video } = await playing(0, { play: ladder('a') });
+    await session.choose(480);
+    await session.choose(1080);
+    expect(session.heightSwitch.value?.to).toBe('1080p');
+    video.fire('loadedmetadata');
+    video.fire('playing');
+    expect(session.heightSwitch.value?.to).toBeUndefined();
+  });
+
+  test('a new file that fails names the height tried next, and with none left the cannot-play screen replaces it', async () => {
+    const { session, video } = await playing(0, { play: ladder('a', [720, 480]) });
+    await session.choose(480);
+    video.fire('error');
+    await vi.waitFor(() => expect(session.heightSwitch.value?.to).toBe('720p'));
+    video.fire('error');
+    await vi.waitFor(() => expect(session.playback.value?.url).toBe('http://stream/a/primary'));
+    expect(session.screen.value).toBe('playing');
+    expect(session.heightSwitch.value).toEqual({ to: '4K' });
+    video.fire('error');
+    await vi.waitFor(() => expect(session.screen.value).toBe('cantPlay'));
+    expect(session.heightSwitch.value).toBeUndefined();
+  });
+
+  test('a switch before the first frame played is the loading screen', async () => {
+    const { fake } = links({ play: ladder('a') });
+    const session = playerSession(0, fake);
+    session.attach(new FakeVideo());
+    await session.start();
+    await session.choose(480);
+    expect(session.screen.value).toBe('loading');
+    expect(session.heightSwitch.value?.to).toBeUndefined();
+  });
+
+  test('a switch holds the frame only once the video has one to hold', () => {
+    expect(frameToHold(1)).toBe(false);
+    expect(frameToHold(2)).toBe(true);
+  });
+
+  test('a switch with no frame held is the loading screen', () => {
+    expect(switchScreen({ to: '480p' }, false)).toEqual({ shows: 'loading' });
+  });
+
+  test('a held frame names the height, or only says it switches when the file has no height', () => {
+    expect(switchScreen({ to: '480p' }, true)).toEqual({ shows: 'heldFrame', line: 'Switching to 480p…' });
+    expect(switchScreen({ to: undefined }, true)).toEqual({ shows: 'heldFrame', line: 'Switching…' });
+  });
+});
+
 describe('the audio and subtitles a play starts with, and the track menu', () => {
   const audioTrack = (language: PlayAudio['language'], fields: Partial<PlayAudio> = {}): PlayAudio => ({
     remuxUrl: `/v1/file/${language}`,
@@ -423,6 +581,31 @@ describe('the audio and subtitles a play starts with, and the track menu', () =>
     video.currentTime = 0;
     video.fire('loadedmetadata');
     expect(video.currentTime).toBe(1203);
+  });
+
+  test('a seek in a remux while its height opens keeps the height named and the time at the sought second until the file there plays', async () => {
+    const starts: ((seconds: number) => void)[] = [];
+    const remuxStart = (url: string) => (url.endsWith('t=0.000') ? Promise.resolve(0) : new Promise<number>((found) => starts.push(found)));
+    const { session, video } = await playingWith({ decodes: primaryHere, remuxStart }, 0, { play: tracked('a', JAPANESE_FIRST, undefined, [720]) });
+    expect(session.playback.value?.url).toBe('http://stream/a/720');
+    video.currentTime = 30;
+    void session.choose(2160);
+    await vi.waitFor(() => expect(starts).toHaveLength(1));
+    starts[0]!(30);
+    await vi.waitFor(() => expect(session.playback.value?.url).toBe('http://stream/v1/file/ja?t=30.000'));
+    video.fire('loadedmetadata');
+    void session.seekTo(1200);
+    video.fire('playing');
+    video.currentTime = 2;
+    video.fire('timeupdate');
+    expect(session.heightSwitch.value?.to).toBe('4K');
+    expect(session.currentTime.value).toBe(1200);
+    await vi.waitFor(() => expect(starts).toHaveLength(2));
+    starts[1]!(1200);
+    await vi.waitFor(() => expect(session.playback.value?.url).toBe('http://stream/v1/file/ja?t=1200.000'));
+    video.fire('loadedmetadata');
+    video.fire('playing');
+    expect(session.heightSwitch.value?.to).toBeUndefined();
   });
 
   test("a remux whose start can't be found falls back to the plain file's audio", async () => {
