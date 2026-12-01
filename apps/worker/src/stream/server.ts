@@ -1,6 +1,6 @@
 import { createServer, type Server } from 'node:http';
-import { join } from 'node:path';
 
+import { dataLayout, type DataLayout } from '../fs/layout.ts';
 import { readSecret } from '../secrets.ts';
 import { streamService, type StreamServiceOptions } from './service.ts';
 import { cachedSubtitles, ffmpegWebVtt, MAX_SUBTITLE_BYTES } from './webVtt.ts';
@@ -18,12 +18,14 @@ export function streamServer(options: StreamServiceOptions): Server {
   });
 }
 
+export const servedRootsOf = ({ library, ladder }: DataLayout): readonly string[] => [library, ladder];
+
 const originOf = (url: string | undefined): string | undefined => (url ? new URL(url).origin : undefined);
 
 export function streamOptions(env: NodeJS.ProcessEnv): StreamServiceOptions {
   return {
     secret: readSecret('stream_signing_secret', SECRETS_DIR),
-    libraryRoot: join(env.DATA_DIR || '/data', 'library'),
+    servedRoots: servedRootsOf(dataLayout(env.DATA_DIR || '/data')),
     web: { webUrl: originOf(env.OMNARR_WEB_URL), webPort: env.OMNARR_WEB_PORT || undefined },
     subtitles: cachedSubtitles(ffmpegWebVtt, { maxRuns: 2, maxBytes: 4 * MAX_SUBTITLE_BYTES }),
   };

@@ -1,4 +1,4 @@
-import type { ProbeStream, ProbeSummary } from '@omnarr/contracts';
+import { type PlayableSources, type ProbeStream, type ProbeSummary, PROTOCOL_VERSION, type RungHeight, type VideoStream } from '@omnarr/contracts';
 import { STREAM_TOKEN_LIFETIME_MS, verifyStreamToken } from '@omnarr/contracts/stream';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vite-plus/test';
 
@@ -107,6 +107,10 @@ describe('what a Viewer sees', () => {
       seasons: 1,
       watch: unseen,
       nextUnitId: pilot,
+      nextPlayable: {
+        formats: [{ container: 'matroska', heightClass: 1080, bitRateKbps: 12_000, video: { codec: 'h264', bitDepth: 8, hdr: 'sdr' } }],
+        rungDue: false,
+      },
       units: [
         {
           unitId: pilot,
@@ -162,9 +166,16 @@ describe('play', () => {
     await mara.as.mutation(api.api.player.savePosition, { unitId: pilot, seconds: 120 });
     const result = await mara.as.mutation(api.api.player.play, { unitId: pilot });
     if (!('play' in result)) throw new Error(`refused: ${result.error}`);
-    const { fileUrl, sources, subtitles, ...rest } = result.play;
-    expect(sources).toEqual([{ url: fileUrl, format: { container: 'matroska', heightClass: 1080, video: { codec: 'h264', bitDepth: 8, hdr: 'sdr' } } }]);
-    expect(rest).toEqual({ linksExpireInMs: STREAM_TOKEN_LIFETIME_MS, durationSeconds: DURATION_SECONDS, resumeSeconds: 120, watched: false });
+    const { sources, subtitles, ...rest } = result.play;
+    const fileUrl = sources[0]!.url;
+    expect(sources).toEqual([
+      {
+        fileId: expect.any(String),
+        url: fileUrl,
+        format: { container: 'matroska', heightClass: 1080, bitRateKbps: 12_000, video: { codec: 'h264', bitDepth: 8, hdr: 'sdr' } },
+      },
+    ]);
+    expect(rest).toEqual({ rungDue: false, linksExpireInMs: STREAM_TOKEN_LIFETIME_MS, durationSeconds: DURATION_SECONDS, resumeSeconds: 120, watched: false });
 
     const claimsOf = (url: string) => verifyStreamToken(url.split('/').pop()!, SECRET, Date.now());
     expect(fileUrl).toMatch(/^https:\/\/stream\.example\.net\/v1\/file\//);
@@ -193,6 +204,156 @@ describe('play', () => {
     vi.stubEnv('STREAM_URL', '');
     vi.stubEnv('SITE_URL', 'https://omnarr.example.net');
     expect(await mara.as.mutation(api.api.player.play, { unitId: pilot })).toEqual({ error: 'streamNotSetUp' });
+  });
+});
+
+describe('the heights a Unit plays at', () => {
+  const UHD_PATH = `${SEASON_1}/Show - S01E02 - Second.mkv`;
+  const ladderPath = (height: RungHeight) => `/data/ladder/series/Show/Season 01/Show - S01E02 - Second - ${height}p.mp4`;
+  const videoOf = (width: number, height: number, codec: string, hdr: VideoStream['hdr'], bitDepth: VideoStream['bitDepth']): VideoStream => ({
+    index: 0,
+    kind: 'video',
+    codec,
+    default: true,
+    forced: false,
+    hearingImpaired: false,
+    width,
+    height,
+    bitDepth,
+    pixFmt: 'yuv420p',
+    interlaced: false,
+    hdr,
+  });
+  const UHD_PROBE: ProbeSummary = {
+    container: 'matroska',
+    durationMs: DURATION_SECONDS * 1000,
+    bitRateKbps: 40_000,
+    streams: [videoOf(3840, 1600, 'hevc', 'hdr10', 10), track(2, { kind: 'subtitle', language: 'en', default: true })],
+  };
+  const RUNG_FRAMES: Record<RungHeight, [number, number]> = { 1080: [1920, 800], 720: [1280, 536], 480: [854, 356] };
+  const rungProbe = (height: RungHeight): ProbeSummary => ({
+    container: 'mp4',
+    durationMs: DURATION_SECONDS * 1000,
+    streams: [videoOf(...RUNG_FRAMES[height], 'h264', 'sdr', 8)],
+  });
+
+  let second: Id<'units'>;
+  let primary: Id<'files'>;
+
+  beforeEach(async () => {
+    second = await seedUnit(t, workId, 2, 'Second');
+    ({ fileId: primary } = await seedFile(t, { unitIds: [second], path: UHD_PATH, inode: '2049:200', probe: UHD_PROBE }));
+    await settleUnitStates(t);
+  });
+
+  const seedRung = (height: RungHeight, madeFrom = primary) =>
+    t.run(async (ctx) => {
+      const unit = (await ctx.db.get(second))!;
+      const library = (await ctx.db.get((await ctx.db.get(unit.workId))!.libraryId))!;
+      const fileId = await ctx.db.insert('files', {
+        path: ladderPath(height),
+        sizeBytes: 450_000_000,
+        inode: `2049:${height}`,
+        probe: rungProbe(height),
+        origin: 'prepared',
+        role: 'rendition',
+      });
+      await ctx.db.insert('fileVersions', {
+        unitId: second,
+        fileId,
+        kind: 'rung',
+        height,
+        primaryFileId: madeFrom,
+        playbackProfileId: library.playbackProfileId,
+        fits: false,
+      });
+      return fileId;
+    });
+
+  const queueRung = (height: RungHeight) =>
+    t.run(async (ctx) => {
+      const jobId = await ctx.db.insert('jobs', {
+        class: 'rung',
+        status: 'queued',
+        attempt: 0,
+        maxAttempts: 2,
+        leaseEpoch: 0,
+        idempotencyKey: `${primary}:rung:${height}`,
+        protocolVersion: PROTOCOL_VERSION,
+        cancelRequested: false,
+      });
+      const unit = (await ctx.db.get(second))!;
+      const library = (await ctx.db.get((await ctx.db.get(unit.workId))!.libraryId))!;
+      await ctx.db.insert('renditions', {
+        sourceFileId: primary,
+        jobId,
+        playbackProfileId: library.playbackProfileId,
+        steps: [],
+        reason: 'import',
+        state: 'pending',
+        rungHeight: height,
+      });
+      return jobId;
+    });
+
+  async function played() {
+    const result = await mara.as.mutation(api.api.player.play, { unitId: second });
+    if (!('play' in result)) throw new Error(`refused: ${result.error}`);
+    return result.play;
+  }
+
+  const claimsOf = (url: string) => verifyStreamToken(url.split('/').pop()!, SECRET, Date.now());
+
+  test('the Primary comes first, then each ready Rung tallest first, each signed for its own file', async () => {
+    await seedRung(720);
+    await seedRung(1080);
+    const { sources } = await played();
+    expect(sources.map(({ format }) => [format?.heightClass, format?.video.codec, format?.bitRateKbps])).toEqual([
+      [2160, 'hevc', 40_000],
+      [1080, 'h264', 3600],
+      [720, 'h264', 3600],
+    ]);
+    expect(await Promise.all(sources.map(async ({ url }) => (await claimsOf(url))?.path))).toEqual([UHD_PATH, ladderPath(1080), ladderPath(720)]);
+  });
+
+  test('each source names its file, the same on every link, so the Player knows a file that failed after a renewal', async () => {
+    await seedRung(720);
+    const first = await played();
+    const renewed = await played();
+    expect(new Set(first.sources.map(({ fileId }) => fileId)).size).toBe(2);
+    expect(renewed.sources.map(({ fileId }) => fileId)).toEqual(first.sources.map(({ fileId }) => fileId));
+  });
+
+  test("subtitles come from the Primary's tracks, whichever height plays", async () => {
+    await seedRung(1080);
+    const { subtitles } = await played();
+    expect(await Promise.all(subtitles.map(async ({ url }) => await claimsOf(url)))).toEqual([expect.objectContaining({ path: UHD_PATH, track: 2 })]);
+  });
+
+  test("a Rung of an earlier Primary, or one gone from disk, isn't offered", async () => {
+    const { fileId: earlier } = await seedFile(t, { unitIds: [second], path: `${SEASON_1}/old.mkv`, inode: '2049:300', kind: 'original' });
+    await seedRung(1080, earlier);
+    const gone = await seedRung(720);
+    await t.run((ctx) => ctx.db.patch(gone, { missingSince: Date.now() }));
+    expect((await played()).sources.map(({ format }) => format?.heightClass)).toEqual([2160]);
+  });
+
+  test('a Rung is due while one is queued for the Primary, and no longer once its job is cancelled', async () => {
+    const jobId = await queueRung(1080);
+    expect((await played()).rungDue).toBe(true);
+    expect((await mara.as.query(api.api.player.unit, { unitId: second }))?.playable.rungDue).toBe(true);
+    await t.run((ctx) => ctx.db.patch(jobId, { cancelRequested: true }));
+    expect((await played()).rungDue).toBe(false);
+  });
+
+  test("the Unit page and the Work page's next Unit carry the ready formats, so the page can tell what this device plays", async () => {
+    await seedRung(720);
+    await queueRung(1080);
+    const heightsOf = (playable: PlayableSources | undefined) =>
+      playable && { heights: playable.formats.map((format) => format?.heightClass), rungDue: playable.rungDue };
+    expect(heightsOf((await mara.as.query(api.api.player.unit, { unitId: second }))?.playable)).toEqual({ heights: [2160, 720], rungDue: true });
+    await mara.as.mutation(api.api.player.setWatched, { unitId: pilot, watched: true });
+    expect(heightsOf((await mara.as.query(api.api.player.work, { workId }))?.nextPlayable)).toEqual({ heights: [2160, 720], rungDue: true });
   });
 });
 

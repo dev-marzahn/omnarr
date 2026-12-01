@@ -1,15 +1,17 @@
-import type { PlayDto, PlayResult, PlaySubtitle, WatchResult } from '@omnarr/contracts';
+import type { PlayDto, PlayResult, PlaySource, PlaySourceFormat, PlaySubtitle, WatchResult } from '@omnarr/contracts';
 import { computed, ref, shallowRef } from 'vue';
 
 import { DROPPED_AFTER_MS, RENEW_BEFORE_EXPIRY_MS, SAVE_EVERY_MS, shownSubtitle } from './player';
+import { autoQuality, bufferedEndAt, READ_EVERY_MS, type SettledHeight } from './playerAuto';
+import { type Height, playableHeights, type QualityChoice, qualityLabel } from './playerHeights';
 
-export type PlayerScreen = 'loading' | 'playing' | 'dropped' | 'cantPlay' | 'notSetUp' | 'ended';
-export type PlayerOverlay = Extract<PlayerScreen, 'dropped' | 'cantPlay' | 'notSetUp' | 'ended'>;
+export type PlayerScreen = 'loading' | 'playing' | 'dropped' | 'cantPlay' | 'notSetUp' | 'preparing' | 'ended';
+export type PlayerOverlay = Extract<PlayerScreen, 'dropped' | 'cantPlay' | 'notSetUp' | 'preparing' | 'ended'>;
 
-const OVERLAYS: ReadonlySet<PlayerScreen> = new Set<PlayerOverlay>(['dropped', 'cantPlay', 'notSetUp', 'ended']);
+const OVERLAYS: ReadonlySet<PlayerScreen> = new Set<PlayerOverlay>(['dropped', 'cantPlay', 'notSetUp', 'preparing', 'ended']);
 export const isOverlay = (screen: PlayerScreen): screen is PlayerOverlay => OVERLAYS.has(screen);
 
-export type Playback = { fileUrl: string; subtitle?: PlaySubtitle; durationSeconds: number | null };
+export type Playback = { url: string; subtitle?: PlaySubtitle; durationSeconds: number | null };
 
 type MediaEvent = keyof HTMLMediaElementEventMap;
 
@@ -17,6 +19,8 @@ export interface PlayerVideo {
   currentTime: number;
   readonly duration: number;
   readonly paused: boolean;
+  readonly seeking: boolean;
+  readonly buffered: TimeRanges;
   readonly textTracks: ArrayLike<TextTrack>;
   play(): Promise<void>;
   pause(): void;
@@ -28,6 +32,8 @@ export type PlayerLinks = {
   play: () => Promise<PlayResult | undefined>;
   savePosition: (seconds: number) => Promise<WatchResult | undefined>;
   streamUrl: (url: string) => string;
+  decodes: (format: PlaySourceFormat | null) => boolean;
+  settledHeight: SettledHeight;
 };
 
 function listen<K extends MediaEvent>(video: PlayerVideo, type: K, listener: (event: HTMLMediaElementEventMap[K]) => void): () => void {
@@ -52,26 +58,87 @@ export function playerSession(startAt: number, links: PlayerLinks) {
   const subtitlesOn = ref(true);
   const subtitleLine = ref('');
   const endedWatched = ref(false);
+  const heights = shallowRef<Height[]>([]);
+  const choice = ref<QualityChoice>('auto');
+  const playing = shallowRef<PlaySource>();
+  const playingHeight = computed(() => heights.value.find((height) => height.source.url === playing.value?.url));
   const duration = computed(() => playback.value?.durationSeconds ?? mediaDuration.value ?? 0);
+  const quality = computed(() => qualityLabel(choice.value, playingHeight.value));
 
+  const auto = autoQuality(links.settledHeight);
+  const failedSources = new Set<string>();
   let video: PlayerVideo | undefined;
+  let dto: PlayDto | undefined;
+  let subtitle: PlaySubtitle | undefined;
   let pendingSeek = startAt;
-  let playedSinceLink = false;
+  let sourcePlayed = false;
   let renewLinkAt = Infinity;
   let started = false;
   let saveTimer: ReturnType<typeof setInterval> | undefined;
+  let readTimer: ReturnType<typeof setInterval> | undefined;
   let droppedTimer: ReturnType<typeof setTimeout> | undefined;
   let renewTimer: ReturnType<typeof setTimeout> | undefined;
 
-  function applyPlay(dto: PlayDto) {
-    const subtitle = shownSubtitle(dto.subtitles);
+  const position = () => video?.currentTime || currentTime.value;
+
+  const offeredHeights = (play: PlayDto): Height[] =>
+    playableHeights(
+      play.sources.filter((source) => !failedSources.has(source.fileId)),
+      links.decodes,
+    );
+
+  function untriedPrimary(play: PlayDto): PlaySource | undefined {
+    const primary = play.sources[0];
+    return !play.rungDue && primary && !failedSources.has(primary.fileId) ? primary : undefined;
+  }
+
+  const bufferPosition = (element: PlayerVideo) => ({ bufferedEnd: bufferedEndAt(element.buffered, element.currentTime), currentTime: element.currentTime });
+
+  function pick(play: PlayDto, offered: Height[]): PlaySource | undefined {
+    const held = offered.find((height) => height.height === choice.value);
+    if (held) return held.source;
+    choice.value = 'auto';
+    if (offered.length === 0) return untriedPrimary(play);
+    return auto.pick(offered)?.source;
+  }
+
+  function load(source: PlaySource, at: number) {
+    if (!dto) return;
+    playing.value = source;
     playback.value = {
-      fileUrl: links.streamUrl(dto.fileUrl),
-      ...(subtitle ? { subtitle: { ...subtitle, url: links.streamUrl(subtitle.url) } } : {}),
+      url: links.streamUrl(source.url),
+      ...(subtitle ? { subtitle } : {}),
       durationSeconds: dto.durationSeconds,
     };
-    playedSinceLink = false;
-    renewLinkAt = Date.now() + dto.linksExpireInMs - RENEW_BEFORE_EXPIRY_MS;
+    pendingSeek = at;
+    sourcePlayed = false;
+    auto.loaded(at);
+  }
+
+  function showNothingPlays() {
+    stopTimers();
+    screen.value = dto?.rungDue ? 'preparing' : 'cantPlay';
+  }
+
+  function playFrom(at: number): boolean {
+    if (!dto) return false;
+    heights.value = offeredHeights(dto);
+    const source = pick(dto, heights.value);
+    if (!source) {
+      showNothingPlays();
+      return false;
+    }
+    if (source.url !== playing.value?.url) load(source, at);
+    return true;
+  }
+
+  function applyPlay(play: PlayDto): boolean {
+    dto = play;
+    const shownTrack = shownSubtitle(play.subtitles);
+    subtitle = shownTrack && { ...shownTrack, url: links.streamUrl(shownTrack.url) };
+    const shown = playFrom(pendingSeek);
+    renewLinkAt = Date.now() + play.linksExpireInMs - RENEW_BEFORE_EXPIRY_MS;
+    return shown;
   }
 
   async function requestLink(): Promise<boolean> {
@@ -81,8 +148,23 @@ export function playerSession(startAt: number, links: PlayerLinks) {
       screen.value = result.error === 'streamNotSetUp' ? 'notSetUp' : 'cantPlay';
       return false;
     }
-    applyPlay(result.play);
-    return true;
+    return applyPlay(result.play);
+  }
+
+  function switchTo(height: Height | undefined) {
+    if (!height || height.source.url === playing.value?.url) return;
+    stopStallTimers();
+    buffering.value = true;
+    load(height.source, position());
+  }
+
+  function read() {
+    if (!video) return;
+    switchTo(auto.onReading(heights.value, playingHeight.value, bufferPosition(video)));
+  }
+
+  function noteStall() {
+    if (sourcePlayed && !video?.seeking) switchTo(auto.onStall(heights.value));
   }
 
   async function save(seconds = video?.currentTime ?? currentTime.value): Promise<WatchResult | undefined> {
@@ -93,6 +175,8 @@ export function playerSession(startAt: number, links: PlayerLinks) {
   function stopSaving() {
     clearInterval(saveTimer);
     saveTimer = undefined;
+    clearInterval(readTimer);
+    readTimer = undefined;
   }
 
   function stopStallTimers() {
@@ -114,6 +198,13 @@ export function playerSession(startAt: number, links: PlayerLinks) {
     if (await requestLink()) screen.value = 'playing';
   }
 
+  function giveUpOnSource(at: number) {
+    if (playing.value) failedSources.add(playing.value.fileId);
+    stopTimers();
+    pendingSeek = at;
+    if (playFrom(at)) buffering.value = true;
+  }
+
   function showSubtitles(element: PlayerVideo) {
     const track = element.textTracks[0];
     if (!track) return;
@@ -133,12 +224,14 @@ export function playerSession(startAt: number, links: PlayerLinks) {
       }),
       listen(element, 'playing', () => {
         started = true;
-        playedSinceLink = true;
+        if (!sourcePlayed) auto.firstFrame(bufferPosition(element));
+        sourcePlayed = true;
         paused.value = false;
         buffering.value = false;
         stopStallTimers();
         screen.value = 'playing';
         saveTimer ??= setInterval(() => void save(), SAVE_EVERY_MS);
+        readTimer ??= setInterval(read, READ_EVERY_MS);
       }),
       listen(element, 'pause', () => {
         paused.value = true;
@@ -151,11 +244,12 @@ export function playerSession(startAt: number, links: PlayerLinks) {
         stopStallTimers();
         const at = element.currentTime;
         const untilRenew = renewLinkAt - Date.now();
-        if (playedSinceLink && untilRenew < DROPPED_AFTER_MS) renewTimer = setTimeout(() => void renewLink(at), Math.max(0, untilRenew));
+        if (sourcePlayed && untilRenew < DROPPED_AFTER_MS) renewTimer = setTimeout(() => void renewLink(at), Math.max(0, untilRenew));
         droppedTimer = setTimeout(() => {
           screen.value = 'dropped';
           element.pause();
         }, DROPPED_AFTER_MS);
+        noteStall();
       }),
       listen(element, 'timeupdate', () => (currentTime.value = element.currentTime)),
       listen(element, 'seeked', () => void save()),
@@ -166,12 +260,9 @@ export function playerSession(startAt: number, links: PlayerLinks) {
         screen.value = 'ended';
       }),
       listen(element, 'error', () => {
-        const at = element.currentTime || currentTime.value;
-        if (playedSinceLink) void renewLink(at);
-        else {
-          stopTimers();
-          screen.value = 'cantPlay';
-        }
+        const at = position();
+        if (sourcePlayed) void renewLink(at);
+        else giveUpOnSource(at);
       }),
     ];
     return () => {
@@ -190,6 +281,9 @@ export function playerSession(startAt: number, links: PlayerLinks) {
     subtitlesOn,
     subtitleLine,
     endedWatched,
+    heights,
+    choice,
+    quality,
     attach,
     save,
     start: requestLink,
@@ -210,6 +304,15 @@ export function playerSession(startAt: number, links: PlayerLinks) {
     toggleSubtitles() {
       subtitlesOn.value = !subtitlesOn.value;
       if (video) showSubtitles(video);
+    },
+    choose(next: QualityChoice) {
+      choice.value = next;
+      if (next === 'auto') {
+        if (playingHeight.value) auto.follow(playingHeight.value);
+        return;
+      }
+      auto.release();
+      switchTo(heights.value.find((offered) => offered.height === next));
     },
     retry: () => renewLink(currentTime.value),
   };
