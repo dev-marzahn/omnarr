@@ -4,7 +4,7 @@
 import type { AudioStream, Comparison, ProbeSummary, SubtitleStream, TargetFormat, VideoStream } from '@omnarr/contracts';
 import { describe, expect, test } from 'vite-plus/test';
 
-import { mainArgs, outputContainer, subtitleArgs, videoEncoder } from '../src/media/ffmpegArgs.ts';
+import { mainArgs, outputContainer, rungArgs, subtitleArgs, videoEncoder } from '../src/media/ffmpegArgs.ts';
 
 const SRC = '/data/library/series/Show (2021)/Season 01/Show (2021) - S01E01.mkv';
 const OUT_MP4 = '/data/staging/job1/out.mp4';
@@ -431,5 +431,77 @@ describe('subtitleArgs', () => {
       'copy',
       '/data/staging/job1/subs/burn.mkv',
     ]);
+  });
+});
+
+describe('rungArgs', () => {
+  const OUT = '/data/staging/job1/rung.mp4';
+  const FIT_720 = "scale='min(iw,1280)':'min(ih,720)':force_original_aspect_ratio=decrease:force_divisible_by=2";
+  const RUNG_AUDIO = ['-c:a', 'aac', '-ac', '2', '-b:a', '160k', '-disposition:a:0', 'default'];
+  const TAIL = ['-movflags', '+faststart', '-f', 'mp4', OUT];
+
+  test('a 1080p SDR Primary to 720p: scaled into the 720p frame with an even width, the first audio track as AAC stereo, text subtitles kept as mov_text', () => {
+    const source = probeOf(
+      'mp4',
+      h264(),
+      audio(1, 'eac3', 6),
+      audio(2, 'aac', 2, { default: true }),
+      subtitle(3, 'subrip'),
+      subtitle(4, 'hdmv_pgs_subtitle'),
+      subtitle(5, 'ass'),
+    );
+    expect(rungArgs(SRC, source, 720, OUT)).toEqual([
+      ...HEAD,
+      ...META,
+      '-map', '0:0', '-vf', FIT_720, ...X264, ...BT709, '-maxrate', '3000k', '-bufsize', '6000k',
+      '-map', '0:1', ...RUNG_AUDIO,
+      '-map', '0:3', '-map', '0:5', '-c:s', 'mov_text',
+      ...TAIL,
+    ]); // prettier-ignore
+  });
+
+  test('an HDR10 2.39:1 Primary to 720p: tone-mapped to SDR, then scaled by its width', () => {
+    const source = probeOf('matroska', hevcHdr10({ width: 3840, height: 1600 }), audio(1, 'truehd', 8));
+    expect(rungArgs(SRC, source, 720, OUT)).toEqual([
+      ...HEAD,
+      ...META,
+      '-map', '0:0', '-vf', `${TONEMAP},${FIT_720}`, ...X264, ...BT709, '-maxrate', '3000k', '-bufsize', '6000k',
+      '-map', '0:1', ...RUNG_AUDIO,
+      '-sn',
+      ...TAIL,
+    ]); // prettier-ignore
+  });
+
+  test('a 1920×800 HDR Primary to 1080p: already inside the frame, so only tone-mapped', () => {
+    const source = probeOf('matroska', hevcHdr10({ width: 1920, height: 800 }), audio(1, 'eac3', 6));
+    expect(rungArgs(SRC, source, 1080, OUT)).toEqual([
+      ...HEAD,
+      ...META,
+      '-map', '0:0', '-vf', TONEMAP, ...X264, ...BT709, '-maxrate', '6000k', '-bufsize', '12000k',
+      '-map', '0:1', ...RUNG_AUDIO,
+      '-sn',
+      ...TAIL,
+    ]); // prettier-ignore
+  });
+
+  test('an interlaced PAL Primary to 480p: deinterlaced and scaled, its BT.601 tags kept; no audio gives -an', () => {
+    const source = probeOf(
+      'mpegts',
+      h264({ width: 720, height: 576, interlaced: true, colorPrimaries: 'bt470bg', colorTransfer: 'bt709', colorSpace: 'bt470bg' }),
+    );
+    expect(rungArgs(SRC, source, 480, OUT)).toEqual([
+      ...HEAD,
+      ...META,
+      '-map', '0:0', '-vf', "bwdif=mode=send_frame,scale='min(iw,853)':'min(ih,480)':force_original_aspect_ratio=decrease:force_divisible_by=2",
+      ...X264, '-color_primaries', 'bt470bg', '-color_trc', 'bt709', '-colorspace', 'bt470bg', '-maxrate', '1200k', '-bufsize', '2400k',
+      '-an',
+      '-sn',
+      ...TAIL,
+    ]); // prettier-ignore
+  });
+
+  test('refuses a relative source and a source without video', () => {
+    expect(() => rungArgs('in.mkv', probeOf('matroska', h264()), 720, OUT)).toThrow(/absolute/);
+    expect(() => rungArgs(SRC, probeOf('matroska', audio(0, 'aac', 2)), 720, OUT)).toThrow(/no video/);
   });
 });

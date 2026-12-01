@@ -4,7 +4,18 @@
 // name reaches a filter graph.
 import { isAbsolute } from 'node:path';
 
-import type { AudioStream, Comparison, ProbeSummary, TargetAudioCodec, TargetFormat, TargetVideoCodec, VideoStream } from '@omnarr/contracts';
+import {
+  type AudioStream,
+  type Comparison,
+  type ProbeSummary,
+  RUNG_AUDIO_KBPS,
+  RUNG_VIDEO_KBPS,
+  type RungHeight,
+  type TargetAudioCodec,
+  type TargetFormat,
+  type TargetVideoCodec,
+  type VideoStream,
+} from '@omnarr/contracts';
 
 /** The extracted forced track to burn in: SubRip (`subs/burn.srt`) or an image track (`subs/burn.sup`, or `burn.mkv` for VobSub). */
 export type BurnInput = { path: string; kind: 'text' | 'image' };
@@ -56,15 +67,7 @@ function videoArgs(comparison: Comparison, target: TargetFormat, source: VideoSt
   // HLG has no conversion to an HDR10 target, so it goes to SDR too.
   const tonemap = isHdr(source) && (target.video.hdr === 'sdrOnly' || !tenBit || (source.hdr === 'hlg' && target.video.hdr === 'hdr10'));
 
-  const filters: string[] = [];
-  if (source.interlaced) filters.push('bwdif=mode=send_frame');
-  if (tonemap) filters.push(TONEMAP);
-  const cap = target.video.maxHeight;
-  if (cap !== null) {
-    const width = Math.round((cap * 16) / 9);
-    if (source.height > cap || source.width > width)
-      filters.push(`scale='min(iw,${width})':'min(ih,${cap})':force_original_aspect_ratio=decrease:force_divisible_by=2`);
-  }
+  const filters = pictureFilters(source, tonemap, target.video.maxHeight);
   if (burn?.kind === 'text') filters.push(`subtitles=filename=${burn.path}`);
 
   const out: string[] = [];
@@ -83,14 +86,7 @@ function videoArgs(comparison: Comparison, target: TargetFormat, source: VideoSt
   }
 
   if (codec === 'h264') {
-    out.push('-c:v', 'libx264', '-preset', 'medium', '-crf', '20', '-profile:v', 'high', '-pix_fmt', 'yuv420p');
-    const tagged601 = BT601.has(source.colorPrimaries ?? '') || BT601.has(source.colorSpace ?? '');
-    if (tonemap || (!tagged601 && source.height >= 720)) out.push('-color_primaries', 'bt709', '-color_trc', 'bt709', '-colorspace', 'bt709');
-    else if (tagged601) {
-      if (source.colorPrimaries) out.push('-color_primaries', source.colorPrimaries);
-      if (source.colorTransfer) out.push('-color_trc', source.colorTransfer);
-      if (source.colorSpace) out.push('-colorspace', source.colorSpace);
-    }
+    out.push(...x264Args(source, tonemap));
   } else if (codec === 'hevc') {
     out.push('-c:v', 'libx265', '-preset', 'medium', '-crf', '22', '-pix_fmt', tenBit ? 'yuv420p10le' : 'yuv420p', '-tag:v', 'hvc1');
     const keepsHdr10 = !tonemap && (source.hdr === 'hdr10' || source.hdr === 'hdr10plus' || source.hdr === 'dv');
@@ -105,9 +101,35 @@ function videoArgs(comparison: Comparison, target: TargetFormat, source: VideoSt
   }
 
   const bitrate = target.video.maxBitrateKbps;
-  if (bitrate !== null) out.push('-maxrate', `${bitrate}k`, '-bufsize', `${bitrate * 2}k`);
+  if (bitrate !== null) out.push(...rateCap(bitrate));
   return out;
 }
+
+function pictureFilters(source: VideoStream, tonemap: boolean, maxHeight: number | null): string[] {
+  const filters: string[] = [];
+  if (source.interlaced) filters.push('bwdif=mode=send_frame');
+  if (tonemap) filters.push(TONEMAP);
+  if (maxHeight !== null) {
+    const width = Math.round((maxHeight * 16) / 9);
+    if (source.height > maxHeight || source.width > width)
+      filters.push(`scale='min(iw,${width})':'min(ih,${maxHeight})':force_original_aspect_ratio=decrease:force_divisible_by=2`);
+  }
+  return filters;
+}
+
+function x264Args(source: VideoStream, tonemap: boolean): string[] {
+  const out = ['-c:v', 'libx264', '-preset', 'medium', '-crf', '20', '-profile:v', 'high', '-pix_fmt', 'yuv420p'];
+  const tagged601 = BT601.has(source.colorPrimaries ?? '') || BT601.has(source.colorSpace ?? '');
+  if (tonemap || (!tagged601 && source.height >= 720)) out.push('-color_primaries', 'bt709', '-color_trc', 'bt709', '-colorspace', 'bt709');
+  else if (tagged601) {
+    if (source.colorPrimaries) out.push('-color_primaries', source.colorPrimaries);
+    if (source.colorTransfer) out.push('-color_trc', source.colorTransfer);
+    if (source.colorSpace) out.push('-colorspace', source.colorSpace);
+  }
+  return out;
+}
+
+const rateCap = (kbps: number) => ['-maxrate', `${kbps}k`, '-bufsize', `${kbps * 2}k`];
 
 const audioBitrate = (channels: number) => (channels <= 1 ? '96k' : channels === 2 ? '160k' : '384k');
 
@@ -123,7 +145,7 @@ export function mainArgs(source: string, comparison: Comparison, target: TargetF
   const probed = new Map(options.sourceProbe.streams.map((stream) => [stream.index, stream]));
   const video = mainVideo(comparison);
 
-  const args = ['-hide_banner', '-nostdin', '-nostats', '-progress', 'pipe:1', '-y', '-i', source];
+  const args = readingFrom(source);
   if (options.burn?.kind === 'image') args.push('-i', options.burn.path);
   args.push('-map_metadata', '0', '-map_chapters', '0');
   if (video) args.push(...videoArgs(comparison, target, probed.get(video.index) as VideoStream, container, options.burn));
@@ -148,8 +170,38 @@ export function mainArgs(source: string, comparison: Comparison, target: TargetF
   const defaultIndex = audio.find((row) => probed.get(row.index)?.default)?.index ?? audio[0]?.index;
   audio.forEach((row, n) => args.push(`-disposition:a:${n}`, row.index === defaultIndex ? 'default' : '0'));
 
-  args.push(...(container === 'mp4' ? ['-movflags', '+faststart', '-f', 'mp4'] : ['-f', 'matroska']), options.output);
+  args.push(...(container === 'mp4' ? MP4_WITH_INDEX_FIRST : ['-f', 'matroska']), options.output);
   return args;
+}
+
+const readingFrom = (source: string) => ['-hide_banner', '-nostdin', '-nostats', '-progress', 'pipe:1', '-y', '-i', source];
+const MP4_WITH_INDEX_FIRST = ['-movflags', '+faststart', '-f', 'mp4'];
+
+export function rungArgs(source: string, sourceProbe: ProbeSummary, height: RungHeight, output: string): string[] {
+  if (!isAbsolute(source)) throw new Error('rungArgs: the source path must be absolute.');
+  const video = sourceProbe.streams.find((stream): stream is VideoStream => stream.kind === 'video');
+  if (!video) throw new Error('rungArgs: the source has no video stream.');
+  const firstAudio = sourceProbe.streams.find((stream) => stream.kind === 'audio');
+  const textSubtitles = sourceProbe.streams.filter((stream) => stream.kind === 'subtitle' && stream.format === 'text');
+  const tonemap = isHdr(video);
+  const filters = pictureFilters(video, tonemap, height);
+  return [
+    ...readingFrom(source),
+    '-map_metadata',
+    '0',
+    '-map_chapters',
+    '0',
+    '-map',
+    `0:${video.index}`,
+    ...(filters.length > 0 ? ['-vf', filters.join(',')] : []),
+    ...x264Args(video, tonemap),
+    ...rateCap(RUNG_VIDEO_KBPS[height]),
+    ...(firstAudio ? ['-map', `0:${firstAudio.index}`, '-c:a', 'aac', '-ac', '2', '-b:a', `${RUNG_AUDIO_KBPS}k`, '-disposition:a:0', 'default'] : ['-an']),
+    ...textSubtitles.flatMap((stream) => ['-map', `0:${stream.index}`]),
+    ...(textSubtitles.length > 0 ? ['-c:s', 'mov_text'] : ['-sn']),
+    ...MP4_WITH_INDEX_FIRST,
+    output,
+  ];
 }
 
 /**
@@ -159,7 +211,7 @@ export function mainArgs(source: string, comparison: Comparison, target: TargetF
  */
 export function subtitleArgs(source: string, tracks: SubtitleTrack[], outDir: string): string[] {
   if (!isAbsolute(source)) throw new Error('subtitleArgs: the source path must be absolute.');
-  const args = ['-hide_banner', '-nostdin', '-nostats', '-progress', 'pipe:1', '-y', '-i', source];
+  const args = readingFrom(source);
   for (const track of tracks) args.push('-map', `0:${track.index}`, '-c:s', track.format === 'srt' ? 'srt' : 'copy', `${outDir}/${track.name}.${track.format}`);
   return args;
 }

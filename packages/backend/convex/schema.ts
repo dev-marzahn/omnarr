@@ -11,7 +11,7 @@ import {
   BuildState,
   CandidateReason,
   CandidateTorrent,
-  Capabilities,
+  StoredCapabilities,
   FirstRunStep,
   ItemLeftInClient,
   ResolveProblem,
@@ -452,7 +452,7 @@ export default defineSchema({
     workerId: v.string(),
     protocolVersion: v.number(),
     // Omitted on a rejected session: another release's shape isn't parsed.
-    capabilities: v.optional(zodToConvex(Capabilities)),
+    capabilities: v.optional(zodToConvex(StoredCapabilities)),
     connectedAt: v.number(),
     lastSeenAt: v.number(),
     accepted: v.boolean(),

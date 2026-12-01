@@ -28,3 +28,5 @@ export const deviceAt = (path: string): Promise<string> => nearest(path, async (
 
 /** `dev:ino`, the `files.inode` the backend stores. */
 export const inodeOf = (info: { dev: number; ino: number }): string => `${info.dev}:${info.ino}`;
+
+export const statIfExists = (path: string) => stat(path).catch(() => undefined);

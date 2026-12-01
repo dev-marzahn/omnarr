@@ -14,7 +14,7 @@ export function rungTarget(height: RungHeight): TargetFormat {
     containers: ['mp4'],
     video: { codecs: ['h264'], maxHeight: height, maxBitrateKbps: RUNG_VIDEO_KBPS[height], hdr: 'sdrOnly', maxBitDepth: { h264: 8, hevc: 8, av1: 8 } },
     audio: { codecs: ['aac'], maxChannels: 2 },
-    subtitles: { mode: 'text', textFormats: ['srt'] },
+    subtitles: { mode: 'keep', textFormats: [] },
   };
 }
 

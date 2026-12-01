@@ -4,7 +4,7 @@
 // originals/, the kept originals outside every Jellyfin library.
 import { join, relative } from 'node:path';
 
-import type { StorageArea } from '@omnarr/contracts';
+import { STORAGE_AREAS, type StorageArea } from '@omnarr/contracts';
 
 export type DataLayout = {
   root: string;
@@ -18,6 +18,7 @@ export type DataLayout = {
   series: string;
   movies: string;
   originals: string;
+  ladder: string;
 };
 
 export function dataLayout(root = '/data'): DataLayout {
@@ -32,6 +33,7 @@ export function dataLayout(root = '/data'): DataLayout {
     series: join(root, 'library/series'),
     movies: join(root, 'library/movies'),
     originals: join(root, 'originals'),
+    ladder: join(root, 'ladder'),
   };
 }
 
@@ -44,11 +46,9 @@ export const inside = (folder: string, path: string): boolean => {
   return rel !== '' && !rel.startsWith('..') && !rel.startsWith('/');
 };
 
-const AREAS: StorageArea[] = ['downloads', 'staging', 'originals', 'series', 'movies'];
-
 /** Which storage area holds a local path, for mapping a write failure to its area; undefined outside them all. */
 export function areaOf(layout: DataLayout, path: string): StorageArea | undefined {
-  return AREAS.find((area) => path === layout[area] || inside(layout[area], path));
+  return STORAGE_AREAS.find((area) => path === layout[area] || inside(layout[area], path));
 }
 
 /**

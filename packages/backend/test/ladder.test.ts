@@ -289,6 +289,7 @@ describe('an upgrade', () => {
       await publishAt(ctx, upgrade, newPath, { waiting: true }, 'Publishing the upgrade.');
     });
     expect((await rungFiles()).map((file) => file.path)).toEqual([PILOT_720]);
+    const oldRung = (await rungFiles())[0]!;
     expect((await get(old480._id))!.state).toBe('pending');
 
     await w.publishAll();
@@ -296,6 +297,8 @@ describe('an upgrade', () => {
 
     expect(await rungFiles()).toEqual([]);
     expect(await deletedPaths()).toContain(PILOT_720);
+    const deletion = (await all('jobs')).find((job) => job.idempotencyKey === `deleteLibraryFiles:${oldRung._id}`);
+    expect(deletion?.payload).toMatchObject({ paths: [PILOT_720], onlyIfStill: [{ path: PILOT_720, inode: oldRung.inode }] });
     expect((await get(old480._id))!.state).toBe('cancelled');
     expect((await get(old480.jobId))!.status).toBe('cancelled');
     const queued = (await pendingRungs()).map((rendition) => [rendition.sourceFileId, rendition.rungHeight]);

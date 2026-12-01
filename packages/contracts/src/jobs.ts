@@ -207,6 +207,7 @@ export const MaintenancePayload = z.discriminatedUnion('action', [
     folders: z.array(z.string()),
     /** A deleted Work's folder under originals/, removed with all it holds; absent from a backend that predates it. */
     originalsFolder: z.string().optional(),
+    onlyIfStill: z.array(z.object({ path: z.string(), inode: z.string() })).optional(),
   }),
   z.object({ class: z.literal('maintenance'), action: z.literal('buildSupportBundle') }),
   // The definitions sync: the package from OMNARR_DEFINITIONS_URL and the user's /definitions files.

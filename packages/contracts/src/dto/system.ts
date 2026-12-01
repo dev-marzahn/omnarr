@@ -51,12 +51,9 @@ export const WorkerStatus = z
   .strict();
 export type WorkerStatus = z.infer<typeof WorkerStatus>;
 
-/**
- * The /data areas from the worker's last heartbeat: free bytes,
- * device and whether the last write check passed, per area, and whether
- * imports can hard-link (`downloadsSameDevice`) and renames are atomic
- * (`librarySameDevice`: staging, originals and both libraries on one device).
- */
+export const RENAMED_BETWEEN_AREAS: readonly StorageArea[] = ['staging', 'originals', 'ladder', 'series', 'movies'];
+export const STORAGE_FIX = 'Put the library, staging, originals and ladder on the /data volume, and check the owner set in the compose file.';
+
 export const StorageStatus = z
   .object({
     areas: z.record(StorageArea, z.object({ freeBytes: z.number(), device: z.string(), writable: z.boolean() }).strict()),

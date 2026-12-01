@@ -1,7 +1,6 @@
 // The System page and the worker banner.
 import {
   BuildSupportBundleResponse,
-  type Capabilities,
   type ClientKind,
   DEFAULT_LIMITS,
   JOB_CLASSES,
@@ -9,7 +8,9 @@ import {
   LibrarySize,
   PROTOCOL_VERSION,
   QUEUE_COUNT_CAP,
+  Storage,
   type StorageStatus,
+  type StoredStorage,
   SystemStatus,
 } from '@omnarr/contracts';
 
@@ -58,12 +59,15 @@ async function jobCountsOf(ctx: QueryCtx): Promise<JobCounts> {
  * library areas on one device; downloads on another only make imports copy
  * instead of hard-linking ("Downloads and library are on different filesystems").
  */
-function storageOf(session: Doc<'workerSessions'>, { storage }: Capabilities): StorageStatus {
+function storageOf(stored: StoredStorage, reportedAt: number): StorageStatus | undefined {
+  const reported = Storage.safeParse(stored);
+  if (!reported.success) return undefined;
+  const storage = reported.data;
   return {
     areas: storage,
     librarySameDevice: librarySameDevice(storage),
     downloadsSameDevice: storage.downloads.device === storage.staging.device,
-    reportedAt: session.lastSeenAt,
+    reportedAt,
   };
 }
 
@@ -141,6 +145,7 @@ export async function systemStatusOf(ctx: QueryCtx): Promise<SystemStatus> {
         .filter((q) => q.eq(q.field('accepted'), true))
         .first();
   const capabilities = accepted?.capabilities;
+  const storage = accepted && capabilities && storageOf(capabilities.storage, accepted.lastSeenAt);
   const indexers = await ctx.db.query('indexers').collect();
   const active = await ctx.db
     .query('downloads')
@@ -194,7 +199,7 @@ export async function systemStatusOf(ctx: QueryCtx): Promise<SystemStatus> {
             ffmpegVersion: capabilities?.ffmpegVersion ?? '',
             encoders: capabilities?.encoders ?? [],
           },
-          ...(accepted && capabilities ? { storage: storageOf(accepted, capabilities) } : {}),
+          ...(storage ? { storage } : {}),
         }
       : {}),
     indexers: indexers.map((row) => ({ indexerId: row._id, name: row.name, enabled: row.enabled, health: row.health })),

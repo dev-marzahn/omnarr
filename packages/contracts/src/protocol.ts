@@ -46,6 +46,11 @@ export const Capabilities = z.object({
 });
 export type Capabilities = z.infer<typeof Capabilities>;
 
+export const StoredStorage = Storage.extend({ ladder: AreaStorage.optional() });
+export type StoredStorage = z.infer<typeof StoredStorage>;
+export const StoredCapabilities = Capabilities.extend({ storage: StoredStorage });
+export type StoredCapabilities = z.infer<typeof StoredCapabilities>;
+
 export const ConnectRequest = z.object({
   workerId: z.string(),
   protocolVersion: z.number(),

@@ -39,19 +39,22 @@ const HD_H264 = mp4(video({ width: 1280, height: 720, bitRateKbps: 2500 }));
 const EVERY_RUNG = [...RUNG_HEIGHTS];
 
 describe('rungTarget', () => {
-  test('is H.264 8-bit SDR at the Rung height and bitrate, AAC stereo, in MP4', () => {
+  test('is H.264 8-bit SDR at the Rung height and bitrate, AAC stereo, in MP4 with its subtitles kept inside', () => {
     expect(rungTarget(720)).toEqual({
       containers: ['mp4'],
       video: { codecs: ['h264'], maxHeight: 720, maxBitrateKbps: 3000, hdr: 'sdrOnly', maxBitDepth: { h264: 8, hevc: 8, av1: 8 } },
       audio: { codecs: ['aac'], maxChannels: 2 },
-      subtitles: { mode: 'text', textFormats: ['srt'] },
+      subtitles: { mode: 'keep', textFormats: [] },
     });
   });
 
-  test('a file it describes fits it', () => {
+  test('a file it describes fits it, embedded text subtitles included', () => {
+    const movText = { index: 2, kind: 'subtitle' as const, codec: 'mov_text', default: false, forced: false, hearingImpaired: false, format: 'text' as const };
     for (const height of RUNG_HEIGHTS) {
       const width = Math.round((height * 16) / 9);
       expect(compare(mp4(video({ width, height, bitRateKbps: 1000 })), rungTarget(height)).fits).toBe(true);
+      const withSubtitles = mp4(video({ width, height, bitRateKbps: 1000 }));
+      expect(compare({ ...withSubtitles, streams: [...withSubtitles.streams, movText] }, rungTarget(height)).fits).toBe(true);
     }
   });
 });

@@ -75,7 +75,14 @@ async function deleteRungFile(ctx: MutationCtx, fileId: Id<'files'>, libraryId: 
   const file = await ctx.db.get(fileId);
   if (!file) return;
   await enqueueJob(ctx, {
-    payload: { class: 'maintenance', action: 'deleteLibraryFiles', paths: [file.path], libraryId, folders: [] },
+    payload: {
+      class: 'maintenance',
+      action: 'deleteLibraryFiles',
+      paths: [file.path],
+      libraryId,
+      folders: [],
+      onlyIfStill: [{ path: file.path, inode: file.inode }],
+    },
     idempotencyKey: `deleteLibraryFiles:${fileId}`,
   });
   await ctx.db.delete(fileId);

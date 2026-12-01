@@ -12,6 +12,6 @@ export const ClientKind = z.enum(['nzbget', 'qbittorrent']);
 export type ClientKind = z.infer<typeof ClientKind>;
 
 /** The /data areas the worker checks: `series` and `movies` are the two library roots. */
-export const StorageArea = z.enum(['downloads', 'staging', 'originals', 'series', 'movies']);
+export const StorageArea = z.enum(['downloads', 'staging', 'originals', 'ladder', 'series', 'movies']);
 export type StorageArea = z.infer<typeof StorageArea>;
 export const STORAGE_AREAS = StorageArea.options;

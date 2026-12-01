@@ -37,7 +37,7 @@ const space =
   (downloads: number): (() => Promise<StorageSpace>) =>
   async () => {
     const plenty = { freeBytes: 1e12, device: '1' };
-    return { downloads: { freeBytes: downloads, device: '2' }, staging: plenty, originals: plenty, series: plenty, movies: plenty };
+    return { downloads: { freeBytes: downloads, device: '2' }, staging: plenty, originals: plenty, ladder: plenty, series: plenty, movies: plenty };
   };
 
 let client: FakeDownloadClient;

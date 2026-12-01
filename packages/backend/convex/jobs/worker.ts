@@ -9,11 +9,13 @@ import {
   ConnectResponse,
   HeartbeatRequest,
   HeartbeatResponse,
+  RENAMED_BETWEEN_AREAS,
   PROTOCOL_VERSION,
   ReservePacingRequest,
   ReservePacingResponse,
   type Storage,
   STORAGE_AREAS,
+  STORAGE_FIX,
   type StorageArea,
   type StorageSpace,
   SupportBundleData,
@@ -41,14 +43,16 @@ export async function acceptedSession(ctx: QueryCtx, sessionId: Id<'workerSessio
   return session;
 }
 
-/** The areas that must share one filesystem, so a rename into or out of the library never crosses devices. */
-const ONE_DEVICE: StorageArea[] = ['staging', 'originals', 'series', 'movies'];
+async function capabilitiesOfThisRelease(ctx: QueryCtx, sessionId: Id<'workerSessions'>): Promise<Capabilities> {
+  const parsed = Capabilities.safeParse((await acceptedSession(ctx, sessionId)).capabilities);
+  if (!parsed.success) throw workerError('sessionNotAccepted');
+  return parsed.data;
+}
 
 /** "a", "a and b", "a, b and c". */
 const listOf = (items: string[]) => (items.length < 2 ? items.join('') : `${items.slice(0, -1).join(', ')} and ${items.at(-1)}`);
 
-/** Whether staging, originals and both libraries are on one device; downloads may be on another. */
-export const librarySameDevice = (storage: StorageSpace) => new Set(ONE_DEVICE.map((area) => storage[area].device)).size === 1;
+export const librarySameDevice = (storage: StorageSpace) => new Set(RENAMED_BETWEEN_AREAS.map((area) => storage[area].device)).size === 1;
 
 /**
  * Raises `storageUnavailable` when an area isn't writable or the
@@ -61,14 +65,14 @@ async function checkStorage(ctx: MutationCtx, storage: Storage): Promise<void> {
   if (unwritable.length) problems.push(`Not writable: ${listOf(unwritable)}.`);
   if (!librarySameDevice(storage)) {
     const byDevice = new Map<string, StorageArea[]>();
-    for (const area of ONE_DEVICE) byDevice.set(storage[area].device, [...(byDevice.get(storage[area].device) ?? []), area]);
+    for (const area of RENAMED_BETWEEN_AREAS) byDevice.set(storage[area].device, [...(byDevice.get(storage[area].device) ?? []), area]);
     const groups = [...byDevice].map(([device, areas]) => `${listOf(areas)} (device ${device})`);
     problems.push(`On different filesystems: ${groups.join('; ')}.`);
   }
   if (!problems.length) return await resolveSystemIssue(ctx, 'storageUnavailable');
   await raiseIssue(ctx, {
     code: 'storageUnavailable',
-    detail: `${problems.join(' ')} Put the library, staging and originals on the /data volume, and check the owner set in the compose file.`,
+    detail: `${problems.join(' ')} ${STORAGE_FIX}`,
   });
 }
 
@@ -202,9 +206,7 @@ export const heartbeat = workerMutation({
   args: HeartbeatRequest.shape,
   returns: HeartbeatResponse,
   handler: async (ctx, { sessionId, storage: space, writable }) => {
-    const session = await acceptedSession(ctx, sessionId);
-    // An accepted session always has them (connect).
-    const capabilities = session.capabilities!;
+    const capabilities = await capabilitiesOfThisRelease(ctx, sessionId);
     const now = Date.now();
     const leaseExpiresAt = now + limits().leaseMs;
     // Each area's write check stays the last one run (at connect, or after a write failure) until the beat carries a new one.

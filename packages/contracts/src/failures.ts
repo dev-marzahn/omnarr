@@ -40,7 +40,6 @@ export const FailureCode = z.enum([
   'jellyfinMisread',
   // A client state the platform doesn't map, or an active item missing from the client.
   'unknownClientFailure',
-  // A /data area isn't writable, or staging, originals and the libraries aren't on one device.
   'storageUnavailable',
   'libraryUnavailable',
   'fileMissing',

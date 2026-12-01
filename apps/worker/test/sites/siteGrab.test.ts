@@ -34,7 +34,7 @@ const CONFIG: SiteConfig = {
 };
 
 const plenty = { freeBytes: 1e12, device: '1' };
-const storage = async (): Promise<StorageSpace> => ({ downloads: plenty, staging: plenty, originals: plenty, series: plenty, movies: plenty });
+const storage = async (): Promise<StorageSpace> => ({ downloads: plenty, staging: plenty, originals: plenty, ladder: plenty, series: plenty, movies: plenty });
 const ctx = { signal: new AbortController().signal, progress: () => {} };
 
 const job = (url: string): LeasedJob => ({

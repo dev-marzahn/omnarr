@@ -9,7 +9,7 @@
 // Unit's earlier primary (`replacesPath`). Everything is written under
 // `staging/<jobId>`, which is removed in every case. A failure uploads the
 // job's `ffmpeg.log` and fails with its storage ID.
-import { copyFile, mkdir, readdir, readFile, rename, rm, stat, unlink } from 'node:fs/promises';
+import { copyFile, mkdir, readdir, rename, rm, stat, unlink } from 'node:fs/promises';
 import { basename, dirname, extname, join } from 'node:path';
 
 import {
@@ -26,28 +26,16 @@ import {
   sidecarName,
   type TargetFormat,
 } from '@omnarr/contracts';
-import type { GenericId } from 'convex/values';
 
-import type { WorkerBackend } from '../convex.ts';
-import { errorFailureCode } from '../failures.ts';
-import { areaOf, type DataLayout, stagingPath, toLocal } from '../fs/layout.ts';
-import { freeBytesAt, inodeOf } from '../fs/space.ts';
+import { areaOf, toLocal } from '../fs/layout.ts';
+import { inodeOf, statIfExists } from '../fs/space.ts';
 import { mainArgs, outputContainer, videoEncoder } from '../media/ffmpegArgs.ts';
-import { checkOutput, type RunOptions } from '../media/prepare.ts';
+import { checkOutput, refuseDolbyVisionWithoutFallback } from '../media/prepare.ts';
 import { extractSubtitles } from '../media/subtitles.ts';
 import { type JobHandler, JobFailure } from '../runtime/lease.ts';
+import { type EncodeDeps, inStaging } from './staging.ts';
 
-export type PrepareDeps = {
-  layout: DataLayout;
-  /** ffprobe, summarised. */
-  probe: (path: string, signal: AbortSignal) => Promise<ProbeSummary>;
-  /** The main ffmpeg run: `runChild` (media/prepare.ts). */
-  run: (options: RunOptions) => Promise<void>;
-  backend: Pick<WorkerBackend, 'artifactUploadUrl'>;
-  /** The POST of `ffmpeg.log` to the upload URL; the global `fetch` by default. */
-  fetch?: typeof fetch;
-  /** Free bytes where a path is (`statfs`); injected by tests. */
-  freeBytes?: (path: string) => Promise<number>;
+export type PrepareDeps = EncodeDeps & {
   /** The rename that restores a kept original (and its sidecars) from originals/; injected by tests to fail with `EXDEV`. */
   rename?: (from: string, to: string) => Promise<void>;
 };
@@ -132,39 +120,21 @@ function estimate(sourceBytes: number, probe: ProbeSummary, plan: Comparison, ta
   return Math.ceil(bytes + subtitles * MIB);
 }
 
-const exists = (path: string) => stat(path).catch(() => undefined);
-
 export function prepareHandler(deps: PrepareDeps): JobHandler {
-  const upload = async (job: { jobId: GenericId<'jobs'>; leaseEpoch: number }, logPath: string): Promise<GenericId<'_storage'> | undefined> => {
-    const body = await readFile(logPath).catch(() => undefined);
-    if (!body?.length) return undefined;
-    try {
-      const { uploadUrl } = await deps.backend.artifactUploadUrl({ jobId: job.jobId, leaseEpoch: job.leaseEpoch });
-      const response = await (deps.fetch ?? fetch)(uploadUrl, { method: 'POST', headers: { 'Content-Type': 'text/plain; charset=utf-8' }, body });
-      if (!response.ok) return undefined;
-      return ((await response.json()) as { storageId?: GenericId<'_storage'> }).storageId;
-    } catch {
-      // The failure itself matters more than its log.
-      return undefined;
-    }
-  };
-
-  const prepare = handle(deps, upload);
+  const prepare = handle(deps);
   // A held upgrade file's folder goes once the swap moved or removed the file; a failed job leaves it to the backend.
   return async (job, context): Promise<JobResult> => {
     const result = await prepare(job, context);
     const source = toLocal(deps.layout, PreparePayload.parse(job.payload).sourcePath);
     const folder = dirname(source);
-    if (dirname(folder) === deps.layout.held && !(await exists(source))) await rm(folder, { recursive: true, force: true });
+    if (dirname(folder) === deps.layout.held && !(await statIfExists(source))) await rm(folder, { recursive: true, force: true });
     return result;
   };
 }
 
-function handle(
-  deps: PrepareDeps,
-  upload: (job: { jobId: GenericId<'jobs'>; leaseEpoch: number }, logPath: string) => Promise<GenericId<'_storage'> | undefined>,
-): JobHandler {
-  return async (job, { signal, progress }): Promise<JobResult> => {
+function handle(deps: PrepareDeps): JobHandler {
+  return async (job, context): Promise<JobResult> => {
+    const { signal, progress } = context;
     const payload: Payload = PreparePayload.parse(job.payload);
     const { layout } = deps;
     const { target } = payload;
@@ -177,8 +147,6 @@ function handle(
     const fromOriginal = areaOf(layout, sourcePath) === 'originals';
     /** The Unit's earlier primary, which a kept original's output replaces. */
     const replaces = payload.replacesPath === undefined ? undefined : toLocal(layout, payload.replacesPath);
-    const staging = stagingPath(layout, job.jobId);
-    const logPath = join(staging, 'ffmpeg.log');
     const { naming } = payload;
     const nameFor = (probe: ProbeSummary, ext: string) =>
       'keepBaseName' in naming ? `${naming.keepBaseName}${ext}` : libraryFileName({ naming, units: payload.units, probe, ext });
@@ -258,14 +226,14 @@ function handle(
       progress(0, PREPARE_STEP.moving);
       const plan = leftover
         ? compare(await deps.probe(leftover, signal), target)
-        : (await exists(kept))
+        : (await statIfExists(kept))
           ? compare(await deps.probe(kept, signal), target)
           : undefined;
       if (leftover && keep) await moveToOriginals(leftover);
       else if (leftover) await removeSource(leftover, outputPath);
       if (replaces) await removeSource(replaces, outputPath);
       const info = await stat(outputPath);
-      const original = keep && (await exists(kept)) ? kept : undefined;
+      const original = keep && (await statIfExists(kept)) ? kept : undefined;
       return {
         class: 'prepare',
         noChange: false,
@@ -296,7 +264,7 @@ function handle(
       const names = (await readdir(outputFolder).catch(() => [])).filter((name) => /\.(mp4|m4v|mkv)$/.test(name) && name.startsWith(lead)).sort();
       for (const name of names) {
         const path = join(outputFolder, name);
-        const info = await exists(path);
+        const info = await statIfExists(path);
         if (!info?.isFile()) continue;
         const restored = fromOriginal && inodeOf(info) === payload.sourceInode;
         if (inodeOf(info) === payload.sourceInode && !restored) continue;
@@ -307,9 +275,9 @@ function handle(
       return undefined;
     };
 
-    try {
+    return await inStaging(deps, job, context, 'Preparation', async (staging) => {
       progress(0, PREPARE_STEP.checkingSource);
-      const atSource = await exists(sourcePath);
+      const atSource = await statIfExists(sourcePath);
       const isSource = atSource !== undefined && inodeOf(atSource) === payload.sourceInode;
       // A kept original still under originals/ that fits is restored, before any resume rule: a restore cut short runs again.
       let originalProbe: ProbeSummary | undefined;
@@ -325,43 +293,30 @@ function handle(
       if (found?.restored) return await restoredAt(found.path, found.probe);
       if (found) return await resumed(found.path, found.probe, isSource ? sourcePath : undefined);
 
-      const source = keep && (await exists(kept)) ? kept : atSource ? sourcePath : undefined;
+      const source = keep && (await statIfExists(kept)) ? kept : atSource ? sourcePath : undefined;
       if (!source) throw new JobFailure('pipelineError', `Source file missing: ${basename(sourcePath)}.`);
 
       const sourceProbe = source === sourcePath && originalProbe ? originalProbe : await deps.probe(source, signal);
       const plan = compare(sourceProbe, target);
       if (plan.fits) return { class: 'prepare', noChange: true };
-      if (plan.streams.some((stream) => stream.reason === 'dvNoFallback'))
-        throw new JobFailure('transcodeFailed', "Dolby Vision without an HDR10 base layer can't be converted on CPU.");
+      refuseDolbyVisionWithoutFallback(plan);
 
-      const needed = estimate((await stat(source)).size, sourceProbe, plan, target) + DEFAULT_LIMITS.freeSpaceMarginBytes;
-      const free = await (deps.freeBytes ?? freeBytesAt)(layout.staging);
-      if (free < needed) throw new JobFailure('diskFull', `Preparation needs ${needed} bytes in staging/ (with the margin); ${free} bytes free.`);
-      await mkdir(staging, { recursive: true });
+      await staging.makeRoom(estimate((await stat(source)).size, sourceProbe, plan, target));
 
       const subtitles = await extractSubtitles({
         source,
         comparison: plan,
         sourceProbe,
-        outDir: join(staging, 'subs'),
-        logPath,
+        outDir: join(staging.folder, 'subs'),
+        logPath: staging.logPath,
         signal,
         onProgress: (fraction) => progress(fraction, PREPARE_STEP.subtitles),
       });
 
       const ext = `.${outputContainer(plan, target)}`;
-      const out = join(staging, `out${ext}`);
-      const detail = mainRunDetail(plan);
-      progress(0, detail);
-      await deps.run({
-        command: 'ffmpeg',
-        args: mainArgs(source, plan, target, { output: out, sourceProbe, ...(subtitles.burn ? { burn: subtitles.burn } : {}) }),
-        signal,
-        logPath,
-        nice: true,
-        ...(sourceProbe.durationMs === undefined ? {} : { durationMs: sourceProbe.durationMs }),
-        onProgress: (fraction) => progress(fraction, detail),
-      });
+      const out = join(staging.folder, `out${ext}`);
+      const args = mainArgs(source, plan, target, { output: out, sourceProbe, ...(subtitles.burn ? { burn: subtitles.burn } : {}) });
+      await staging.encode(args, mainRunDetail(plan), sourceProbe.durationMs);
 
       progress(0, PREPARE_STEP.checkingOutput);
       const outputProbe = await deps.probe(out, signal);
@@ -403,21 +358,6 @@ function handle(
         sourceRemoved: true,
         ...(keep ? { originalPath: kept, originalSidecars: await sidecarsOf(kept) } : {}),
       };
-    } catch (error) {
-      if (signal.aborted) throw error;
-      const failure =
-        error instanceof JobFailure
-          ? error
-          : errorFailureCode(error) === 'diskFull'
-            ? new JobFailure('diskFull', 'The disk ran out of space during preparation.', undefined, { cause: error })
-            : undefined;
-      if (failure) {
-        const storageId = await upload(job, logPath);
-        if (storageId) failure.artifactStorageId = storageId;
-      }
-      throw failure ?? error;
-    } finally {
-      await rm(staging, { recursive: true, force: true });
-    }
+    });
   };
 }
