@@ -5,7 +5,7 @@ import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-import { afterEach, beforeEach, expect, test } from 'vite-plus/test';
+import { afterEach, beforeEach, expect, test, vi } from 'vite-plus/test';
 
 import { ChildFailure, runChild } from '../src/media/prepare.ts';
 import { JobFailure } from '../src/runtime/lease.ts';
@@ -16,7 +16,10 @@ beforeEach(async () => {
   dir = await mkdtemp(join(tmpdir(), 'omnarr-runner-'));
   log = join(dir, 'ffmpeg.log');
 });
-afterEach(() => rm(dir, { recursive: true, force: true }));
+afterEach(async () => {
+  vi.useRealTimers();
+  await rm(dir, { recursive: true, force: true });
+});
 
 /** A stand-in child: a Node script with this body. */
 async function script(body: string): Promise<string[]> {
@@ -57,12 +60,17 @@ test('the watchdog fires on a child that prints nothing at all', async () => {
   expect(error).toMatchObject({ code: 'transcodeFailed' });
 });
 
-test('a child that keeps advancing outlives the stall limit', async () => {
-  const args = await script(`
-    let t = 0;
-    const timer = setInterval(() => { t += 100000; process.stdout.write('out_time_us=' + t + '\\n'); if (t >= 800000) { clearInterval(timer); } }, 60);
-  `);
-  await expect(runChild({ command: node, args, signal: signal(), logPath: log, durationMs: 1000, stallMs: 250 })).resolves.toBeUndefined();
+test('a child that keeps advancing outlives the stall limit, on a clock that moves only between its progress lines', async () => {
+  const args = await script(`for (let t = 100000; t <= 800000; t += 100000) process.stdout.write('out_time_us=' + t + '\\n');`);
+  const stallMs = 250;
+  const fractions: number[] = [];
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+  const almostStall = (fraction: number) => {
+    fractions.push(fraction);
+    vi.advanceTimersByTime(stallMs - 1);
+  };
+  await expect(runChild({ command: node, args, signal: signal(), logPath: log, durationMs: 1000, stallMs, onProgress: almostStall })).resolves.toBeUndefined();
+  expect(fractions).toEqual([0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8]);
 });
 
 test('the abort signal stops the child, and the run rejects with its reason once the child is gone', async () => {
