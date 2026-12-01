@@ -14,6 +14,8 @@ type WatchState = { unitId: string; positionSeconds: number };
 type Published = { workId: string; unitId: string };
 
 const VIEWER = { username: 'e2e_viewer', password: `e2e-viewer-${randomBytes(8).toString('hex')}` };
+const HARBOUR_LIGHTS = '900001';
+const LAMPLIGHT_FERRY = '900011';
 const PAGE_MS = 30_000;
 const PAUSED_AT_SECONDS = 1.5;
 const SAVED_TOLERANCE_SECONDS = 0.25;
@@ -26,6 +28,19 @@ let fileToken: string;
 const query = <T>(name: string, args: Args = {}): Promise<T> => d.admin.query(makeFunctionReference<'query', Args, T>(name), args);
 const action = <T>(name: string, args: Args): Promise<T> => d.admin.action(makeFunctionReference<'action', Args, T>(name), args);
 const streamOrigin = () => `http://127.0.0.1:${ports.stream}`;
+const unitsOf = async (workId: string) => (await query<{ units: DetailUnit[] }>('api/library:detail', { workId })).units;
+
+async function subscribeToSeasonOne(tmdbId: string): Promise<string> {
+  const { library } = await query<SeriesLibrary>('api/library:list', { kind: 'series' });
+  const { workId } = await action<{ workId: string }>('api/library:subscribe', {
+    tmdbId,
+    kind: 'series',
+    libraryId: library.libraryId,
+    releaseProfileId: library.defaultReleaseProfileId,
+    seasons: [1],
+  });
+  return workId;
+}
 
 beforeAll(async () => {
   d = await up();
@@ -79,20 +94,10 @@ test('the Admin creates a Viewer', async () => {
 test('S01E01 is published', async () => {
   await setUpJellyfinThroughProduct(d);
   await action('api/indexers:create', { name: 'Newznab Main', url: 'http://newznab:4120/api', apiKey: NEWZNAB_KEY, priority: 10 });
-  const { library } = await query<SeriesLibrary>('api/library:list', { kind: 'series' });
-  const { workId } = await action<{ workId: string }>('api/library:subscribe', {
-    tmdbId: '900001',
-    kind: 'series',
-    libraryId: library.libraryId,
-    releaseProfileId: library.defaultReleaseProfileId,
-    seasons: [1],
-  });
+  const workId = await subscribeToSeasonOne(HARBOUR_LIGHTS);
   const unit = await waitFor(
     'S01E01 to be ready',
-    async () =>
-      (await query<{ units: DetailUnit[] }>('api/library:detail', { workId })).units.find(
-        (u) => u.tmdbSeason === 1 && u.tmdbEpisode === 1 && u.state === 'ready',
-      ),
+    async () => (await unitsOf(workId)).find((u) => u.tmdbSeason === 1 && u.tmdbEpisode === 1 && u.state === 'ready'),
     600_000,
     1_000,
   );
@@ -157,3 +162,54 @@ test('the stream service refuses an unsigned and an expired URL', async (ctx) =>
   expect((await ranged(forged)).status).toBe(403);
   expect((await ranged(expired)).status).toBe(403);
 });
+
+const sectionTitled = (page: Page, title: string) => page.locator('section').filter({ has: page.getByRole('heading', { name: title, exact: true }) });
+
+test('S01E01 played to its end shows watched, and Next up offers S01E02', async (ctx) => {
+  after(ctx, 'the Admin creates a Viewer', 'S01E01 is published');
+  const page = await signedInViewer();
+  await page.goto(`/watch/play/${published.unitId}?at=0`);
+  await page.waitForFunction(() => {
+    const video = document.querySelector('video');
+    return video !== null && !video.paused && Number.isFinite(video.duration);
+  });
+  await page.locator('video').evaluate((video: HTMLVideoElement) => {
+    video.currentTime = video.duration - 1;
+  });
+  await page.getByText('Marked as watched', { exact: true }).waitFor();
+
+  await page.goto(`/watch/${published.workId}`);
+  await page.locator(`#unit-${published.unitId}`).getByText('Watched', { exact: true }).waitFor();
+
+  await page.goto('/watch');
+  await sectionTitled(page, 'Next up').getByText('S1 · E2 · Episode 2', { exact: true }).waitFor();
+  await page.close();
+}, 180_000);
+
+test('the series page shows the cast from TMDB', async (ctx) => {
+  after(ctx, 'the Admin creates a Viewer', 'S01E01 is published');
+  const page = await signedInViewer();
+  await page.goto(`/watch/${published.workId}`);
+  const cast = sectionTitled(page, 'Cast');
+  await cast.getByText('Tom Hale', { exact: true }).waitFor();
+  await cast.getByText('as Arthur Penrose', { exact: true }).waitFor();
+  await page.close();
+});
+
+test('an episode not aired yet shows its air date and cannot be played', async (ctx) => {
+  after(ctx, 'the Admin creates a Viewer', 'S01E01 is published');
+  const workId = await subscribeToSeasonOne(LAMPLIGHT_FERRY);
+  const unaired = await waitFor(
+    'the unaired S01E02 to be listed',
+    async () => (await unitsOf(workId)).find((u) => u.tmdbSeason === 1 && u.tmdbEpisode === 2),
+    PAGE_MS,
+    500,
+  );
+
+  const page = await signedInViewer();
+  await page.goto(`/watch/${workId}`);
+  const row = page.locator(`#unit-${unaired.unitId}`);
+  await row.getByText('Airs 1 Jan 2099', { exact: true }).waitFor();
+  expect(await row.getByRole('link', { name: /^Play / }).count()).toBe(0);
+  await page.close();
+}, 120_000);

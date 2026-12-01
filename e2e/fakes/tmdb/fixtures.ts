@@ -229,8 +229,42 @@ const OLD_SHOW: Series = {
   translations: [english('Old Show', 'A long-running show someone already had on disk.')],
 };
 
+const ferryEpisodes: Episode[] = [
+  ...episodes(1, 1, '2026-01-08', 950100),
+  {
+    id: 950101,
+    episode_number: 2,
+    season_number: 1,
+    name: 'Episode 2',
+    air_date: '2099-01-01',
+    overview: 'Season 1, episode 2.',
+    still_path: '/still-950101.jpg',
+    runtime: 45,
+  },
+];
+const LAMPLIGHT_FERRY: Series = {
+  id: 900011,
+  name: 'Lamplight Ferry',
+  original_name: 'Lamplight Ferry',
+  overview: 'The last ferry of the night and who rides it.',
+  poster_path: '/lamplight-ferry.jpg',
+  backdrop_path: null,
+  first_air_date: '2026-01-08',
+  origin_country: ['GB'],
+  original_language: 'en',
+  genres: [{ id: 18, name: 'Drama' }],
+  number_of_seasons: 1,
+  status: 'Returning Series',
+  seasons: [{ id: 9501, season_number: 1, name: 'Season 1', air_date: '2026-01-08', episodes: ferryEpisodes }],
+  external_ids: { imdb_id: 'tt9900011', tvdb_id: 7700011 },
+  episode_groups: [],
+  alternative_titles: [],
+  translations: [english('Lamplight Ferry', 'The last ferry of the night and who rides it.')],
+};
+
 export const SERIES: Series[] = [
   HARBOUR_LIGHTS,
+  LAMPLIGHT_FERRY,
   {
     id: 900002,
     name: 'Star Lantern',
