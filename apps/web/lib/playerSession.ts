@@ -178,6 +178,15 @@ export function playerSession(startAt: number, links: PlayerLinks, playOn: PlayO
     return 'reloads';
   }
 
+  function endOpening() {
+    if (streaming.phase === 'opening') streaming = { phase: 'open', stream: streaming.stream };
+  }
+
+  function resumeOpeningAt(at: number) {
+    const { stream } = streaming;
+    streaming = { phase: 'opening', stream: { ...stream, opensAt: at - stream.startsAt }, at };
+  }
+
   async function loadSource(source: PlaySource, at: number) {
     playing.value = source;
     const next = await route(source, at);
@@ -311,7 +320,6 @@ export function playerSession(startAt: number, links: PlayerLinks, playOn: PlayO
     const removers = [
       listen(element, 'loadedmetadata', () => {
         const { stream } = streaming;
-        streaming = { phase: 'open', stream };
         mediaDuration.value = fileDuration(stream, element.duration) ?? mediaDuration.value;
         element.currentTime = stream.opensAt;
         hear(element, stream);
@@ -320,6 +328,7 @@ export function playerSession(startAt: number, links: PlayerLinks, playOn: PlayO
       }),
       listen(element, 'playing', () => {
         started = true;
+        endOpening();
         remuxReopens = 0;
         if (!sourcePlayed) auto.firstFrame(bufferPosition(element));
         sourcePlayed = true;
@@ -377,8 +386,10 @@ export function playerSession(startAt: number, links: PlayerLinks, playOn: PlayO
     if (!video) return;
     const at = Math.min(Math.max(0, seconds), duration.value || seconds);
     currentTime.value = at;
-    if (streaming.stream.seek === 'inPlace') video.currentTime = at;
-    else if (playing.value) {
+    if (streaming.stream.seek === 'inPlace') {
+      if (streaming.phase === 'opening') resumeOpeningAt(at);
+      video.currentTime = at;
+    } else if (playing.value) {
       buffering.value = true;
       await loadSource(playing.value, at);
     }

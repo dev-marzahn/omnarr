@@ -175,6 +175,72 @@ describe('the height the Player plays', () => {
     expect(video.currentTime).toBe(300);
   });
 
+  const metadataBeforeItsSeek = (video: FakeVideo) => {
+    video.currentTime = 0;
+    video.fire('loadedmetadata');
+    video.currentTime = 0;
+    video.fire('timeupdate');
+  };
+
+  test('while Auto switches height, the time holds the resumed position until the new file plays it', async () => {
+    const { session, video } = await playing(0, { play: ladder('a') });
+    video.currentTime = 47;
+    video.fire('timeupdate');
+    video.fire('waiting');
+    video.fire('playing');
+    video.fire('waiting');
+    await vi.waitFor(() => expect(session.playback.value?.url).toBe('http://stream/a/480'));
+    expect(session.currentTime.value).toBe(47);
+    metadataBeforeItsSeek(video);
+    expect(session.currentTime.value).toBe(47);
+    video.fire('playing');
+    video.currentTime = 48;
+    video.fire('timeupdate');
+    expect(session.currentTime.value).toBe(48);
+  });
+
+  test('while a height picked by hand opens, the time holds the resumed position until the new file plays it', async () => {
+    const { session, video } = await playing(0, { play: ladder('a') });
+    video.currentTime = 754;
+    video.fire('timeupdate');
+    await session.choose(480);
+    metadataBeforeItsSeek(video);
+    expect(session.currentTime.value).toBe(754);
+    video.fire('playing');
+    video.currentTime = 755;
+    video.fire('timeupdate');
+    expect(session.currentTime.value).toBe(755);
+  });
+
+  test('a seek before the new height has loaded resumes it at the sought second', async () => {
+    const { session, video, saved } = await playing(0, { play: ladder('a') });
+    video.currentTime = 754;
+    await session.choose(480);
+    await session.seekTo(900);
+    video.currentTime = 0;
+    video.fire('loadedmetadata');
+    expect(video.currentTime).toBe(900);
+    video.currentTime = 0;
+    video.fire('timeupdate');
+    expect(session.currentTime.value).toBe(900);
+    await session.save();
+    expect(saved.at(-1)).toBe(900);
+  });
+
+  test('a seek while a height opens moves the position being resumed', async () => {
+    const { session, video, saved } = await playing(0, { play: ladder('a') });
+    video.currentTime = 754;
+    await session.choose(480);
+    metadataBeforeItsSeek(video);
+    await session.seekTo(900);
+    expect(video.currentTime).toBe(900);
+    video.currentTime = 0;
+    video.fire('timeupdate');
+    expect(session.currentTime.value).toBe(900);
+    await session.save();
+    expect(saved.at(-1)).toBe(900);
+  });
+
   test('a stall while seeking is not the connection', async () => {
     const { session, video } = await playing(0, { play: ladder('a') });
     video.seeking = true;
@@ -594,6 +660,9 @@ describe('the Player session', () => {
     video.currentTime = 0;
     video.fire('loadedmetadata');
     expect(video.currentTime).toBe(300);
+    video.currentTime = 0;
+    video.fire('timeupdate');
+    expect(session.currentTime.value).toBe(300);
   });
 
   test('a stall once the link nears its expiry renews it at once, at the same time, as an expired link only stalls in Safari', async () => {
