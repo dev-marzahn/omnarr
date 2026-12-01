@@ -10,10 +10,12 @@ import type { DataModel, Id } from '../_generated/dataModel';
 import type { MutationCtx } from '../_generated/server';
 import { workMetadataOf } from './write';
 
+export const METADATA_POOL_RETRY = { maxAttempts: 3, initialBackoffMs: 30_000, base: 2 };
+
 export const metadataPool = new Workpool(components.metadataPool, {
   maxParallelism: 2,
   retryActionsByDefault: true,
-  defaultRetryBehavior: { maxAttempts: 3, initialBackoffMs: 30_000, base: 2 },
+  defaultRetryBehavior: METADATA_POOL_RETRY,
 });
 
 /**
