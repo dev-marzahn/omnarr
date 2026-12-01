@@ -6,7 +6,7 @@ import type { PlayerUnitRow } from '@omnarr/contracts';
 import { clock, CONTROLS_HIDE_MS, SEEK_STEP_SECONDS } from '~/lib/player';
 import { decodesHere } from '~/lib/playerDevice';
 import { heightMenu } from '~/lib/playerHeights';
-import { isOverlay } from '~/lib/playerSession';
+import { frameToHold, isOverlay, switchScreen } from '~/lib/playerSession';
 import { playOn, upcoming } from '~/lib/playOn';
 
 const props = defineProps<{ unitId: Id<'units'>; startAt: number; title: string; context: string; workTitle: string }>();
@@ -49,9 +49,31 @@ let hideTimer: ReturnType<typeof setTimeout> | undefined;
 function reveal() {
   controlsShown.value = true;
   clearTimeout(hideTimer);
-  if (!player.value.paused && !player.value.buffering) hideTimer = setTimeout(() => (controlsShown.value = false), CONTROLS_HIDE_MS);
+  const { paused, buffering, heightSwitch } = player.value;
+  if (!paused && !buffering && !heightSwitch) hideTimer = setTimeout(() => (controlsShown.value = false), CONTROLS_HIDE_MS);
 }
-watch(() => [player.value.paused, player.value.buffering], reveal);
+watch(() => [player.value.paused, player.value.buffering, player.value.heightSwitch], reveal);
+
+const heldFrame = ref<HTMLCanvasElement | null>(null);
+const holding = ref(false);
+
+function holdFrame(): boolean {
+  const from = video.value;
+  const canvas = heldFrame.value;
+  if (!from || !canvas || !frameToHold(from.readyState)) return false;
+  canvas.width = from.videoWidth;
+  canvas.height = from.videoHeight;
+  canvas.getContext('2d')?.drawImage(from, 0, 0);
+  return true;
+}
+watch(
+  () => player.value.heightSwitch !== undefined,
+  (switching) => (holding.value = switching && holdFrame()),
+);
+
+const switchShown = computed(() => player.value.heightSwitch && switchScreen(player.value.heightSwitch, holding.value));
+const switchLine = computed(() => (switchShown.value?.shows === 'heldFrame' ? switchShown.value.line : undefined));
+const loadingShown = computed(() => player.value.screen === 'loading' || switchShown.value?.shows === 'loading');
 
 function onPicture(event: PointerEvent) {
   if (event.pointerType === 'touch') {
@@ -146,6 +168,8 @@ const roundButton = 'grid place-items-center rounded-full bg-black/45 text-white
         :label="player.playback.subtitle.label"
       />
     </video>
+    <canvas v-show="holding" ref="heldFrame" class="absolute inset-0 size-full object-contain" />
+    <div v-if="switchLine" class="absolute inset-0 bg-black/50" />
 
     <div v-if="!overlay" class="absolute inset-0" @pointerup="onPicture" />
 
@@ -157,10 +181,11 @@ const roundButton = 'grid place-items-center rounded-full bg-black/45 text-white
       {{ player.subtitleLine }}
     </p>
 
-    <div v-if="player.screen === 'loading' || (player.buffering && !overlay)" class="pointer-events-none absolute inset-0 grid place-items-center">
+    <div v-if="loadingShown || switchLine || (player.buffering && !overlay)" class="pointer-events-none absolute inset-0 grid place-items-center">
       <div class="flex flex-col items-center gap-3">
         <UIcon name="i-lucide-loader-circle" class="size-10 animate-spin" />
-        <p v-if="player.screen === 'loading'" class="text-sm">{{ title }}</p>
+        <p v-if="loadingShown" class="text-sm">{{ title }}</p>
+        <p v-else-if="switchLine" class="text-sm">{{ switchLine }}</p>
         <p v-else class="text-sm">Buffering…</p>
       </div>
     </div>
@@ -244,7 +269,7 @@ const roundButton = 'grid place-items-center rounded-full bg-black/45 text-white
             </button>
           </div>
           <button
-            v-if="player.paused"
+            v-if="player.paused && !player.heightSwitch"
             type="button"
             :class="[roundButton, 'pointer-events-auto absolute left-1/2 top-1/2 hidden size-16 -translate-x-1/2 -translate-y-1/2 sm:grid']"
             aria-label="Play"

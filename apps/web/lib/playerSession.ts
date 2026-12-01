@@ -1,4 +1,13 @@
-import type { PlayAudio, PlayDto, PlayResult, PlaySource, PlaySourceFormat, PlaySubtitle, WatchResult } from '@omnarr/contracts';
+import {
+  heightLabel,
+  type PlayAudio,
+  type PlayDto,
+  type PlayResult,
+  type PlaySource,
+  type PlaySourceFormat,
+  type PlaySubtitle,
+  type WatchResult,
+} from '@omnarr/contracts';
 import { computed, ref, shallowRef } from 'vue';
 
 import { DROPPED_AFTER_MS, RENEW_BEFORE_EXPIRY_MS, SAVE_EVERY_MS } from './player';
@@ -20,7 +29,18 @@ export type PlayerTracks = { audio: PlayAudio[]; subtitles: PlaySubtitle[] };
 
 export type PlayOn = { choice: QualityChoice; held: HeldLanguages; picture?: Playback };
 
-type Streaming = { phase: 'opening'; stream: PlayerStream; at: number } | { phase: 'open'; stream: PlayerStream };
+type Streaming = { phase: 'opening'; stream: PlayerStream; at: number; switchingHeight: boolean } | { phase: 'open'; stream: PlayerStream };
+
+export type HeightSwitch = { to: string | undefined };
+export type SwitchScreen = { shows: 'loading' } | { shows: 'heldFrame'; line: string };
+
+const HAVE_CURRENT_DATA = 2;
+export const frameToHold = (readyState: number) => readyState >= HAVE_CURRENT_DATA;
+
+export function switchScreen(heightSwitch: HeightSwitch, frameHeld: boolean): SwitchScreen {
+  if (!frameHeld) return { shows: 'loading' };
+  return { shows: 'heldFrame', line: heightSwitch.to ? `Switching to ${heightSwitch.to}…` : 'Switching…' };
+}
 
 type MediaEvent = keyof HTMLMediaElementEventMap;
 
@@ -82,7 +102,13 @@ export function playerSession(startAt: number, links: PlayerLinks, playOn: PlayO
   const tracks = shallowRef<PlayerTracks>(NO_TRACKS);
   const picks = ref<TrackPicks>(NO_PICKS);
   const primaryFileId = ref<string>();
+  const streaming = shallowRef<Streaming>({ phase: 'opening', stream: NOTHING_STREAMED, at: startAt, switchingHeight: false });
   const playingHeight = computed(() => heights.value.find((height) => height.source.url === playing.value?.url));
+  const heightSwitch = computed<HeightSwitch | undefined>((shown) => {
+    if (!switchingHeight() || screen.value !== 'playing') return undefined;
+    const to = playing.value?.format ? heightLabel(playing.value.format.heightClass) : undefined;
+    return shown?.to === to ? shown : { to };
+  });
   const duration = computed(() => playback.value?.durationSeconds ?? mediaDuration.value ?? 0);
   const quality = computed(() => qualityLabel(choice.value, playingHeight.value));
   const onPrimary = computed(() => playing.value !== undefined && playing.value.fileId === primaryFileId.value);
@@ -94,10 +120,10 @@ export function playerSession(startAt: number, links: PlayerLinks, playOn: PlayO
   let video: PlayerVideo | undefined;
   let dto: PlayDto | undefined;
   let resumeAt = startAt;
-  let streaming: Streaming = { phase: 'opening', stream: NOTHING_STREAMED, at: startAt };
   let routing: AbortController | undefined;
   let remuxReopens = 0;
   let sourcePlayed = false;
+  let playsOnOpen = true;
   let renewLinkAt = Infinity;
   let started = false;
   let saveTimer: ReturnType<typeof setInterval> | undefined;
@@ -105,8 +131,18 @@ export function playerSession(startAt: number, links: PlayerLinks, playOn: PlayO
   let droppedTimer: ReturnType<typeof setTimeout> | undefined;
   let renewTimer: ReturnType<typeof setTimeout> | undefined;
 
-  const mediaTime = (element: PlayerVideo) => streaming.stream.startsAt + element.currentTime;
-  const position = () => (streaming.phase === 'opening' ? streaming.at : video ? mediaTime(video) : currentTime.value);
+  function switchingHeight(): boolean {
+    const now = streaming.value;
+    return now.phase === 'opening' && now.switchingHeight;
+  }
+
+  const mediaTime = (element: PlayerVideo) => streaming.value.stream.startsAt + element.currentTime;
+
+  function position(): number {
+    const now = streaming.value;
+    if (now.phase === 'opening') return now.at;
+    return video ? mediaTime(video) : currentTime.value;
+  }
 
   const offeredHeights = (play: PlayDto): Height[] =>
     playableHeights(
@@ -120,7 +156,7 @@ export function playerSession(startAt: number, links: PlayerLinks, playOn: PlayO
   }
 
   const bufferPosition = (element: PlayerVideo) => ({
-    bufferedEnd: streaming.stream.startsAt + bufferedEndAt(element.buffered, element.currentTime),
+    bufferedEnd: streaming.value.stream.startsAt + bufferedEndAt(element.buffered, element.currentTime),
     currentTime: mediaTime(element),
   });
 
@@ -150,11 +186,11 @@ export function playerSession(startAt: number, links: PlayerLinks, playOn: PlayO
     if (routed !== requested && held.audio !== undefined) held.audio = heldLanguage(audioLanguage(routed));
   }
 
-  async function route(source: PlaySource, at: number): Promise<PlayerStream | undefined> {
+  async function route(source: PlaySource, at: number, switches: boolean): Promise<PlayerStream | undefined> {
     routing?.abort();
     const load = new AbortController();
     routing = load;
-    streaming = { phase: 'opening', stream: streaming.stream, at };
+    streaming.value = { phase: 'opening', stream: streaming.value.stream, at, switchingHeight: switches };
     currentTime.value = at;
     const requested = picks.value.audio;
     const request = { source, onPrimary: source.fileId === primaryFileId.value, audio: tracks.value.audio, picked: requested, at };
@@ -166,36 +202,42 @@ export function playerSession(startAt: number, links: PlayerLinks, playOn: PlayO
   }
 
   function take(next: PlayerStream, at: number): 'reloads' | 'inPlace' {
-    if (next.url === streaming.stream.url) {
-      streaming = { phase: 'open', stream: next };
+    const switches = switchingHeight();
+    if (next.url === streaming.value.stream.url) {
+      streaming.value = switches ? { phase: 'opening', stream: next, at, switchingHeight: true } : { phase: 'open', stream: next };
       if (video) hear(video, next);
       return 'inPlace';
     }
-    streaming = { phase: 'opening', stream: next, at };
+    streaming.value = { phase: 'opening', stream: next, at, switchingHeight: switches };
     sourcePlayed = false;
     auto.loaded(next.startsAt + next.opensAt);
     playback.value = playbackOf(next.url);
     return 'reloads';
   }
 
-  function endOpening() {
-    if (streaming.phase === 'opening') streaming = { phase: 'open', stream: streaming.stream };
+  const openingHere = () => !routing && streaming.value.phase === 'opening';
+
+  function frameShown() {
+    if (openingHere()) streaming.value = { phase: 'open', stream: streaming.value.stream };
+    buffering.value = false;
+    stopStallTimers();
   }
 
   function resumeOpeningAt(at: number) {
-    const { stream } = streaming;
-    streaming = { phase: 'opening', stream: { ...stream, opensAt: at - stream.startsAt }, at };
+    const now = streaming.value;
+    if (now.phase !== 'opening') return;
+    streaming.value = { ...now, stream: { ...now.stream, opensAt: at - now.stream.startsAt }, at };
   }
 
-  async function loadSource(source: PlaySource, at: number) {
+  async function loadSource(source: PlaySource, at: number, switches: boolean) {
     playing.value = source;
-    const next = await route(source, at);
+    const next = await route(source, at, switches);
     if (next) take(next, at);
   }
 
   async function leaveRemux(at: number) {
     settleAudio(picks.value.audio, plainTrack(tracks.value.audio));
-    if (playing.value) await loadSource(playing.value, at);
+    if (playing.value) await loadSource(playing.value, at, switchingHeight());
   }
 
   async function reopenRemux(at: number) {
@@ -205,9 +247,9 @@ export function playerSession(startAt: number, links: PlayerLinks, playOn: PlayO
       return;
     }
     remuxReopens++;
-    const busy = streaming.stream;
+    const busy = streaming.value.stream;
     await new Promise((waited) => setTimeout(waited, BUSY_WAIT_MS));
-    if (streaming.stream === busy) video?.load();
+    if (streaming.value.stream === busy) video?.load();
   }
 
   function showNothingPlays() {
@@ -223,7 +265,7 @@ export function playerSession(startAt: number, links: PlayerLinks, playOn: PlayO
       showNothingPlays();
       return false;
     }
-    if (reload || source.fileId !== playing.value?.fileId) await loadSource(source, at);
+    if (reload || source.fileId !== playing.value?.fileId) await loadSource(source, at, switchingHeight());
     return true;
   }
 
@@ -251,7 +293,7 @@ export function playerSession(startAt: number, links: PlayerLinks, playOn: PlayO
     if (!height || height.source.url === playing.value?.url) return;
     stopStallTimers();
     buffering.value = true;
-    await loadSource(height.source, position());
+    await loadSource(height.source, position(), true);
   }
 
   function read() {
@@ -315,36 +357,37 @@ export function playerSession(startAt: number, links: PlayerLinks, playOn: PlayO
     subtitleLine.value = cueText(track.cues ?? [], mediaTime(element));
   }
 
+  function pausedHere() {
+    paused.value = true;
+    buffering.value = false;
+    stopTimers();
+    void save();
+  }
+
   function attach(element: PlayerVideo): () => void {
     video = element;
     const removers = [
       listen(element, 'loadedmetadata', () => {
-        const { stream } = streaming;
+        const { stream } = streaming.value;
         mediaDuration.value = fileDuration(stream, element.duration) ?? mediaDuration.value;
         element.currentTime = stream.opensAt;
         hear(element, stream);
         showSubtitleLine(element);
-        element.play().catch(() => (paused.value = true));
+        if (playsOnOpen) element.play().catch(() => (paused.value = true));
       }),
       listen(element, 'playing', () => {
         started = true;
-        endOpening();
+        frameShown();
         remuxReopens = 0;
         if (!sourcePlayed) auto.firstFrame(bufferPosition(element));
         sourcePlayed = true;
+        playsOnOpen = true;
         paused.value = false;
-        buffering.value = false;
-        stopStallTimers();
         screen.value = 'playing';
         saveTimer ??= setInterval(() => void save(), SAVE_EVERY_MS);
         readTimer ??= setInterval(read, READ_EVERY_MS);
       }),
-      listen(element, 'pause', () => {
-        paused.value = true;
-        buffering.value = false;
-        stopTimers();
-        void save();
-      }),
+      listen(element, 'pause', pausedHere),
       listen(element, 'waiting', () => {
         buffering.value = true;
         stopStallTimers();
@@ -358,11 +401,14 @@ export function playerSession(startAt: number, links: PlayerLinks, playOn: PlayO
         noteStall();
       }),
       listen(element, 'timeupdate', () => {
-        if (streaming.phase === 'opening') return;
+        if (streaming.value.phase === 'opening') return;
         currentTime.value = mediaTime(element);
         showSubtitleLine(element);
       }),
-      listen(element, 'seeked', () => void save()),
+      listen(element, 'seeked', () => {
+        if (element.paused && openingHere()) frameShown();
+        void save();
+      }),
       listen(element, 'ended', async () => {
         stopTimers();
         const result = await save(duration.value);
@@ -372,7 +418,7 @@ export function playerSession(startAt: number, links: PlayerLinks, playOn: PlayO
       listen(element, 'error', () => {
         const at = position();
         if (sourcePlayed) void renewLink(at);
-        else if (streaming.stream.seek === 'reload') void reopenRemux(at);
+        else if (streaming.value.stream.seek === 'reload') void reopenRemux(at);
         else void giveUpOnSource(at);
       }),
     ];
@@ -386,12 +432,12 @@ export function playerSession(startAt: number, links: PlayerLinks, playOn: PlayO
     if (!video) return;
     const at = Math.min(Math.max(0, seconds), duration.value || seconds);
     currentTime.value = at;
-    if (streaming.stream.seek === 'inPlace') {
-      if (streaming.phase === 'opening') resumeOpeningAt(at);
+    if (streaming.value.stream.seek === 'inPlace') {
+      resumeOpeningAt(at);
       video.currentTime = at;
     } else if (playing.value) {
       buffering.value = true;
-      await loadSource(playing.value, at);
+      await loadSource(playing.value, at, switchingHeight());
     }
   }
 
@@ -402,7 +448,7 @@ export function playerSession(startAt: number, links: PlayerLinks, playOn: PlayO
     held.audio = heldLanguage(track.language);
     if (!playing.value) return;
     const at = position();
-    const next = await route(playing.value, at);
+    const next = await route(playing.value, at, switchingHeight());
     if (!next || take(next, at) === 'inPlace') return;
     stopStallTimers();
     buffering.value = true;
@@ -429,6 +475,7 @@ export function playerSession(startAt: number, links: PlayerLinks, playOn: PlayO
     heights,
     choice,
     quality,
+    heightSwitch,
     tracks,
     picks,
     audioChoices,
@@ -443,8 +490,15 @@ export function playerSession(startAt: number, links: PlayerLinks, playOn: PlayO
     },
     togglePlay() {
       if (!video) return;
-      if (video.paused) video.play().catch(() => (paused.value = true));
-      else video.pause();
+      const resumes = paused.value;
+      playsOnOpen = resumes;
+      if (resumes) {
+        video.play().catch(() => (paused.value = true));
+        return;
+      }
+      const pauseComes = !video.paused;
+      video.pause();
+      if (!pauseComes) pausedHere();
     },
     seekTo,
     pickAudio,
