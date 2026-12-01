@@ -1,12 +1,23 @@
-import { type PlayableSources, type ProbeStream, type ProbeSummary, PROTOCOL_VERSION, type RungHeight, type VideoStream } from '@omnarr/contracts';
+import {
+  HOME_ROW_CARDS,
+  type PlayableSources,
+  type AudioStream,
+  type ProbeStream,
+  type ProbeSummary,
+  PROTOCOL_VERSION,
+  type RungHeight,
+  UnitState,
+  type VideoStream,
+  ViewerUnitStateName,
+} from '@omnarr/contracts';
 import { STREAM_TOKEN_LIFETIME_MS, verifyStreamToken } from '@omnarr/contracts/stream';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vite-plus/test';
 
-import { api, components } from '../convex/_generated/api';
-import type { Id } from '../convex/_generated/dataModel';
+import { api } from '../convex/_generated/api';
+import type { Doc, Id } from '../convex/_generated/dataModel';
 import { PAGE_OF_ROWS } from '../convex/lib/limits';
 import { SEASON_1, seedFile, seedShow, seedUnit, settleUnitStates, WEBDL_PATH } from './fakePrepare';
-import { asAdmin, seedLibraries, settleSearches, setup, type Backend, type Libraries } from './setup';
+import { asAdmin, seedLibraries, settleSearches, setup, signedIn, type Backend, type Libraries } from './setup';
 
 const SECRET = 'test-stream-signing-secret-0123456789';
 const DURATION_SECONDS = 1000;
@@ -45,23 +56,6 @@ let libraries: Libraries;
 let workId: Id<'works'>;
 let pilot: Id<'units'>;
 
-async function signedIn(role: 'admin' | 'viewer', username: string) {
-  const { userId, sessionId } = await t.run(async (ctx) => {
-    const now = Date.now();
-    const create = (input: object) => ctx.runMutation(components.betterAuth.adapter.create, { input } as never) as Promise<{ _id: string }>;
-    const user = await create({
-      model: 'user',
-      data: { name: username, email: `${username}@users.invalid`, emailVerified: false, username, role, createdAt: now, updatedAt: now },
-    });
-    const session = await create({
-      model: 'session',
-      data: { userId: user._id, token: `token-${username}`, expiresAt: 8.64e15, createdAt: now, updatedAt: now },
-    });
-    return { userId: user._id, sessionId: session._id };
-  });
-  return { id: userId, as: t.withIdentity({ subject: userId, sessionId }) };
-}
-
 let mara: Awaited<ReturnType<typeof signedIn>>;
 
 beforeEach(async () => {
@@ -77,82 +71,251 @@ beforeEach(async () => {
     sidecars: [{ path: SIDECAR, language: 'fr', forced: false, sdh: false, format: 'srt' }],
   });
   await settleUnitStates(t);
-  mara = await signedIn('viewer', 'mara');
+  mara = await signedIn(t, 'viewer', 'mara');
 });
 
 afterEach(() => vi.unstubAllEnvs());
 
 const watchRows = () => t.run((ctx) => ctx.db.query('watchStates').collect());
 
-describe('what a Viewer sees', () => {
-  test('only Units with a Primary, with no pipeline fields: a Unit downloading or holding only a staged file is absent', async () => {
-    const downloading = await seedUnit(t, workId, 2, 'Downloading');
-    const staged = await seedUnit(t, workId, 3, 'Staged');
-    await seedFile(t, { unitIds: [staged], kind: 'staged', path: `${SEASON_1}/Show - S01E03.mkv`, inode: '2049:103' });
-    const nothingYet = await seedShow(t, libraries, { title: 'Nothing Yet', folder: 'Nothing Yet' });
-    await seedUnit(t, nothingYet, 1);
-    await settleUnitStates(t);
-    await t.run((ctx) => ctx.db.patch(downloading, { derivedState: 'downloading' }));
+const DAY_MS = 86_400_000;
+const startOfToday = () => Math.floor(Date.now() / DAY_MS) * DAY_MS;
+const patchUnit = (unitId: Id<'units'>, fields: Partial<Doc<'units'>>) => t.run((ctx) => ctx.db.patch(unitId, fields));
+const stateOf = async (unitId: Id<'units'>) => (await mara.as.query(api.api.player.unit, { unitId }))?.state ?? null;
 
-    const unseen = { watched: false, progress: null };
-    expect(await mara.as.query(api.api.player.library, { kind: 'series' })).toEqual({
-      works: [{ workId, kind: 'series', title: 'Show', year: 2019, seasons: 1, watch: unseen }],
-    });
-    expect(await mara.as.query(api.api.player.library, { kind: 'movies' })).toEqual({ works: [] });
-    expect(await mara.as.query(api.api.player.work, { workId })).toEqual({
-      workId,
-      kind: 'series',
-      title: 'Show',
-      year: 2019,
-      seasons: 1,
-      watch: unseen,
-      nextUnitId: pilot,
-      nextPlayable: {
-        formats: [{ container: 'matroska', heightClass: 1080, bitRateKbps: 12_000, video: { codec: 'h264', bitDepth: 8, hdr: 'sdr' } }],
-        rungDue: false,
-      },
-      units: [
-        {
-          unitId: pilot,
-          kind: 'episode',
-          season: 1,
-          episode: 1,
-          title: 'Pilot',
-          durationSeconds: DURATION_SECONDS,
-          watch: { watched: false, resumeSeconds: null },
-        },
-      ],
-    });
-    expect(await mara.as.query(api.api.player.work, { workId: nothingYet })).toBeNull();
-    expect(await mara.as.query(api.api.player.unit, { unitId: downloading })).toBeNull();
-    expect(await mara.as.query(api.api.player.unit, { unitId: staged })).toBeNull();
-    expect(await mara.as.query(api.api.player.unit, { unitId: pilot })).toMatchObject({ unitId: pilot, work: { workId, title: 'Show' } });
+async function preparingFirstImport(season: number, episode: number): Promise<Id<'units'>> {
+  const unitId = await seedUnit(t, workId, episode, 'First import', season);
+  const path = `${SEASON_1}/Show - S0${season}E0${episode}.mkv`;
+  const { versionIds } = await seedFile(t, { unitIds: [unitId], kind: 'staged', path, inode: `2049:${season}0${episode}` });
+  await t.run((ctx) => ctx.db.insert('publications', { unitId, fileVersionId: versionIds[0]!, generation: 0, target: 'jellyfin', state: 'pending' }));
+  return unitId;
+}
+
+describe('the Viewer Unit states', () => {
+  test('a Unit with a Primary is playable, and one whose first file is being prepared is preparing', async () => {
+    const preparing = await preparingFirstImport(2, 1);
+    await settleUnitStates(t);
+    expect((await t.run((ctx) => ctx.db.get(preparing)))?.derivedState).toBe('preparing');
+    expect(await stateOf(pilot)).toEqual({ name: 'playable' });
+    expect(await stateOf(preparing)).toEqual({ name: 'preparing' });
   });
 
-  test('a Unit preparing on its first import, with no Primary yet, is neither on the card nor on the Work page', async () => {
-    const importing = await seedUnit(t, workId, 1, 'Importing', 2);
-    const { versionIds } = await seedFile(t, { unitIds: [importing], kind: 'staged', path: `${SEASON_1}/Show - S02E01.mkv`, inode: '2049:201' });
+  test('a Unit whose Primary file is gone is not playable and carries no sources, before its stored state catches up', async () => {
+    await t.run(async (ctx) => {
+      const versions = await ctx.db
+        .query('fileVersions')
+        .withIndex('by_unit', (q) => q.eq('unitId', pilot))
+        .collect();
+      await Promise.all(versions.map(({ fileId }) => ctx.db.patch(fileId, { missingSince: Date.now() })));
+    });
+    expect((await t.run((ctx) => ctx.db.get(pilot)))?.derivedState).toBe('notInTargetFormat');
+    const unit = await mara.as.query(api.api.player.unit, { unitId: pilot });
+    expect(unit?.state).toEqual({ name: 'comingSoon' });
+    expect(unit).not.toHaveProperty('playable');
+    expect(await mara.as.query(api.api.player.work, { workId })).not.toHaveProperty('nextPlayable');
+  });
+
+  test('only a playable Unit carries its play sources, on its own page and as the next Unit of its Work', async () => {
+    const preparing = await preparingFirstImport(2, 1);
+    await settleUnitStates(t);
+    const sources = { formats: [expect.objectContaining({ heightClass: 1080 })], rungDue: false };
+    expect((await mara.as.query(api.api.player.unit, { unitId: pilot }))?.playable).toEqual(sources);
+    expect(await mara.as.query(api.api.player.unit, { unitId: preparing })).not.toHaveProperty('playable');
+    expect(await mara.as.query(api.api.player.work, { workId })).toMatchObject({ nextUnitId: pilot, nextPlayable: sources });
+
+    await mara.as.mutation(api.api.player.setWatched, { unitId: pilot, watched: true });
+    const work = await mara.as.query(api.api.player.work, { workId });
+    expect(work).toMatchObject({ nextUnitId: preparing });
+    expect(work).not.toHaveProperty('nextPlayable');
+  });
+
+  test('an unmonitored Unit whose first file is being prepared is preparing, aired or not', async () => {
+    const aired = await preparingFirstImport(2, 1);
+    const upcoming = await preparingFirstImport(2, 2);
+    await patchUnit(aired, { monitored: false });
+    await patchUnit(upcoming, { monitored: false, airDateUtc: startOfToday() + 3 * DAY_MS });
+    await settleUnitStates(t);
+    expect((await t.run((ctx) => ctx.db.get(aired)))?.derivedState).toBe('notMonitored');
+    expect(await stateOf(aired)).toEqual({ name: 'preparing' });
+    expect(await stateOf(upcoming)).toEqual({ name: 'preparing' });
+  });
+
+  test('an aired, monitored Unit with no Primary is coming soon, whatever the pipeline is doing with it', async () => {
+    const unitId = await seedUnit(t, workId, 2);
+    await settleUnitStates(t);
+    expect(await stateOf(unitId)).toEqual({ name: 'comingSoon' });
+    for (const derivedState of ['searching', 'grabbed', 'downloading', 'repairUnpack', 'importing'] as const) {
+      await patchUnit(unitId, { derivedState });
+      expect(await stateOf(unitId)).toEqual({ name: 'comingSoon' });
+    }
+  });
+
+  test('a failed grab reads coming soon', async () => {
+    const unitId = await seedUnit(t, workId, 2);
     await t.run((ctx) =>
-      ctx.db.insert('publications', { unitId: importing, fileVersionId: versionIds[0]!, generation: 0, target: 'jellyfin', state: 'pending' }),
+      ctx.db.insert('issues', { scope: 'unit', unitId, failureCode: 'missingArticles', class: 'badRelease', state: 'open', fixActions: [] }),
     );
     await settleUnitStates(t);
-    expect((await t.run((ctx) => ctx.db.get(importing)))?.derivedState).toBe('preparing');
-    await mara.as.mutation(api.api.player.setWatched, { unitId: pilot, watched: true });
-
-    const watched = { watched: true, progress: null };
-    expect((await mara.as.query(api.api.player.library, { kind: 'series' })).works).toMatchObject([{ seasons: 1, watch: watched }]);
-    expect(await mara.as.query(api.api.player.work, { workId })).toMatchObject({ seasons: 1, watch: watched, units: [{ unitId: pilot }] });
-    expect(await mara.as.query(api.api.player.unit, { unitId: importing })).toBeNull();
+    expect((await t.run((ctx) => ctx.db.get(unitId)))?.derivedState).toBe('failed');
+    expect(await stateOf(unitId)).toEqual({ name: 'comingSoon' });
   });
 
-  test('a Unit whose Primary is missing from disk is gone from the library', async () => {
+  test('a Unit not aired yet airs on its calendar date, and one with no date has none, monitored or not', async () => {
+    const airs = await seedUnit(t, workId, 2);
+    const undated = await seedUnit(t, workId, 3);
+    await patchUnit(airs, { airDateUtc: startOfToday() + 3 * DAY_MS, monitored: false });
+    await patchUnit(undated, { airDateUtc: undefined });
+    await settleUnitStates(t);
+    const airDate = new Date(startOfToday() + 3 * DAY_MS).toISOString().slice(0, 10);
+    expect(await stateOf(airs)).toEqual({ name: 'airs', airDate });
+    expect(await stateOf(undated)).toEqual({ name: 'noAirDate' });
+    await patchUnit(airs, { monitored: true });
+    expect(await stateOf(airs)).toEqual({ name: 'airs', airDate });
+  });
+
+  test('an episode airing today reads coming soon from the start of its date', async () => {
+    const today = await seedUnit(t, workId, 2);
+    await patchUnit(today, { airDateUtc: startOfToday() });
+    await settleUnitStates(t);
+    expect(await stateOf(today)).toEqual({ name: 'comingSoon' });
+  });
+
+  test('an aired, unmonitored Unit with no Primary is hidden everywhere; with a Primary it plays', async () => {
+    const hidden = await seedUnit(t, workId, 2);
+    await patchUnit(hidden, { monitored: false });
+    await patchUnit(pilot, { monitored: false });
+    await settleUnitStates(t);
+    expect(await mara.as.query(api.api.player.unit, { unitId: hidden })).toBeNull();
+    expect((await mara.as.query(api.api.player.work, { workId }))?.units.map((unit) => unit.unitId)).toEqual([pilot]);
+    expect(await stateOf(pilot)).toEqual({ name: 'playable' });
+  });
+
+  test('a Unit whose Primary is missing from disk takes its state and keeps its Watch state', async () => {
+    await mara.as.mutation(api.api.player.setWatched, { unitId: pilot, watched: true });
     await t.run(async (ctx) => {
       const file = (await ctx.db.query('files').collect())[0]!;
       await ctx.db.patch(file._id, { missingSince: Date.now() });
     });
     await settleUnitStates(t);
-    expect(await mara.as.query(api.api.player.library, { kind: 'series' })).toEqual({ works: [] });
-    expect(await mara.as.query(api.api.player.unit, { unitId: pilot })).toBeNull();
+    expect(await mara.as.query(api.api.player.unit, { unitId: pilot })).toMatchObject({
+      state: { name: 'comingSoon' },
+      watch: { watched: true, resumeSeconds: null },
+      durationSeconds: null,
+    });
+    expect(await mara.as.mutation(api.api.player.play, { unitId: pilot })).toEqual({ error: 'notPlayable' });
+  });
+
+  test('specials sit after the last season', async () => {
+    const special = await seedUnit(t, workId, 1, 'Special', 0);
+    const second = await seedUnit(t, workId, 1, 'Second season', 2);
+    await settleUnitStates(t);
+    expect((await mara.as.query(api.api.player.work, { workId }))?.units.map((unit) => unit.unitId)).toEqual([pilot, second, special]);
+  });
+
+  test("the Viewer states are the journeys' own, with no pipeline state among them", () => {
+    expect(ViewerUnitStateName.options).toEqual(['playable', 'preparing', 'comingSoon', 'airs', 'noAirDate']);
+    const pipelineOnly = UnitState.exclude(['preparing']).options as readonly string[];
+    expect(ViewerUnitStateName.options.filter((name) => pipelineOnly.includes(name))).toEqual([]);
+  });
+});
+
+describe('what a Viewer sees', () => {
+  test('a Work with nothing playable shows in its library and on its title page, and offers nothing to play', async () => {
+    const nothingYet = await seedShow(t, libraries, { title: 'Nothing Yet', folder: 'Nothing Yet' });
+    const comingSoon = await seedUnit(t, nothingYet, 1, 'Pilot');
+    await settleUnitStates(t);
+
+    const unseen = { watched: false, progress: null };
+    expect(await mara.as.query(api.api.player.library, { kind: 'series' })).toEqual({
+      works: [
+        { workId: nothingYet, kind: 'series', title: 'Nothing Yet', year: 2019, seasons: 1, watch: unseen, state: { name: 'comingSoon' } },
+        { workId, kind: 'series', title: 'Show', year: 2019, seasons: 1, watch: unseen, state: { name: 'playable' } },
+      ],
+    });
+    expect(await mara.as.query(api.api.player.work, { workId: nothingYet })).toEqual({
+      workId: nothingYet,
+      kind: 'series',
+      title: 'Nothing Yet',
+      year: 2019,
+      seasons: 1,
+      watch: unseen,
+      state: { name: 'comingSoon' },
+      nextUnitId: comingSoon,
+      details: { genres: [], cast: [], crew: [] },
+      units: [
+        {
+          unitId: comingSoon,
+          kind: 'episode',
+          season: 1,
+          episode: 1,
+          title: 'Pilot',
+          airDate: '2019-01-01',
+          durationSeconds: null,
+          watch: { watched: false, resumeSeconds: null },
+          state: { name: 'comingSoon' },
+        },
+      ],
+    });
+    expect(await mara.as.query(api.api.player.unit, { unitId: comingSoon })).not.toHaveProperty('playable');
+    expect(await mara.as.mutation(api.api.player.play, { unitId: comingSoon })).toEqual({ error: 'notPlayable' });
+  });
+
+  test('a series with no shown Unit has no episodes yet, and still shows', async () => {
+    const empty = await seedShow(t, libraries, { title: 'Empty', folder: 'Empty' });
+    await t.run((ctx) =>
+      ctx.db.insert('units', { workId: empty, kind: 'episode', tmdbSeason: 1, tmdbEpisode: 1, airDateUtc: 0, monitored: false, derivedState: 'notMonitored' }),
+    );
+    expect((await mara.as.query(api.api.player.library, { kind: 'series' })).works[0]).toMatchObject({
+      workId: empty,
+      seasons: 0,
+      state: { name: 'nothingYet' },
+    });
+    expect(await mara.as.query(api.api.player.work, { workId: empty })).toMatchObject({ units: [], state: { name: 'nothingYet' } });
+    expect(await mara.as.query(api.api.player.work, { workId: empty })).not.toHaveProperty('nextUnitId');
+  });
+
+  test('a Work card is watched only when it has something playable and all of it is watched', async () => {
+    const preparing = await preparingFirstImport(2, 1);
+    await settleUnitStates(t);
+    await mara.as.mutation(api.api.player.setWatched, { unitId: pilot, watched: true });
+    const watched = { watched: true, progress: null };
+    expect((await mara.as.query(api.api.player.library, { kind: 'series' })).works).toMatchObject([{ seasons: 2, watch: watched }]);
+    expect(await mara.as.query(api.api.player.work, { workId })).toMatchObject({ watch: watched, units: [{ unitId: pilot }, { unitId: preparing }] });
+  });
+
+  test("a title page and an episode page carry the Work's details", async () => {
+    const details = {
+      genres: ['Drama'],
+      runtimeMin: 45,
+      cast: [{ name: 'Mara Quill', character: 'Edith Marsh' }],
+      crew: [{ job: 'creator' as const, name: 'Ivo Brennan' }],
+    };
+    await t.run((ctx) => ctx.db.insert('workMetadata', { workId, buildState: 'ready', mappingNotes: [], projectionVersion: 0, nextSyncAt: 0, details }));
+    expect((await mara.as.query(api.api.player.work, { workId }))!.details).toEqual(details);
+    expect((await mara.as.query(api.api.player.unit, { unitId: pilot }))!.details).toEqual(details);
+  });
+
+  test('each episode carries its air date, and one with none carries no date', async () => {
+    const undated = await seedUnit(t, workId, 2);
+    await patchUnit(undated, { airDateUtc: undefined });
+    await settleUnitStates(t);
+    const { units } = (await mara.as.query(api.api.player.work, { workId }))!;
+    expect(units.find((unit) => unit.unitId === pilot)!.airDate).toBe('2019-01-01');
+    expect(units.find((unit) => unit.unitId === undated)).not.toHaveProperty('airDate');
+  });
+
+  test('a series TMDB calls ended or canceled ends in the year of its last air date, even an episode the Viewer is not shown; one still running has no end', async () => {
+    const finale = await seedUnit(t, workId, 1, 'Finale', 3);
+    await patchUnit(finale, { airDateUtc: Date.UTC(2022, 4, 1), monitored: false });
+    const meta = await t.run((ctx) =>
+      ctx.db.insert('workMetadata', { workId, buildState: 'ready', mappingNotes: [], projectionVersion: 0, nextSyncAt: 0, tmdbStatus: 'Returning Series' }),
+    );
+    const endYear = async () => (await mara.as.query(api.api.player.work, { workId }))!;
+    expect(await endYear()).not.toHaveProperty('endYear');
+    for (const tmdbStatus of ['Ended', 'Canceled']) {
+      await t.run((ctx) => ctx.db.patch(meta, { tmdbStatus }));
+      expect(await endYear()).toMatchObject({ endYear: 2022 });
+    }
   });
 
   test('a caller that is not signed in is refused', async () => {
@@ -175,16 +338,24 @@ describe('play', () => {
         format: { container: 'matroska', heightClass: 1080, bitRateKbps: 12_000, video: { codec: 'h264', bitDepth: 8, hdr: 'sdr' } },
       },
     ]);
-    expect(rest).toEqual({ rungDue: false, linksExpireInMs: STREAM_TOKEN_LIFETIME_MS, durationSeconds: DURATION_SECONDS, resumeSeconds: 120, watched: false });
+    expect(rest).toEqual({
+      rungDue: false,
+      audio: [],
+      preferences: { audioLanguages: [], subtitleLanguages: [], showSubtitles: 'whenAudioUnlisted' },
+      linksExpireInMs: STREAM_TOKEN_LIFETIME_MS,
+      durationSeconds: DURATION_SECONDS,
+      resumeSeconds: 120,
+      watched: false,
+    });
 
     const claimsOf = (url: string) => verifyStreamToken(url.split('/').pop()!, SECRET, Date.now());
     expect(fileUrl).toMatch(/^https:\/\/stream\.example\.net\/v1\/file\//);
     expect(await claimsOf(fileUrl)).toMatchObject({ viewerId: mara.id, path: WEBDL_PATH, kind: 'file' });
     expect(subtitles.map(({ url: _url, ...subtitle }) => subtitle)).toEqual([
-      { label: 'English', language: 'en', default: true, forced: false },
-      { label: 'German forced', language: 'de', default: false, forced: true },
-      { label: 'Unknown language SDH', default: false, forced: false },
-      { label: 'French', language: 'fr', default: false, forced: false },
+      { label: 'English', language: 'en', default: true, forced: false, hearingImpaired: false },
+      { label: 'German forced', language: 'de', default: false, forced: true, hearingImpaired: false },
+      { label: 'Unknown language SDH', default: false, forced: false, hearingImpaired: true },
+      { label: 'French', language: 'fr', default: false, forced: false, hearingImpaired: false },
     ]);
     expect(await Promise.all(subtitles.map((subtitle) => claimsOf(subtitle.url)))).toEqual([
       expect.objectContaining({ viewerId: mara.id, path: WEBDL_PATH, kind: 'subtitle', track: 2 }),
@@ -193,6 +364,42 @@ describe('play', () => {
       expect.not.objectContaining({ track: expect.anything() }),
     ]);
     expect(await claimsOf(subtitles[3]!.url)).toMatchObject({ path: SIDECAR, kind: 'subtitle' });
+  });
+
+  test("lists the file's audio tracks, each signed for a remux, and marks the one the plain file plays", async () => {
+    const stereo = (index: number, fields: Partial<AudioStream>): AudioStream => ({
+      index,
+      kind: 'audio',
+      codec: 'aac',
+      channels: 2,
+      default: false,
+      forced: false,
+      hearingImpaired: false,
+      ...fields,
+    });
+    await t.run(async (ctx) => {
+      const file = (await ctx.db.query('files').collect())[0]!;
+      const audio = [
+        stereo(1, { language: 'en', title: 'Commentary' }),
+        stereo(6, { language: 'ja', channels: 6, default: true }),
+        stereo(7, { language: 'und' }),
+      ];
+      await ctx.db.patch(file._id, { probe: { ...PROBE, streams: [...PROBE.streams, ...audio] } });
+    });
+    const result = await mara.as.mutation(api.api.player.play, { unitId: pilot });
+    if (!('play' in result)) throw new Error(`refused: ${result.error}`);
+    const { audio } = result.play;
+    expect(audio.map(({ remuxUrl: _url, ...track }) => track)).toEqual([
+      { language: 'en', title: 'Commentary', channels: 2, default: false, inPlainFile: false },
+      { language: 'ja', channels: 6, default: true, inPlainFile: true },
+      { channels: 2, default: false, inPlainFile: false },
+    ]);
+    const claimsOf = (url: string) => verifyStreamToken(url.split('/').pop()!, SECRET, Date.now());
+    expect(await Promise.all(audio.map(({ remuxUrl }) => claimsOf(remuxUrl)))).toEqual([
+      expect.objectContaining({ viewerId: mara.id, path: WEBDL_PATH, kind: 'file', audio: 1 }),
+      expect.objectContaining({ audio: 6 }),
+      expect.objectContaining({ audio: 7 }),
+    ]);
   });
 
   test('refuses a Unit without a Primary', async () => {
@@ -341,7 +548,7 @@ describe('the heights a Unit plays at', () => {
   test('a Rung is due while one is queued for the Primary, and no longer once its job is cancelled', async () => {
     const jobId = await queueRung(1080);
     expect((await played()).rungDue).toBe(true);
-    expect((await mara.as.query(api.api.player.unit, { unitId: second }))?.playable.rungDue).toBe(true);
+    expect((await mara.as.query(api.api.player.unit, { unitId: second }))?.playable?.rungDue).toBe(true);
     await t.run((ctx) => ctx.db.patch(jobId, { cancelRequested: true }));
     expect((await played()).rungDue).toBe(false);
   });
@@ -395,7 +602,7 @@ describe('Watch state', () => {
   });
 
   test("each Viewer's Watch state is its own, and the Admin has one too", async () => {
-    const admin = await signedIn('admin', 'leon');
+    const admin = await signedIn(t, 'admin', 'leon');
     await save(400);
     expect((await admin.as.query(api.api.player.unit, { unitId: pilot }))!.watch).toEqual({ watched: false, resumeSeconds: null });
     await admin.as.mutation(api.api.player.setWatched, { unitId: pilot, watched: true });
@@ -436,9 +643,24 @@ describe("a Work's next episode and progress", () => {
   const work = async () => (await mara.as.query(api.api.player.work, { workId }))!;
   const card = async () => (await mara.as.query(api.api.player.library, { kind: 'series' })).works[0]!;
 
-  test('counts the seasons that hold a playable episode', async () => {
-    await seedUnit(t, workId, 1, 'Not here yet', 3);
-    expect(await card()).toMatchObject({ kind: 'series', seasons: 2 });
+  test('counts the seasons that hold a shown episode', async () => {
+    await seedUnit(t, workId, 1, 'Coming soon', 3);
+    await patchUnit(await seedUnit(t, workId, 1, 'Hidden', 4), { monitored: false });
+    await settleUnitStates(t);
+    expect(await card()).toMatchObject({ kind: 'series', seasons: 3 });
+  });
+
+  test('with nothing watched and the first episode not playable, plays the first playable one', async () => {
+    await patchUnit(pilot, { derivedState: 'wanted' });
+    expect((await work()).units[0]).toMatchObject({ unitId: pilot, state: { name: 'comingSoon' } });
+    expect((await work()).nextUnitId).toBe(second);
+  });
+
+  test('the next episode is the main one even when it is not playable yet', async () => {
+    const comingSoon = await seedUnit(t, workId, 3, 'Coming soon');
+    await settleUnitStates(t);
+    await markWatched(second);
+    expect((await work()).nextUnitId).toBe(comingSoon);
   });
 
   test('resumes the partway episode watched most recently, with its progress on the card', async () => {
@@ -468,14 +690,250 @@ describe("a Work's next episode and progress", () => {
     await seedFile(t, { unitIds: [movie], probe: PROBE, path: '/data/library/movies/Film (2020)/Film.mkv', inode: '2049:300' });
     await settleUnitStates(t);
     expect(await mara.as.query(api.api.player.library, { kind: 'movies' })).toEqual({
-      works: [{ workId: movieId, kind: 'movie', title: 'Film', year: 2019, durationSeconds: DURATION_SECONDS, watch: { watched: false, progress: null } }],
+      works: [
+        {
+          workId: movieId,
+          kind: 'movie',
+          title: 'Film',
+          year: 2019,
+          durationSeconds: DURATION_SECONDS,
+          watch: { watched: false, progress: null },
+          state: { name: 'playable' },
+        },
+      ],
     });
+  });
+});
+
+describe('what plays on after a Unit', () => {
+  const next = (unitId: Id<'units'>) => mara.as.query(api.api.player.next, { unitId });
+  const seedPlayable = async (episode: number, season = 1) => {
+    const unitId = await seedUnit(t, workId, episode, `S${season}E${episode}`, season);
+    await seedFile(t, { unitIds: [unitId], probe: PROBE, path: `${SEASON_1}/Show - S0${season}E0${episode}.mkv`, inode: `2049:${season}0${episode}` });
+    return unitId;
+  };
+
+  test('the next episode in order, across seasons, with its state, resume point and play sources', async () => {
+    const second = await seedPlayable(2);
+    const nextSeason = await seedPlayable(1, 2);
+    await settleUnitStates(t);
+    await mara.as.mutation(api.api.player.savePosition, { unitId: nextSeason, seconds: 300 });
+    expect(await next(pilot)).toMatchObject({ name: 'episode', unit: { unitId: second, state: { name: 'playable' } }, playable: { rungDue: false } });
+    expect(await next(second)).toMatchObject({ name: 'episode', unit: { unitId: nextSeason, season: 2, episode: 1, watch: { resumeSeconds: 300 } } });
+  });
+
+  test('skips hidden Units and specials, and a Unit not playable yet comes with its state and no sources', async () => {
+    await patchUnit(await seedUnit(t, workId, 2, 'Hidden'), { monitored: false });
+    await seedPlayable(1, 0);
+    const airs = await seedUnit(t, workId, 3, 'Airs');
+    await patchUnit(airs, { airDateUtc: startOfToday() + 3 * DAY_MS });
+    await settleUnitStates(t);
+    const after = await next(pilot);
+    expect(after).toMatchObject({ name: 'episode', unit: { unitId: airs, state: { name: 'airs' } } });
+    expect(after).not.toHaveProperty('playable');
+  });
+
+  test('after the last episode the series is done; after a special or a movie nothing plays on', async () => {
+    const special = await seedPlayable(1, 0);
+    const movieId = await seedShow(t, libraries, { libraryId: libraries.movies, kind: 'movie', title: 'Film', folder: 'Film (2020)' });
+    const movie = await t.run((ctx) => ctx.db.insert('units', { workId: movieId, kind: 'movie', monitored: true, derivedState: 'wanted' }));
+    await settleUnitStates(t);
+    expect(await next(pilot)).toEqual({ name: 'seriesDone' });
+    expect(await next(special)).toEqual({ name: 'nothing' });
+    expect(await next(movie)).toEqual({ name: 'nothing' });
+  });
+});
+
+describe('the home', () => {
+  let second: Id<'units'>;
+  let third: Id<'units'>;
+  let kim: Awaited<ReturnType<typeof signedIn>>;
+
+  const playableEpisode = async (show: Id<'works'>, season: number, episode: number) => {
+    const unitId = await seedUnit(t, show, episode, `S${season}E${episode}`, season);
+    await seedFile(t, { unitIds: [unitId], probe: PROBE, path: `${SEASON_1}/${show} - S0${season}E0${episode}.mkv`, inode: `${show}:${season}:${episode}` });
+    return unitId;
+  };
+
+  beforeEach(async () => {
+    second = await playableEpisode(workId, 1, 2);
+    third = await playableEpisode(workId, 2, 1);
+    await settleUnitStates(t);
+    kim = await signedIn(t, 'viewer', 'kim');
+  });
+
+  const home = (viewer = mara) => viewer.as.query(api.api.player.home, {});
+  const save = (unitId: Id<'units'>, seconds: number, viewer = mara) => viewer.as.mutation(api.api.player.savePosition, { unitId, seconds });
+  const markWatched = (unitId: Id<'units'>) => mara.as.mutation(api.api.player.setWatched, { unitId, watched: true });
+  const touchedAt = (unitId: Id<'units'>, updatedAt: number) =>
+    t.run(async (ctx) => {
+      const row = (await ctx.db.query('watchStates').collect()).find((state) => state.unitId === unitId && state.viewerId === mara.id)!;
+      await ctx.db.patch(row._id, { updatedAt });
+    });
+  const unitIds = (cards: { unitId: Id<'units'> }[]) => cards.map((card) => card.unitId);
+
+  test('a partway Unit whose file goes missing offers no resume: not on Continue watching, not the main button, and Next up goes on past it', async () => {
+    await markWatched(pilot);
+    await save(second, 300);
+    await t.run(async (ctx) => {
+      const version = (await ctx.db.query('fileVersions').collect()).find((row) => row.unitId === second)!;
+      await ctx.db.patch(version.fileId, { missingSince: Date.now() });
+    });
+    await settleUnitStates(t);
+    expect(await mara.as.query(api.api.player.unit, { unitId: second })).toMatchObject({ state: { name: 'comingSoon' }, watch: { resumeSeconds: null } });
+    const { continueWatching, nextUp } = await home();
+    expect(continueWatching).toEqual([]);
+    expect(unitIds(nextUp)).toEqual([second]);
+    expect((await mara.as.query(api.api.player.work, { workId }))!.watch.progress).toBeNull();
+  });
+
+  test('Continue watching: partway Units, most recently played first, a series once with its latest; each Viewer sees their own', async () => {
+    const movieId = await seedShow(t, libraries, { libraryId: libraries.movies, kind: 'movie', title: 'Film', folder: 'Film (2020)' });
+    const movie = await t.run((ctx) => ctx.db.insert('units', { workId: movieId, kind: 'movie', monitored: true, derivedState: 'wanted' }));
+    await seedFile(t, { unitIds: [movie], probe: PROBE, path: '/data/library/movies/Film (2020)/Film.mkv', inode: '2049:300' });
+    await settleUnitStates(t);
+    await save(pilot, 200);
+    await save(third, 300);
+    await save(movie, 400);
+    await touchedAt(pilot, 3000);
+    await touchedAt(third, 1000);
+    await touchedAt(movie, 2000);
+    await save(second, 500, kim);
+
+    const { continueWatching } = await home();
+    expect(unitIds(continueWatching)).toEqual([pilot, movie]);
+    expect(continueWatching[0]).toMatchObject({ watch: { resumeSeconds: 200 }, state: { name: 'playable' }, work: { workId, title: 'Show', kind: 'series' } });
+    expect(unitIds((await home(kim)).continueWatching)).toEqual([second]);
+  });
+
+  test('Next up: the episode after the furthest watched one, across seasons; a rewatch does not move it back', async () => {
+    await markWatched(second);
+    await markWatched(pilot);
+    const { nextUp, continueWatching } = await home();
+    expect(unitIds(nextUp)).toEqual([third]);
+    expect(nextUp[0]).toMatchObject({ season: 2, episode: 1, work: { title: 'Show' } });
+    expect(continueWatching).toEqual([]);
+    expect((await home(kim)).nextUp).toEqual([]);
+  });
+
+  test('Next up skips specials and hidden Units, and keeps a next episode that is not playable, with its state', async () => {
+    await patchUnit(await seedUnit(t, workId, 3, 'Hidden'), { monitored: false });
+    await seedUnit(t, workId, 1, 'Special', 0);
+    await settleUnitStates(t);
+    await markWatched(second);
+    expect(unitIds((await home()).nextUp)).toEqual([third]);
+
+    const comingSoon = await seedUnit(t, workId, 4);
+    await settleUnitStates(t);
+    expect((await home()).nextUp).toMatchObject([{ unitId: comingSoon, state: { name: 'comingSoon' } }]);
+  });
+
+  test('a series leaves Next up while an episode is partway, when its next has no air date, when it has none, or after a year', async () => {
+    await markWatched(pilot);
+    await save(third, 300);
+    expect((await home()).nextUp).toEqual([]);
+    await markWatched(third);
+    expect((await home()).nextUp).toEqual([]);
+    await mara.as.mutation(api.api.player.setWatched, { unitId: third, watched: false });
+
+    await patchUnit(second, { derivedState: 'wanted', airDateUtc: undefined });
+    expect((await home()).nextUp).toEqual([]);
+    await patchUnit(second, { derivedState: 'ready' });
+    expect(unitIds((await home()).nextUp)).toEqual([second]);
+
+    for (const unitId of [pilot, third]) await touchedAt(unitId, Date.now() - 366 * DAY_MS);
+    expect((await home()).nextUp).toEqual([]);
+  });
+
+  test('Next up order: playable and preparing first, then coming soon, both by the latest watch, then airing soonest first', async () => {
+    const shows = await Promise.all(['A', 'B', 'C', 'D', 'E'].map((title) => seedShow(t, libraries, { title, folder: title })));
+    const firsts: Id<'units'>[] = [];
+    const nexts: Id<'units'>[] = [];
+    for (const [i, show] of shows.entries()) {
+      firsts.push(await playableEpisode(show, 1, 1));
+      nexts.push(i === 0 ? await playableEpisode(show, 1, 2) : await seedUnit(t, show, 2));
+    }
+    await settleUnitStates(t);
+    const [playable, preparing, comingSoon, airsLater, airsSooner] = nexts as [Id<'units'>, Id<'units'>, Id<'units'>, Id<'units'>, Id<'units'>];
+    await patchUnit(preparing, { derivedState: 'preparing' });
+    await patchUnit(airsLater, { airDateUtc: startOfToday() + 9 * DAY_MS });
+    await patchUnit(airsSooner, { airDateUtc: startOfToday() + 2 * DAY_MS });
+    const hourAgo = Date.now() - 3_600_000;
+    for (const [i, unitId] of firsts.entries()) {
+      await markWatched(unitId);
+      await touchedAt(unitId, hourAgo + i);
+    }
+    await markWatched(pilot);
+    await touchedAt(pilot, hourAgo - DAY_MS);
+
+    expect(unitIds((await home()).nextUp)).toEqual([preparing, playable, second, comingSoon, airsSooner, airsLater]);
+  });
+
+  test('Recently added: Works by when a Unit first became playable, newest first, a series once naming its newest episode', async () => {
+    const movieId = await seedShow(t, libraries, { libraryId: libraries.movies, kind: 'movie', title: 'Film', folder: 'Film (2020)' });
+    const movie = await t.run((ctx) => ctx.db.insert('units', { workId: movieId, kind: 'movie', monitored: true, derivedState: 'wanted' }));
+    const yearAgo = Date.now() - 365 * DAY_MS;
+    for (const [unitId, firstPlayableAt] of [
+      [pilot, yearAgo],
+      [second, yearAgo + DAY_MS],
+      [third, Date.now() - DAY_MS],
+    ] as const)
+      await patchUnit(unitId, { firstPlayableAt });
+    await seedFile(t, { unitIds: [movie], probe: PROBE, path: '/data/library/movies/Film (2020)/Film.mkv', inode: '2049:300' });
+    await preparingFirstImport(3, 1);
+    await settleUnitStates(t);
+
+    const upgrade = await seedFile(t, { unitIds: [pilot], probe: PROBE, path: `${SEASON_1}/Show - S01E01 upgrade.mkv`, inode: '2049:999' });
+    await t.run(async (ctx) => {
+      for (const version of await ctx.db.query('fileVersions').collect())
+        if (version.unitId === pilot && version._id !== upgrade.versionIds[0]) await ctx.db.delete(version._id);
+      for (const publication of await ctx.db.query('publications').collect())
+        if (publication.unitId === pilot && publication.fileVersionId !== upgrade.versionIds[0]) await ctx.db.delete(publication._id);
+    });
+    await settleUnitStates(t);
+    expect((await t.run((ctx) => ctx.db.get(pilot)))?.firstPlayableAt).toBe(yearAgo);
+
+    const { recentlyAdded } = await home();
+    expect(recentlyAdded.map(({ work, newest }) => [work.title, newest])).toEqual([
+      ['Film', { unitId: movie }],
+      ['Show', { unitId: third, season: 2, episode: 1 }],
+    ]);
+    expect(recentlyAdded[1]!.work).toMatchObject({ kind: 'series', seasons: 3, state: { name: 'playable' } });
+  });
+
+  test("one row per library, in the Admin's order, each Work once by title, a Work with nothing playable labelled", async () => {
+    const waiting = await seedShow(t, libraries, { title: 'Airs Later', folder: 'Airs Later' });
+    await patchUnit(await seedUnit(t, waiting, 1), { airDateUtc: startOfToday() + 9 * DAY_MS });
+    await settleUnitStates(t);
+
+    const airDate = new Date(startOfToday() + 9 * DAY_MS).toISOString().slice(0, 10);
+    expect((await home()).libraries).toEqual([
+      {
+        libraryId: libraries.series,
+        kind: 'series',
+        name: 'Series',
+        works: [
+          expect.objectContaining({ title: 'Airs Later', state: { name: 'airs', airDate } }),
+          expect.objectContaining({ title: 'Show', state: { name: 'playable' } }),
+        ],
+      },
+      { libraryId: libraries.movies, kind: 'movies', name: 'Movies', works: [] },
+    ]);
+  });
+
+  test('a library row holds at most 20 Works', async () => {
+    for (let i = 0; i < HOME_ROW_CARDS + 2; i++) await seedShow(t, libraries, { title: `Show ${String(i).padStart(2, '0')}`, folder: `S${i}` });
+    expect((await home()).libraries[0]!.works).toHaveLength(HOME_ROW_CARDS);
+  });
+
+  test('a caller that is not signed in is refused', async () => {
+    await expect(t.query(api.api.player.home, {})).rejects.toThrow(/unauthorized/);
   });
 });
 
 describe('cleanup', () => {
   test("a removed Viewer's rows go, in pages, and no one else's", async () => {
-    const kim = await signedIn('viewer', 'kim');
+    const kim = await signedIn(t, 'viewer', 'kim');
     await kim.as.mutation(api.api.player.savePosition, { unitId: pilot, seconds: 100 });
     await t.run(async (ctx) => {
       for (let episode = 2; episode <= PAGE_OF_ROWS + 2; episode++) {

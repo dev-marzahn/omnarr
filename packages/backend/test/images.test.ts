@@ -30,7 +30,7 @@ describe('fetching', () => {
     const stills = stored.filter((row) => row.startsWith('w300'));
     // Season 1 has 6 episodes; season 2 and the specials aren't monitored.
     expect(stills).toHaveLength(6);
-    expect(imageRequests().every((path) => /^\/t\/p\/(w342|w780|w300)\//.test(path))).toBe(true);
+    expect(imageRequests().every((path) => /^\/t\/p\/(w342|w780|w300|w185)\//.test(path))).toBe(true);
   });
 
   test('an image is fetched once: a sync within 30 days fetches nothing again', async () => {

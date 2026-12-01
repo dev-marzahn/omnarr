@@ -1,9 +1,19 @@
-import type { PlayDto, PlayResult, PlaySourceFormat, PlaySubtitle, WatchResult } from '@omnarr/contracts';
+import {
+  noPreferences,
+  type PlayAudio,
+  type PlayDto,
+  type PlayResult,
+  type PlaySourceFormat,
+  type PlaySubtitle,
+  type ViewerPreferences,
+  type WatchResult,
+} from '@omnarr/contracts';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vite-plus/test';
 
 import { DROPPED_AFTER_MS, RENEW_BEFORE_EXPIRY_MS, SAVE_EVERY_MS } from '../lib/player';
 import { READ_EVERY_MS } from '../lib/playerAuto';
-import { isOverlay, playerSession, type PlayerLinks, type PlayerScreen } from '../lib/playerSession';
+import { BUSY_TRIES, BUSY_WAIT_MS } from '../lib/playerRemux';
+import { FIRST_PLAY, isOverlay, playerSession, type PlayerLinks, type PlayerScreen, type PlayOn } from '../lib/playerSession';
 
 class FakeVideo extends EventTarget {
   public currentTime = 0;
@@ -12,6 +22,11 @@ class FakeVideo extends EventTarget {
   public textTracks: TextTrack[] = [];
   public seeking = false;
   public bufferedEnd = 0;
+  public loads = 0;
+
+  public load() {
+    this.loads++;
+  }
 
   public get buffered(): TimeRanges {
     return { length: 1, start: () => 0, end: () => this.bufferedEnd };
@@ -38,15 +53,23 @@ const dto = (url: string): PlayDto => ({
   sources: [{ fileId: 'primary', url, format: null }],
   rungDue: false,
   subtitles: [],
+  audio: [],
+  preferences: noPreferences(),
   linksExpireInMs: LINKS_EXPIRE_IN_MS,
   durationSeconds: 3600,
   resumeSeconds: null,
   watched: false,
 });
 
+const KEYFRAME_EVERY_SECONDS = 5;
+
 function links(...results: PlayResult[]) {
   const saved: number[] = [];
   const play = vi.fn(() => Promise.resolve(results.shift()));
+  const remuxStart = vi.fn((url: string) => {
+    const at = Number(new URL(url).searchParams.get('t'));
+    return Promise.resolve(url.includes('broken') ? undefined : Math.floor(at / KEYFRAME_EVERY_SECONDS) * KEYFRAME_EVERY_SECONDS);
+  });
   const fake: PlayerLinks = {
     play,
     savePosition: (seconds) => {
@@ -56,19 +79,29 @@ function links(...results: PlayResult[]) {
     streamUrl: (url) => `http://stream${url}`,
     decodes: (format) => format?.video.codec === 'h264',
     settledHeight: { get: () => settled.at(-1), set: (height) => settled.push(height) > 0 },
+    remuxStart,
+    switchesAudioInPlace: false,
   };
-  return { fake, play, saved };
+  return { fake, play, saved, remuxStart };
 }
 
 async function playing(startAt: number, ...results: PlayResult[]) {
-  const { fake, play, saved } = links(...results);
-  const session = playerSession(startAt, fake);
+  return playingWith({}, startAt, ...results);
+}
+
+async function playingWith(overrides: Partial<PlayerLinks>, startAt: number, ...results: PlayResult[]) {
+  return playingOn(FIRST_PLAY, overrides, startAt, ...results);
+}
+
+async function playingOn(playOn: PlayOn, overrides: Partial<PlayerLinks>, startAt: number, ...results: PlayResult[]) {
+  const { fake, play, saved, remuxStart } = links(...results);
+  const session = playerSession(startAt, { ...fake, ...overrides }, playOn);
   const video = new FakeVideo();
   session.attach(video);
   await session.start();
   video.fire('loadedmetadata');
   video.fire('playing');
-  return { session, video, play, saved };
+  return { session, video, play, saved, remuxStart };
 }
 
 let settled: number[];
@@ -86,7 +119,8 @@ const h264 = (heightClass: number, bitRateKbps: number): PlaySourceFormat => ({
   video: { codec: 'h264', bitDepth: 8, hdr: 'sdr' },
 });
 const UHD_HEVC: PlaySourceFormat = { container: 'matroska', heightClass: 2160, bitRateKbps: 40_000, video: { codec: 'hevc', bitDepth: 10, hdr: 'hdr10' } };
-const ENGLISH: PlaySubtitle = { url: '/v1/subtitle/en', label: 'English', language: 'en', default: true, forced: false };
+const ENGLISH: PlaySubtitle = { url: '/v1/subtitle/en', label: 'English', language: 'en', default: true, forced: false, hearingImpaired: false };
+const ENGLISH_SUBTITLES: ViewerPreferences = { audioLanguages: [], subtitleLanguages: ['en'], showSubtitles: 'always' };
 
 const ladder = (link: string, rungs = [1080, 720, 480], rungDue = false): PlayDto => ({
   ...dto(`/${link}/primary`),
@@ -96,6 +130,7 @@ const ladder = (link: string, rungs = [1080, 720, 480], rungDue = false): PlayDt
   ],
   rungDue,
   subtitles: [ENGLISH],
+  preferences: ENGLISH_SUBTITLES,
 });
 
 describe('the height the Player plays', () => {
@@ -118,7 +153,7 @@ describe('the height the Player plays', () => {
     const subtitle = session.playback.value?.subtitle;
     expect(subtitle?.url).toBe('http://stream/v1/subtitle/en');
     video.currentTime = 754;
-    session.choose(480);
+    await session.choose(480);
     expect(session.playback.value).toMatchObject({ url: 'http://stream/a/480', subtitle });
     expect(session.quality.value).toBe('480p');
     video.currentTime = 0;
@@ -133,7 +168,7 @@ describe('the height the Player plays', () => {
     video.fire('playing');
     expect(session.playback.value?.url).toBe('http://stream/a/720');
     video.fire('waiting');
-    expect(session.playback.value?.url).toBe('http://stream/a/480');
+    await vi.waitFor(() => expect(session.playback.value?.url).toBe('http://stream/a/480'));
     expect(session.quality.value).toBe('Auto (480p)');
     video.currentTime = 0;
     video.fire('loadedmetadata');
@@ -145,24 +180,25 @@ describe('the height the Player plays', () => {
     video.seeking = true;
     video.fire('waiting');
     video.fire('waiting');
+    expect(session.quality.value).toBe('Auto (720p)');
     expect(session.playback.value?.url).toBe('http://stream/a/720');
   });
 
   test('a height picked by hand holds through stalls until the play ends', async () => {
     const { session, video } = await playing(0, { play: ladder('a') });
-    session.choose(1080);
+    await session.choose(1080);
     video.fire('loadedmetadata');
     video.fire('playing');
     video.fire('waiting');
     video.fire('playing');
     video.fire('waiting');
-    expect(session.playback.value?.url).toBe('http://stream/a/1080');
     expect(session.quality.value).toBe('1080p');
+    expect(session.playback.value?.url).toBe('http://stream/a/1080');
   });
 
   test('a picked height holds when the link renews', async () => {
     const { session, video } = await playing(0, { play: ladder('a') }, { play: ladder('b') });
-    session.choose(1080);
+    await session.choose(1080);
     video.fire('loadedmetadata');
     video.fire('playing');
     video.fire('error');
@@ -173,34 +209,34 @@ describe('the height the Player plays', () => {
     const { session, video } = await playing(0, { play: ladder('a') });
     video.currentTime = 2;
     video.bufferedEnd = 60;
-    vi.advanceTimersByTime(READ_EVERY_MS);
+    await vi.advanceTimersByTimeAsync(READ_EVERY_MS);
     expect(session.playback.value?.url).toBe('http://stream/a/1080');
     expect(session.quality.value).toBe('Auto (1080p)');
     expect(settled).toEqual([720, 1080]);
   });
 
-  const read = (video: FakeVideo, played: number, fetched: number) => {
+  const read = async (video: FakeVideo, played: number, fetched: number) => {
     video.currentTime += played;
     video.bufferedEnd += fetched;
-    vi.advanceTimersByTime(READ_EVERY_MS);
+    await vi.advanceTimersByTimeAsync(READ_EVERY_MS);
   };
 
   test("Auto steps up once the stream's own reads show the connection carries the next height", async () => {
     settled = [480];
     const { session, video } = await playing(0, { play: ladder('a') });
-    read(video, 2, 2);
+    await read(video, 2, 2);
     expect(session.playback.value?.url).toBe('http://stream/a/480');
-    for (let reading = 0; reading < 20 && session.playback.value?.url.endsWith('/480'); reading++) read(video, 2, 6);
+    for (let reading = 0; reading < 20 && session.playback.value?.url.endsWith('/480'); reading++) await read(video, 2, 6);
     expect(session.playback.value?.url).toBe('http://stream/a/720');
   });
 
   test('a seek far ahead on a slow connection is no download, and Auto holds', async () => {
     settled = [480];
     const { session, video } = await playing(0, { play: ladder('a') });
-    read(video, 2, 2);
+    await read(video, 2, 2);
     video.currentTime = 300;
     video.bufferedEnd = 300;
-    for (let reading = 0; reading < 20; reading++) read(video, 2, 2.5);
+    for (let reading = 0; reading < 20; reading++) await read(video, 2, 2.5);
     expect(session.playback.value?.url).toBe('http://stream/a/480');
   });
 
@@ -211,12 +247,13 @@ describe('the height the Player plays', () => {
     session.attach(video);
     await session.start();
     video.fire('error');
-    expect(session.playback.value?.url).toBe('http://stream/a/480');
+    await vi.waitFor(() => expect(session.playback.value?.url).toBe('http://stream/a/480'));
     video.fire('error');
-    expect(session.playback.value?.url).toBe('http://stream/a/primary');
+    await vi.waitFor(() => expect(session.playback.value?.url).toBe('http://stream/a/primary'));
     expect(session.quality.value).toBe('Auto');
     video.fire('error');
-    expect(session.screen.value).toBe('cantPlay');
+    await vi.waitFor(() => expect(session.screen.value).toBe('cantPlay'));
+    expect(session.buffering.value).toBe(false);
   });
 
   test('a Primary that fails gives way to the Rung of its own height', async () => {
@@ -231,7 +268,7 @@ describe('the height the Player plays', () => {
     await session.start();
     expect(session.playback.value?.url).toBe('http://stream/a/primary');
     video.fire('error');
-    expect(session.playback.value?.url).toBe('http://stream/a/720');
+    await vi.waitFor(() => expect(session.playback.value?.url).toBe('http://stream/a/720'));
   });
 
   test('a file that failed before it played is not tried again on the renewed link', async () => {
@@ -241,7 +278,7 @@ describe('the height the Player plays', () => {
     session.attach(video);
     await session.start();
     video.fire('error');
-    expect(session.playback.value?.url).toBe('http://stream/a/480');
+    await vi.waitFor(() => expect(session.playback.value?.url).toBe('http://stream/a/480'));
     video.fire('loadedmetadata');
     video.fire('playing');
     video.fire('error');
@@ -252,6 +289,223 @@ describe('the height the Player plays', () => {
   test('with only one height to offer, there is no choice to make', async () => {
     const { session } = await playing(0, { play: ladder('a', [720]) });
     expect(session.heights.value.map(({ label }) => label)).toEqual(['720p']);
+  });
+});
+
+describe('the audio and subtitles a play starts with, and the track menu', () => {
+  const audioTrack = (language: PlayAudio['language'], fields: Partial<PlayAudio> = {}): PlayAudio => ({
+    remuxUrl: `/v1/file/${language}`,
+    language,
+    channels: 6,
+    default: false,
+    inPlainFile: false,
+    ...fields,
+  });
+  const ENGLISH_AUDIO = audioTrack('en', { default: true, inPlainFile: true });
+  const JAPANESE_AUDIO = audioTrack('ja');
+  const GERMAN_SUBTITLE: PlaySubtitle = { ...ENGLISH, url: '/v1/subtitle/de', label: 'German', language: 'de', default: false };
+  const JAPANESE_FIRST: ViewerPreferences = { audioLanguages: ['ja'], subtitleLanguages: ['en'], showSubtitles: 'whenAudioUnlisted' };
+
+  const tracked = (link: string, preferences: ViewerPreferences = noPreferences(), audio = [ENGLISH_AUDIO, JAPANESE_AUDIO], rungs: number[] = []): PlayDto => ({
+    ...ladder(link, rungs),
+    audio,
+    subtitles: [ENGLISH, GERMAN_SUBTITLE],
+    preferences,
+  });
+  const primaryHere = () => true;
+
+  test("a play starts with the Viewer's preferred audio and subtitles; audio the plain file doesn't play comes as a remux from the start", async () => {
+    const { session, remuxStart } = await playingWith({ decodes: primaryHere }, 0, { play: tracked('a', JAPANESE_FIRST) });
+    expect(session.picks.value).toEqual({ audio: 1, subtitle: 0 });
+    expect(remuxStart).toHaveBeenCalledWith('http://stream/v1/file/ja?t=0.000', expect.any(AbortSignal));
+    expect(session.playback.value).toMatchObject({ url: 'http://stream/v1/file/ja?t=0.000', subtitle: { url: 'http://stream/v1/subtitle/en' } });
+  });
+
+  test('with no preferences the plain file plays as it is, with its own audio and no subtitles', async () => {
+    const { session, remuxStart } = await playingWith({ decodes: primaryHere }, 0, { play: tracked('a') });
+    expect(session.picks.value).toEqual({ audio: 0, subtitle: null });
+    expect(session.playback.value).toEqual({ url: 'http://stream/a/primary', durationSeconds: 3600 });
+    expect(remuxStart).not.toHaveBeenCalled();
+  });
+
+  test("another audio track plays from where the play was, and the clock runs from the remux's start", async () => {
+    const { session, video, saved } = await playingWith({ decodes: primaryHere }, 0, { play: tracked('a') });
+    video.currentTime = 754;
+    await session.pickAudio(1);
+    expect(session.playback.value?.url).toBe('http://stream/v1/file/ja?t=754.000');
+    video.currentTime = 0;
+    video.fire('loadedmetadata');
+    expect(video.currentTime).toBe(0);
+    video.fire('playing');
+    video.currentTime = 12;
+    video.fire('timeupdate');
+    expect(session.currentTime.value).toBe(762);
+    await session.save();
+    expect(saved.at(-1)).toBe(762);
+  });
+
+  test('a seek in a remux opens it again at the new second; the plain track plays the plain file again at the same second', async () => {
+    const { session, video } = await playingWith({ decodes: primaryHere }, 0, { play: tracked('a', JAPANESE_FIRST) });
+    await session.seekTo(1200);
+    expect(session.playback.value?.url).toBe('http://stream/v1/file/ja?t=1200.000');
+    expect(session.currentTime.value).toBe(1200);
+    video.fire('loadedmetadata');
+    video.fire('playing');
+    video.currentTime = 3;
+    await session.pickAudio(0);
+    expect(session.playback.value?.url).toBe('http://stream/a/primary');
+    video.currentTime = 0;
+    video.fire('loadedmetadata');
+    expect(video.currentTime).toBe(1203);
+  });
+
+  test("a remux whose start can't be found falls back to the plain file's audio", async () => {
+    const broken = audioTrack('ja', { remuxUrl: '/v1/file/broken' });
+    const { session } = await playingWith({ decodes: primaryHere }, 0, { play: tracked('a', JAPANESE_FIRST, [ENGLISH_AUDIO, broken]) });
+    expect(session.picks.value.audio).toBe(0);
+    expect(session.playback.value?.url).toBe('http://stream/a/primary');
+  });
+
+  test('where the browser switches audio itself (Safari), the plain file plays and the picked track is the one heard', async () => {
+    const { fake } = links({ play: tracked('a', JAPANESE_FIRST) });
+    const session = playerSession(0, { ...fake, decodes: primaryHere, switchesAudioInPlace: true });
+    const video = Object.assign(new FakeVideo(), { audioTracks: [{ enabled: true }, { enabled: false }] });
+    session.attach(video);
+    await session.start();
+    expect(session.playback.value?.url).toBe('http://stream/a/primary');
+    video.fire('loadedmetadata');
+    expect(video.audioTracks.map(({ enabled }) => enabled)).toEqual([false, true]);
+    await session.pickAudio(0);
+    expect(video.audioTracks.map(({ enabled }) => enabled)).toEqual([true, false]);
+    expect(session.playback.value?.url).toBe('http://stream/a/primary');
+  });
+
+  test('subtitles switch to another track or off without reloading the picture', async () => {
+    const { session } = await playingWith({ decodes: primaryHere }, 0, { play: tracked('a') });
+    const url = session.playback.value?.url;
+    session.pickSubtitle(1);
+    expect(session.playback.value).toMatchObject({ url, subtitle: { url: 'http://stream/v1/subtitle/de' } });
+    session.pickSubtitle(null);
+    expect(session.playback.value).toEqual({ url, durationSeconds: 3600 });
+  });
+
+  test("a Rung has the first audio track only, so the menu offers audio on the Primary alone, and the file's subtitles everywhere", async () => {
+    const { session } = await playing(0, { play: tracked('a', noPreferences(), [ENGLISH_AUDIO, JAPANESE_AUDIO], [720]) });
+    expect(session.playback.value?.url).toBe('http://stream/a/720');
+    expect(session.audioChoices.value).toEqual([]);
+    expect(session.tracks.value.subtitles).toHaveLength(2);
+    await session.pickAudio(1);
+    expect(session.playback.value?.url).toBe('http://stream/a/720');
+  });
+
+  test('the picks hold through a renewed link', async () => {
+    const { session, video } = await playingWith({ decodes: primaryHere }, 0, { play: tracked('a') }, { play: tracked('b') });
+    session.pickSubtitle(1);
+    video.fire('error');
+    await vi.waitFor(() => expect(session.playback.value?.url).toBe('http://stream/b/primary'));
+    expect(session.picks.value).toEqual({ audio: 0, subtitle: 1 });
+  });
+
+  test('the languages picked in the menu hold for the episodes that play on, over the Viewer’s own', async () => {
+    const first = await playingWith({ decodes: primaryHere }, 0, { play: tracked('a', JAPANESE_FIRST) });
+    await first.session.pickAudio(0);
+    first.session.pickSubtitle(1);
+    const next = await playingOn(first.session.playOn(), { decodes: primaryHere }, 0, { play: tracked('b', JAPANESE_FIRST) });
+    expect(next.session.picks.value).toEqual({ audio: 0, subtitle: 1 });
+    const after = await playingOn(next.session.playOn(), { decodes: primaryHere }, 0, { play: tracked('c', JAPANESE_FIRST) });
+    expect(after.session.picks.value).toEqual({ audio: 0, subtitle: 1 });
+  });
+
+  test('an episode without the picked language plays on from the Viewer’s languages', async () => {
+    const first = await playingWith({ decodes: primaryHere }, 0, { play: tracked('a', JAPANESE_FIRST) });
+    first.session.pickSubtitle(1);
+    const englishOnly = { ...tracked('b', JAPANESE_FIRST), subtitles: [ENGLISH] };
+    const next = await playingOn(first.session.playOn(), { decodes: primaryHere }, 0, { play: englishOnly });
+    expect(next.session.picks.value).toEqual({ audio: 1, subtitle: 0 });
+  });
+
+  test('subtitles turned off stay off for the episodes that play on', async () => {
+    const first = await playingWith({ decodes: primaryHere }, 0, { play: tracked('a', ENGLISH_SUBTITLES) });
+    expect(first.session.picks.value.subtitle).toBe(0);
+    first.session.pickSubtitle(null);
+    const next = await playingOn(first.session.playOn(), { decodes: primaryHere }, 0, { play: tracked('b', ENGLISH_SUBTITLES) });
+    expect(next.session.picks.value.subtitle).toBeNull();
+  });
+
+  test("an audio pick whose remux start can't be found is held as the plain file's language for the episodes that play on", async () => {
+    const broken = audioTrack('ja', { remuxUrl: '/v1/file/broken' });
+    const first = await playingWith({ decodes: primaryHere }, 0, { play: tracked('a', noPreferences(), [ENGLISH_AUDIO, broken]) });
+    first.session.pickSubtitle(1);
+    await first.session.pickAudio(1);
+    expect(first.session.picks.value.audio).toBe(0);
+    expect(first.session.playOn().held).toEqual({ audio: 'en', subtitle: 'de' });
+    const next = await playingOn(first.session.playOn(), { decodes: primaryHere }, 0, { play: tracked('b', JAPANESE_FIRST) });
+    expect(next.session.picks.value.audio).toBe(0);
+    expect(next.remuxStart).not.toHaveBeenCalled();
+  });
+
+  test('a remux the busy stream service turned away is opened again after its wait, and the file is not counted as failed', async () => {
+    const { session, video } = await playingWith({ decodes: primaryHere }, 0, { play: tracked('a', JAPANESE_FIRST) });
+    await session.seekTo(1200);
+    const remux = session.playback.value;
+    const heights = session.heights.value;
+    video.fire('error');
+    await vi.advanceTimersByTimeAsync(BUSY_WAIT_MS - 1);
+    expect(video.loads).toBe(0);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(video.loads).toBe(1);
+    expect(session.playback.value).toBe(remux);
+    expect(session.currentTime.value).toBe(1200);
+    video.fire('loadedmetadata');
+    video.fire('playing');
+    expect(session.screen.value).toBe('playing');
+    expect(session.heights.value).toEqual(heights);
+  });
+
+  test('a remux that keeps failing before it plays gives way to the plain file at the same second, still not counted as failed', async () => {
+    const { session, video } = await playingWith({ decodes: primaryHere }, 0, { play: tracked('a', JAPANESE_FIRST) });
+    await session.seekTo(1200);
+    for (let reopen = 0; reopen < BUSY_TRIES; reopen++) {
+      video.fire('error');
+      await vi.advanceTimersByTimeAsync(BUSY_WAIT_MS);
+    }
+    expect(video.loads).toBe(BUSY_TRIES);
+    video.fire('error');
+    await vi.waitFor(() => expect(session.playback.value?.url).toBe('http://stream/a/primary'));
+    expect(session.screen.value).toBe('playing');
+    expect(session.picks.value.audio).toBe(0);
+    video.currentTime = 0;
+    video.fire('loadedmetadata');
+    expect(video.currentTime).toBe(1200);
+  });
+
+  test('a seek in a remux holds the shown time while the new start is found, and a later seek drops the earlier one', async () => {
+    const starts: { url: string; signal: AbortSignal; found: (start: number) => void }[] = [];
+    const remuxStart = (url: string, signal: AbortSignal) => new Promise<number | undefined>((found) => starts.push({ url, signal, found }));
+    const { fake } = links({ play: tracked('a', JAPANESE_FIRST) });
+    const session = playerSession(0, { ...fake, decodes: primaryHere, remuxStart });
+    const video = new FakeVideo();
+    session.attach(video);
+    const started = session.start();
+    await vi.waitFor(() => expect(starts).toHaveLength(1));
+    starts[0]!.found(0);
+    await started;
+    video.fire('loadedmetadata');
+    video.fire('playing');
+    video.currentTime = 20;
+    video.fire('timeupdate');
+    expect(session.currentTime.value).toBe(20);
+
+    const dropped = session.seekTo(1200);
+    const kept = session.seekTo(1500);
+    video.currentTime = 21;
+    video.fire('timeupdate');
+    expect(session.currentTime.value).toBe(1500);
+    expect(starts.map(({ signal }) => signal.aborted)).toEqual([false, true, false]);
+    starts[1]!.found(1200);
+    starts[2]!.found(1500);
+    await Promise.all([dropped, kept]);
+    expect(session.playback.value?.url).toBe('http://stream/v1/file/ja?t=1500.000');
   });
 });
 
@@ -371,6 +625,29 @@ describe('the Player session', () => {
     vi.advanceTimersByTime(DROPPED_AFTER_MS * 2);
     expect(session.screen.value).toBe('playing');
     expect(session.buffering.value).toBe(false);
+  });
+
+  test('the episode that plays on keeps the picked height', async () => {
+    const first = await playing(0, { play: ladder('a') });
+    await first.session.choose(480);
+    const next = await playingOn(first.session.playOn(), {}, 0, { play: ladder('b') });
+    expect(next.session.playback.value?.url).toBe('http://stream/b/480');
+    expect(next.session.quality.value).toBe('480p');
+  });
+
+  test('a stopped play lets go of a remux start it was still finding', async () => {
+    const signals: AbortSignal[] = [];
+    const { fake, saved } = links({
+      play: { ...dto('/a'), audio: [{ remuxUrl: '/v1/file/ja', language: 'ja', channels: 2, default: true, inPlainFile: false }] },
+    });
+    const session = playerSession(0, { ...fake, remuxStart: (_url, signal) => new Promise(() => signals.push(signal)) });
+    const video = new FakeVideo();
+    session.attach(video);
+    void session.start();
+    await vi.waitFor(() => expect(signals).toHaveLength(1));
+    session.stop();
+    expect(signals.map(({ aborted }) => aborted)).toEqual([true]);
+    expect(saved).toEqual([]);
   });
 
   test('a failed save is dropped, and playing goes on', async () => {

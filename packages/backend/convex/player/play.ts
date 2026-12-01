@@ -3,6 +3,7 @@ import {
   languageName,
   type LanguageCode,
   type PlayableSources,
+  type PlayAudio,
   type PlayResult,
   type PlaySource,
   type PlaySourceFormat,
@@ -15,9 +16,11 @@ import type { QueryCtx } from '../_generated/server';
 import { live, pendingRungsOf, withJobs } from '../lib/renditions';
 import { durationSecondsOf, primaryFileOf } from '../library/primary';
 import { streamSigner } from '../stream/sign';
+import { preferencesOf } from './preferences';
 import { unitWatch, watchStateOf } from './watch';
 
 type SubtitleTrack = Omit<PlaySubtitle, 'url'> & { target: StreamTarget };
+type AudioTrack = Omit<PlayAudio, 'remuxUrl'> & { target: StreamTarget };
 
 type TrackTraits = { language: LanguageCode | 'und' | undefined; forced: boolean; hearingImpaired: boolean };
 
@@ -59,6 +62,7 @@ function subtitleTracksOf(file: Doc<'files'>, viewerId: string): SubtitleTrack[]
             ...knownLanguage(stream.language),
             default: stream.default,
             forced: stream.forced,
+            hearingImpaired: stream.hearingImpaired,
           },
         ]
       : [],
@@ -69,8 +73,22 @@ function subtitleTracksOf(file: Doc<'files'>, viewerId: string): SubtitleTrack[]
     ...knownLanguage(sidecar.language),
     default: false,
     forced: sidecar.forced,
+    hearingImpaired: sidecar.sdh,
   }));
   return [...embedded, ...sidecars];
+}
+
+function audioTracksOf(file: Doc<'files'>, viewerId: string): AudioTrack[] {
+  const audio = (file.probe?.streams ?? []).filter((stream) => stream.kind === 'audio');
+  const heardInPlainFile = audio.find((stream) => stream.default) ?? audio[0];
+  return audio.map((stream) => ({
+    target: { viewerId, path: file.path, kind: 'file', audio: stream.index },
+    ...knownLanguage(stream.language),
+    channels: stream.channels,
+    ...(stream.title === undefined ? {} : { title: stream.title }),
+    default: stream.default,
+    inPlainFile: stream === heardInPlainFile,
+  }));
 }
 
 async function readyRungFilesOf(ctx: QueryCtx, unitId: Id<'units'>, primary: Doc<'files'>): Promise<Doc<'files'>[]> {
@@ -108,7 +126,7 @@ export async function playInfo(ctx: QueryCtx, viewerId: string, unitId: Id<'unit
   const signer = streamSigner(now);
   if (!signer) return { error: 'streamNotSetUp' };
   const { sign, expiresAt } = signer;
-  const [sources, subtitles] = await Promise.all([
+  const [sources, subtitles, audio, preferences] = await Promise.all([
     Promise.all(
       playable.files.map(async (file): Promise<PlaySource> => ({
         fileId: file._id,
@@ -117,8 +135,12 @@ export async function playInfo(ctx: QueryCtx, viewerId: string, unitId: Id<'unit
       })),
     ),
     Promise.all(subtitleTracksOf(primary, viewerId).map(async ({ target, ...track }): Promise<PlaySubtitle> => ({ ...track, url: await sign(target) }))),
+    Promise.all(audioTracksOf(primary, viewerId).map(async ({ target, ...track }): Promise<PlayAudio> => ({ ...track, remuxUrl: await sign(target) }))),
+    preferencesOf(ctx, viewerId),
   ]);
   const durationSeconds = durationSecondsOf(primary);
   const { watched, resumeSeconds } = unitWatch(await watchStateOf(ctx, viewerId, unitId), durationSeconds);
-  return { play: { sources, rungDue: playable.rungDue, subtitles, linksExpireInMs: expiresAt - now, durationSeconds, resumeSeconds, watched } };
+  return {
+    play: { sources, rungDue: playable.rungDue, subtitles, audio, preferences, linksExpireInMs: expiresAt - now, durationSeconds, resumeSeconds, watched },
+  };
 }

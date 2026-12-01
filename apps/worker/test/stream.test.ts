@@ -1,12 +1,16 @@
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { type ChildProcess, execFileSync, spawn } from 'node:child_process';
+import { once } from 'node:events';
+import { createWriteStream, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import type { Server } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { pipeline } from 'node:stream/promises';
 
-import { signStreamToken, STREAM_TOKEN_LIFETIME_MS, type StreamClaims, streamPath } from '@omnarr/contracts/stream';
-import { afterAll, beforeAll, describe, expect, test } from 'vite-plus/test';
+import { REMUX_START_HEADER, REMUX_START_PARAM, signStreamToken, STREAM_TOKEN_LIFETIME_MS, type StreamClaims, streamPath } from '@omnarr/contracts/stream';
+import { afterAll, beforeAll, beforeEach, describe, expect, test, vi } from 'vite-plus/test';
 
 import { dataLayout } from '../src/fs/layout.ts';
+import { ffmpegRemux, firstPresentationSeconds, MAX_REMUX_STREAMS, MAX_START_PROBES, type Remux } from '../src/stream/remux.ts';
 import { servedFile } from '../src/stream/servedFile.ts';
 import { servedRootsOf, streamServer } from '../src/stream/server.ts';
 import { cachedSubtitles, ffmpegWebVtt, type WebVttConverter } from '../src/stream/webVtt.ts';
@@ -26,6 +30,35 @@ const conversions: { path: string; track: number | undefined }[] = [];
 const fakeWebVtt: WebVttConverter = async (path, track) => {
   conversions.push({ path, track });
   return track === 99 ? undefined : Buffer.from('WEBVTT\n\n00:00.000 --> 00:01.000\nHallo\n');
+};
+
+type Remuxed = { path: string; audio: number; at: number; child: ChildProcess };
+const KEYFRAME_EVERY_SECONDS = 5;
+const NO_KEYFRAME_AFTER = 900;
+const PROBE_HANGS_AT = 777;
+const AUDIO_WITHOUT_FFMPEG = 99;
+const remuxes: Remuxed[] = [];
+const remuxStarts: { path: string; at: number }[] = [];
+const abortedProbes: number[] = [];
+const untilAborted = (signal: AbortSignal, at: number) =>
+  new Promise<undefined>((resolve) =>
+    signal.addEventListener('abort', () => {
+      abortedProbes.push(at);
+      resolve(undefined);
+    }),
+  );
+const endlessRemux: Remux = {
+  startSeconds: async (path, at, signal) => {
+    remuxStarts.push({ path, at });
+    if (at === PROBE_HANGS_AT) return untilAborted(signal, at);
+    return at > NO_KEYFRAME_AFTER ? undefined : Math.floor(at / KEYFRAME_EVERY_SECONDS) * KEYFRAME_EVERY_SECONDS;
+  },
+  stream: (path, audio, at) => {
+    const command = audio === AUDIO_WITHOUT_FFMPEG ? join(tmpdir(), 'no-such-ffmpeg') : 'yes';
+    const child = spawn(command, ['remuxed'], { stdio: ['ignore', 'pipe', 'ignore'] });
+    remuxes.push({ path, audio, at, child });
+    return child;
+  },
 };
 
 beforeAll(async () => {
@@ -50,6 +83,7 @@ beforeAll(async () => {
     servedRoots: servedRootsOf(dataLayout(join(root, 'data'))),
     web: { webPort: '3000' },
     subtitles: cachedSubtitles(fakeWebVtt, { maxRuns: 2, maxBytes: 1024 * 1024 }),
+    remux: endlessRemux,
     now: () => NOW,
   });
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
@@ -331,6 +365,160 @@ test('health answers 200; another path 404; another method 405', async () => {
   expect((await fetch(`${base}/health`)).status).toBe(200);
   expect((await fetch(`${base}/v1/other/x`)).status).toBe(404);
   expect((await fetch(await urlFor(claims()), { method: 'DELETE' })).status).toBe(405);
+});
+
+const audioClaims = (audio = 2) => claims({ audio } as Partial<StreamClaims>);
+const remuxUrl = async (at: string) => `${await urlFor(audioClaims())}?${REMUX_START_PARAM}=${at}`;
+
+const isRunning = (pid: number | undefined) => {
+  if (pid === undefined) return false;
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch {
+    return false;
+  }
+};
+
+async function untilGone(child: ChildProcess): Promise<void> {
+  if (child.exitCode === null && child.signalCode === null) await once(child, 'exit');
+}
+
+describe('a file token with an audio track: the remux route', () => {
+  beforeEach(() => {
+    remuxes.length = 0;
+    remuxStarts.length = 0;
+  });
+
+  test('streams the remux as MP4 from ?t=, with no byte ranges', async () => {
+    const response = await fetch(await remuxUrl('42.5'), { headers: { Range: 'bytes=0-' } });
+    expect(response.status).toBe(200);
+    expect(response.headers.get('content-type')).toBe('video/mp4');
+    expect(response.headers.get('accept-ranges')).toBeNull();
+    expect(response.headers.get('content-range')).toBeNull();
+    const reader = response.body!.getReader();
+    expect((await reader.read()).value?.length).toBeGreaterThan(0);
+    await reader.cancel();
+    expect(remuxes.map(({ child: _child, ...call }) => call)).toEqual([{ path: movie, audio: 2, at: 42.5 }]);
+  });
+
+  test('without ?t=, or with a start that is no number, it starts at 0', async () => {
+    for (const url of [await urlFor(audioClaims()), await remuxUrl('soon')]) {
+      const response = await fetch(url);
+      await response.body?.cancel();
+    }
+    expect(remuxes.map(({ at }) => at)).toEqual([0, 0]);
+  });
+
+  test('its process ends when the client disconnects, as a seek away does: none is left behind', async () => {
+    const aborted = new AbortController();
+    const response = await fetch(await remuxUrl('10'), { signal: aborted.signal });
+    await response.body!.getReader().read();
+    const [{ child }] = remuxes as [Remuxed];
+    expect(isRunning(child.pid)).toBe(true);
+    aborted.abort();
+    await untilGone(child);
+    expect(child.signalCode).toBe('SIGKILL');
+    expect(isRunning(child.pid)).toBe(false);
+  });
+
+  test('HEAD says where the remux at ?t= starts, readable from the web origin, and runs no remux', async () => {
+    const response = await fetch(await remuxUrl('42.5'), { method: 'HEAD', headers: { Origin: 'http://nas.lan:3000' } });
+    expect(response.status).toBe(200);
+    expect(response.headers.get(REMUX_START_HEADER)).toBe('40');
+    expect(response.headers.get('access-control-expose-headers')).toContain(REMUX_START_HEADER);
+    expect(remuxStarts).toEqual([{ path: movie, at: 42.5 }]);
+    expect(remuxes).toEqual([]);
+  });
+
+  test('a file whose start cannot be found: 422', async () => {
+    expect((await fetch(await remuxUrl(String(NO_KEYFRAME_AFTER + 1)), { method: 'HEAD' })).status).toBe(422);
+  });
+
+  test('a start probe ends when the client disconnects', async () => {
+    abortedProbes.length = 0;
+    const aborted = new AbortController();
+    const probe = fetch(await remuxUrl(String(PROBE_HANGS_AT)), { method: 'HEAD', signal: aborted.signal }).catch(() => undefined);
+    await vi.waitFor(() => expect(remuxStarts).toHaveLength(1));
+    aborted.abort();
+    await probe;
+    await vi.waitFor(() => expect(abortedProbes).toEqual([PROBE_HANGS_AT]));
+  });
+
+  test(`at most ${MAX_REMUX_STREAMS} remuxes run at once; another is told to retry until one ends`, async () => {
+    const running = await Promise.all(
+      Array.from({ length: MAX_REMUX_STREAMS }, async () => {
+        const aborted = new AbortController();
+        const response = await fetch(await remuxUrl('0'), { signal: aborted.signal });
+        await response.body!.getReader().read();
+        return aborted;
+      }),
+    );
+    const refused = await fetch(await remuxUrl('0'));
+    expect(refused.status).toBe(503);
+    expect(refused.headers.get('retry-after')).toBe('1');
+    running[0]!.abort();
+    await Promise.race(remuxes.map(({ child }) => untilGone(child)));
+    await vi.waitFor(async () => {
+      const response = await fetch(await remuxUrl('0'));
+      await response.body?.cancel();
+      expect(response.status).toBe(200);
+    });
+    for (const stream of running.slice(1)) stream.abort();
+    await Promise.all(remuxes.map(({ child }) => untilGone(child)));
+  });
+
+  test(`at most ${MAX_START_PROBES} start probes run at once`, async () => {
+    const hanging = Array.from({ length: MAX_START_PROBES }, () => new AbortController());
+    const probes = hanging.map(async (aborted) =>
+      fetch(await remuxUrl(String(PROBE_HANGS_AT)), { method: 'HEAD', signal: aborted.signal }).catch(() => undefined),
+    );
+    await vi.waitFor(() => expect(remuxStarts).toHaveLength(MAX_START_PROBES));
+    expect((await fetch(await remuxUrl('10'), { method: 'HEAD' })).status).toBe(503);
+    for (const aborted of hanging) aborted.abort();
+    await Promise.all(probes);
+  });
+
+  test('a remux whose ffmpeg cannot start: 500, and the server keeps serving', async () => {
+    const response = await fetch(`${await urlFor(audioClaims(AUDIO_WITHOUT_FFMPEG))}?${REMUX_START_PARAM}=0`);
+    expect(response.status).toBe(500);
+    expect((await fetch(`${base}/health`)).status).toBe(200);
+  });
+
+  test('a token without audio plays the plain file as before, whatever ?t= says', async () => {
+    const response = await fetch(`${await urlFor(claims())}?${REMUX_START_PARAM}=42`, { headers: { Range: 'bytes=0-9' } });
+    expect(response.status).toBe(206);
+    expect(Buffer.from(await response.arrayBuffer())).toEqual(BYTES.subarray(0, 10));
+    expect(remuxes).toEqual([]);
+    expect(remuxStarts).toEqual([]);
+  });
+});
+
+describe.runIf(mediaTools('ffmpeg', 'ffprobe'))('ffmpeg remuxes the video with one audio track', () => {
+  const fixture = join(MEDIA, 'subtitles.mkv');
+
+  test('to fragmented MP4 that holds the video and that audio track', async () => {
+    const remuxed = join(root, 'remuxed.mp4');
+    const ffmpeg = ffmpegRemux().stream(fixture, 1, 0);
+    await pipeline(ffmpeg.stdout!, createWriteStream(remuxed));
+    const streams = execFileSync('ffprobe', ['-v', 'error', '-show_entries', 'stream=codec_type,codec_name', '-of', 'csv=p=0', remuxed], { encoding: 'utf8' });
+    expect(streams.trim().split('\n')).toEqual(['h264,video', 'aac,audio']);
+  });
+
+  test('its start is the keyframe at or before the time asked for', async () => {
+    const open = new AbortController().signal;
+    const start = await ffmpegRemux().startSeconds(fixture, 1.5, open);
+    expect(start).toBeGreaterThanOrEqual(0);
+    expect(start).toBeLessThanOrEqual(1.5);
+    expect(await ffmpegRemux().startSeconds(join(root, 'data/library/empty.mkv'), 0, open)).toBeUndefined();
+    expect(await ffmpegRemux().startSeconds(fixture, 1.5, AbortSignal.abort())).toBeUndefined();
+  });
+});
+
+test("the remux start is the first packet's presentation time in its time base", () => {
+  const framemd5 = '#format: frame checksums\n#tb 0: 1/16000\n#media_type 0: video\n#\n0,     240112,     320112,      640,     7785, bf17\n';
+  expect(firstPresentationSeconds(framemd5)).toBe(20.007);
+  expect(firstPresentationSeconds('#tb 0: 1/1000\n')).toBeUndefined();
 });
 
 describe.runIf(mediaTools('ffmpeg'))('ffmpeg turns text subtitles into WebVTT', () => {

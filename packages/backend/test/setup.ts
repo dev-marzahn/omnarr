@@ -3,7 +3,7 @@
 // creates, and the metadata fakes behind `fetch`.
 import workpool from '@convex-dev/workpool/test';
 import workflowMigrations from '@dev-marzahn/convex-workflow-migrations/test';
-import { DEFAULT_DEVICES, PROTOCOL_VERSION, type Capabilities, type StorageSpace } from '@omnarr/contracts';
+import { DEFAULT_DEVICES, PROTOCOL_VERSION, type Capabilities, type Role, type StorageSpace } from '@omnarr/contracts';
 import { createTmdbHandler, type TmdbFakeOptions } from '@omnarr/e2e/fakes/tmdb';
 import { SHIPPED_PROFILES, type ShippedKey } from '@omnarr/scoring';
 import { convexTest } from 'convex-test';
@@ -51,20 +51,28 @@ const LAST_DATE_MS = 8.64e15;
  * admin call would fail as `unauthorized`.
  */
 export async function asAdmin(t: Backend, sessionMs?: number) {
+  return (await signedInWith(t, { role: 'admin', username: 'admin', token: 'session-token', sessionMs })).as;
+}
+
+export const signedIn = (t: Backend, role: Role, username: string) => signedInWith(t, { role, username, token: `token-${username}` });
+
+type Account = { role: Role; username: string; token: string; sessionMs?: number };
+
+async function signedInWith(t: Backend, { role, username, token, sessionMs }: Account) {
   const { userId, sessionId } = await t.run(async (ctx) => {
     const now = Date.now();
     const create = (input: object) => ctx.runMutation(components.betterAuth.adapter.create, { input } as never) as Promise<{ _id: string }>;
     const user = await create({
       model: 'user',
-      data: { name: 'admin', email: 'admin@users.invalid', emailVerified: false, username: 'admin', role: 'admin', createdAt: now, updatedAt: now },
+      data: { name: username, email: `${username}@users.invalid`, emailVerified: false, username, role, createdAt: now, updatedAt: now },
     });
     const session = await create({
       model: 'session',
-      data: { userId: user._id, token: 'session-token', expiresAt: sessionMs === undefined ? LAST_DATE_MS : now + sessionMs, createdAt: now, updatedAt: now },
+      data: { userId: user._id, token, expiresAt: sessionMs === undefined ? LAST_DATE_MS : now + sessionMs, createdAt: now, updatedAt: now },
     });
     return { userId: user._id, sessionId: session._id };
   });
-  return t.withIdentity({ subject: userId, sessionId });
+  return { id: userId, as: t.withIdentity({ subject: userId, sessionId }) };
 }
 
 /** How far the fake clock moves per round of `drainPool`: the pool's first retry delay. */
@@ -78,11 +86,14 @@ export const POOL_STEP_MS = 30_000;
  */
 export const drainPool = (t: Backend) => t.finishAllScheduledFunctions(() => vi.advanceTimersByTime(POOL_STEP_MS));
 
+export const STEP_WITHIN_SEARCH_BUDGET_MS = 1_000;
+
 /**
  * Lets the searches subscribe starts run to their end. Without
  * an indexer each ends `failed`, so its Units show "wanted" again.
  */
-export const settleSearches = (t: Backend) => t.finishAllScheduledFunctions(() => (vi.isFakeTimers() ? vi.advanceTimersByTime(POOL_STEP_MS) : undefined));
+export const settleSearches = (t: Backend, stepMs = POOL_STEP_MS) =>
+  t.finishAllScheduledFunctions(() => (vi.isFakeTimers() ? vi.advanceTimersByTime(stepMs) : undefined));
 
 /**
  * A Nyaa indexer at `https://<host>`, as createSite saves it.

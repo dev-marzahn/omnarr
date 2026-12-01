@@ -54,7 +54,14 @@ const CONFIGURATION = {
 };
 
 /** Pixel sizes of TMDB's image widths: posters 2:3, backdrops and stills 16:9. */
-const SHAPES: Record<string, [number, number]> = { w92: [92, 138], w342: [342, 513], w780: [780, 439], w300: [300, 169], original: [500, 750] };
+const SHAPES: Record<string, [number, number]> = {
+  w92: [92, 138],
+  w185: [185, 278],
+  w342: [342, 513],
+  w780: [780, 439],
+  w300: [300, 169],
+  original: [500, 750],
+};
 
 /**
  * A made-up image for a path, as SVG: a gradient whose hue comes from the
@@ -86,6 +93,8 @@ export function createTmdbHandler(options: TmdbFakeOptions): (request: Request) 
     if (name === 'episode_groups') return { id: s.id, results: s.episode_groups.map(groupSummary) };
     if (name === 'alternative_titles') return { id: s.id, results: s.alternative_titles };
     if (name === 'translations') return { id: s.id, translations: s.translations };
+    if (name === 'aggregate_credits') return { id: s.id, cast: s.aggregate_credits ?? [], crew: [] };
+    if (name === 'content_ratings') return { id: s.id, results: s.content_ratings ?? [] };
     return undefined;
   };
   const moviePart = (m: Movie, name: string): unknown => {
@@ -93,6 +102,7 @@ export function createTmdbHandler(options: TmdbFakeOptions): (request: Request) 
     if (name === 'alternative_titles') return { id: m.id, titles: m.alternative_titles };
     if (name === 'translations') return { id: m.id, translations: m.translations };
     if (name === 'release_dates') return { id: m.id, results: m.release_dates };
+    if (name === 'credits') return { id: m.id, cast: m.credits?.cast ?? [], crew: m.credits?.crew ?? [] };
     return undefined;
   };
   const appended = (query: URLSearchParams, part: (name: string) => unknown) =>
@@ -129,9 +139,19 @@ export function createTmdbHandler(options: TmdbFakeOptions): (request: Request) 
       if (!s) return undefined;
       const rest = m[2];
       if (!rest) {
-        const { seasons, external_ids: _ids, episode_groups: _groups, alternative_titles: _titles, translations: _translations, ...details } = s;
+        const {
+          seasons,
+          external_ids: _ids,
+          episode_groups: _groups,
+          alternative_titles: _titles,
+          translations: _translations,
+          aggregate_credits: _credits,
+          content_ratings: _ratings,
+          ...details
+        } = s;
         return {
           ...details,
+          created_by: s.created_by ?? [],
           seasons: seasons.map(({ episodes, ...season }) => ({ ...season, episode_count: episodes.length })),
           ...appended(query, (name) => seriesPart(s, name)),
         };
@@ -144,7 +164,7 @@ export function createTmdbHandler(options: TmdbFakeOptions): (request: Request) 
       const mv = movies.find((x) => x.id === Number(m![1]));
       if (!mv) return undefined;
       if (m[2]) return moviePart(mv, m[2]);
-      const { external_ids: _ids, alternative_titles: _titles, translations: _translations, release_dates: _dates, ...details } = mv;
+      const { external_ids: _ids, alternative_titles: _titles, translations: _translations, release_dates: _dates, credits: _credits, ...details } = mv;
       return { ...details, ...appended(query, (name) => moviePart(mv, name)) };
     }
     return undefined;

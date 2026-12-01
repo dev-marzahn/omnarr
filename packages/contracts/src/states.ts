@@ -111,10 +111,14 @@ export type UnitSnapshot = {
   lastSearchState?: SearchAttemptState;
 };
 
+export const filesArePreparing = (unit: Pick<UnitSnapshot, 'hasPendingRendition' | 'versions'>): boolean =>
+  unit.hasPendingRendition || unit.versions.some((version) => version.kind === 'staged' && version.pendingPublication);
+
+export const playsNow = (unit: Pick<UnitSnapshot, 'versions'>): boolean => unit.versions.some((version) => version.visible);
+
 /** Rules 6–8: what the Unit's files say, if anything. */
 function filedState(unit: UnitSnapshot): UnitState | undefined {
-  // Rule 6 also covers a prepared file waiting for its publish.
-  if (unit.hasPendingRendition || unit.versions.some((version) => version.kind === 'staged' && version.pendingPublication)) return 'preparing';
+  if (filesArePreparing(unit)) return 'preparing';
   if (unit.versions.some((version) => version.kind === 'primary' && version.fits && version.visible)) return 'ready';
   if (unit.versions.some((version) => version.visible && !version.fits)) return 'notInTargetFormat';
   return undefined;
@@ -124,7 +128,7 @@ function filedState(unit: UnitSnapshot): UnitState | undefined {
 export function deriveUnitState(unit: UnitSnapshot): UnitState {
   // "The running Grab" is the active Grab unless its run is paused or it is an upgrade.
   const running = unit.activeGrab && !unit.activeGrab.paused && unit.activeGrab.kind !== 'upgrade' ? unit.activeGrab : undefined;
-  const playable = unit.versions.some((version) => version.visible);
+  const playable = playsNow(unit);
 
   // An unmonitored Unit with a playable file (a scanned one, tracked and not monitored) shows rules 6–8.
   if (!unit.monitored) return (playable && filedState(unit)) || 'notMonitored';

@@ -9,11 +9,11 @@ import { v } from 'convex/values';
 
 import { internal } from '../_generated/api';
 import type { Doc, Id } from '../_generated/dataModel';
-import { internalAction, internalMutation, internalQuery, type QueryCtx } from '../_generated/server';
+import { internalAction, internalMutation, internalQuery, type MutationCtx, type QueryCtx } from '../_generated/server';
 import { isPlayable } from '../library/primary';
 
 /** One width per kind: posters for 164 px cards at 2×, backdrops shown faded, stills in rows. */
-export const IMAGE_SIZE = { poster: 'w342', backdrop: 'w780', still: 'w300', searchPoster: 'w92' } as const;
+export const IMAGE_SIZE = { poster: 'w342', backdrop: 'w780', still: 'w300', profile: 'w185', searchPoster: 'w92' } as const;
 /** An image older than this is fetched again with the Work's next sync, so none is older than about 60 days. */
 export const REFETCH_MS = 30 * 24 * 60 * 60 * 1000;
 const FETCH_TIMEOUT_MS = 15_000;
@@ -24,14 +24,21 @@ export const imageUrlOf = (size: string, path: string): string =>
 
 type Wanted = { path: string; size: string };
 
-/**
- * What the Work should have: its poster and backdrop, and the stills of the
- * seasons with a monitored or present Unit. Returns the wanted images that
- * are missing or older than 30 days, and the stored rows no longer wanted.
- */
+const vWanted = v.object({ path: v.string(), size: v.string() });
+
+const imageKey = (image: Wanted) => `${image.size} ${image.path}`;
+
+const isFresh = (row: Doc<'images'>, now: number) => now - row.fetchedAt < REFETCH_MS;
+
+const rowsOfImage = (ctx: QueryCtx, { path, size }: Wanted) =>
+  ctx.db
+    .query('images')
+    .withIndex('by_path_size', (q) => q.eq('path', path).eq('size', size))
+    .collect();
+
 export const plan = internalQuery({
   args: { workId: v.id('works'), now: v.number() },
-  returns: v.object({ fetch: v.array(v.object({ path: v.string(), size: v.string() })), obsolete: v.array(v.id('images')) }),
+  returns: v.object({ fetch: v.array(vWanted), share: v.array(vWanted), obsolete: v.array(v.id('images')) }),
   handler: async (ctx, { workId, now }) => {
     const wanted: Wanted[] = [];
     const meta = await ctx.db
@@ -40,6 +47,7 @@ export const plan = internalQuery({
       .unique();
     if (meta?.posterPath) wanted.push({ path: meta.posterPath, size: IMAGE_SIZE.poster });
     if (meta?.backdropPath) wanted.push({ path: meta.backdropPath, size: IMAGE_SIZE.backdrop });
+    for (const member of meta?.details?.cast ?? []) if (member.profilePath) wanted.push({ path: member.profilePath, size: IMAGE_SIZE.profile });
     const units = await ctx.db
       .query('units')
       .withIndex('by_work', (q) => q.eq('workId', workId))
@@ -64,35 +72,61 @@ export const plan = internalQuery({
       .query('images')
       .withIndex('by_work', (q) => q.eq('workId', workId))
       .collect();
-    const key = (image: Wanted) => `${image.size} ${image.path}`;
-    const wantedKeys = new Set(wanted.map(key));
-    const fresh = new Set(stored.filter((row) => now - row.fetchedAt < REFETCH_MS).map(key));
+    const wantedKeys = new Set(wanted.map(imageKey));
+    const freshHere = new Set(stored.filter((row) => isFresh(row, now)).map(imageKey));
+    const missing = [...new Map(wanted.filter((image) => !freshHere.has(imageKey(image))).map((image) => [imageKey(image), image])).values()];
+    const located = await Promise.all(
+      missing.map(async (image) => ({ image, storedFreshElsewhere: (await rowsOfImage(ctx, image)).some((row) => isFresh(row, now)) })),
+    );
     return {
-      fetch: [...new Map(wanted.filter((image) => !fresh.has(key(image))).map((image) => [key(image), image])).values()],
-      obsolete: stored.filter((row) => !wantedKeys.has(key(row))).map((row) => row._id),
+      fetch: located.filter(({ storedFreshElsewhere }) => !storedFreshElsewhere).map(({ image }) => image),
+      share: located.filter(({ storedFreshElsewhere }) => storedFreshElsewhere).map(({ image }) => image),
+      obsolete: stored.filter((row) => !wantedKeys.has(imageKey(row))).map((row) => row._id),
     };
   },
 });
 
-/** Records a fetched image, replacing (and deleting the file of) an older copy of the same path and size. */
+async function deleteFileUnlessHeld(ctx: MutationCtx, storageId: Id<'_storage'>): Promise<void> {
+  const holder = await ctx.db
+    .query('images')
+    .withIndex('by_storage', (q) => q.eq('storageId', storageId))
+    .first();
+  if (!holder) await ctx.storage.delete(storageId);
+}
+
+type StoredFile = Pick<Doc<'images'>, 'storageId' | 'fetchedAt'>;
+
+async function linkImage(ctx: MutationCtx, workId: Id<'works'>, image: Wanted, file: StoredFile): Promise<void> {
+  const rows = await rowsOfImage(ctx, image);
+  for (const row of rows) if (row.storageId !== file.storageId || row.fetchedAt !== file.fetchedAt) await ctx.db.patch(row._id, file);
+  if (!rows.some((row) => row.workId === workId)) await ctx.db.insert('images', { workId, ...image, ...file });
+  for (const replaced of new Set(rows.map((row) => row.storageId))) if (replaced !== file.storageId) await deleteFileUnlessHeld(ctx, replaced);
+}
+
 export const save = internalMutation({
   args: { workId: v.id('works'), path: v.string(), size: v.string(), storageId: v.id('_storage') },
   returns: v.null(),
   handler: async (ctx, { workId, path, size, storageId }) => {
-    const old = await ctx.db
-      .query('images')
-      .withIndex('by_path_size', (q) => q.eq('path', path).eq('size', size))
-      .collect();
-    for (const row of old.filter((row) => row.workId === workId)) {
-      await ctx.storage.delete(row.storageId);
-      await ctx.db.delete(row._id);
-    }
-    await ctx.db.insert('images', { workId, path, size, storageId, fetchedAt: Date.now() });
+    await linkImage(ctx, workId, { path, size }, { storageId, fetchedAt: Date.now() });
     return null;
   },
 });
 
-/** Deletes images and their files: a changed path's old image, or a Work's when it is removed. */
+export const share = internalMutation({
+  args: { workId: v.id('works'), images: v.array(vWanted) },
+  returns: v.array(vWanted),
+  handler: async (ctx, { workId, images }) => {
+    const now = Date.now();
+    const unshared: Wanted[] = [];
+    for (const image of images) {
+      const source = (await rowsOfImage(ctx, image)).find((row) => isFresh(row, now));
+      if (source) await linkImage(ctx, workId, image, { storageId: source.storageId, fetchedAt: source.fetchedAt });
+      else unshared.push(image);
+    }
+    return unshared;
+  },
+});
+
 export const remove = internalMutation({
   args: { imageIds: v.array(v.id('images')) },
   returns: v.null(),
@@ -100,8 +134,8 @@ export const remove = internalMutation({
     for (const id of imageIds) {
       const row = await ctx.db.get(id);
       if (!row) continue;
-      await ctx.storage.delete(row.storageId);
       await ctx.db.delete(id);
+      await deleteFileUnlessHeld(ctx, row.storageId);
     }
     return null;
   },
@@ -126,7 +160,8 @@ export const fetchForWork = internalAction({
   returns: v.null(),
   handler: async (ctx, { workId }) => {
     const todo = await ctx.runQuery(internal.metadata.images.plan, { workId, now: Date.now() });
-    for (const { path, size } of todo.fetch) {
+    const unshared = todo.share.length > 0 ? await ctx.runMutation(internal.metadata.images.share, { workId, images: todo.share }) : [];
+    for (const { path, size } of [...todo.fetch, ...unshared]) {
       const blob = await fetchImage(size, path);
       if (!blob) continue;
       const storageId = await ctx.storage.store(blob);

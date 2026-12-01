@@ -31,6 +31,11 @@ export type Translation = {
   english_name: string;
   data: { name?: string; title?: string; overview: string };
 };
+export type CreditPerson = { id: number; name: string; profile_path: string | null; order: number };
+export type SeriesCastMember = CreditPerson & { roles: { credit_id: string; character: string; episode_count: number }[] };
+export type MovieCastMember = CreditPerson & { character: string };
+export type CrewCredit = { id: number; name: string; job: string; department: string };
+export type ContentRating = { iso_3166_1: string; rating: string; descriptors: string[] };
 export type Series = {
   id: number;
   name: string;
@@ -49,6 +54,9 @@ export type Series = {
   episode_groups: EpisodeGroup[];
   alternative_titles: AlternativeTitle[];
   translations: Translation[];
+  created_by?: { id: number; name: string; profile_path: string | null }[];
+  aggregate_credits?: SeriesCastMember[];
+  content_ratings?: ContentRating[];
 };
 export type ReleaseDate = { certification: string; iso_639_1: string; note: string; release_date: string; type: number };
 export type Movie = {
@@ -67,6 +75,27 @@ export type Movie = {
   alternative_titles: AlternativeTitle[];
   translations: Translation[];
   release_dates: { iso_3166_1: string; release_dates: ReleaseDate[] }[];
+  credits?: { cast: MovieCastMember[]; crew: CrewCredit[] };
+};
+
+const seriesCast = (names: [string, string][], idBase: number): SeriesCastMember[] =>
+  names.map(([name, character], i) => ({
+    id: idBase + i,
+    name,
+    profile_path: `/person-${idBase + i}.jpg`,
+    order: i + 1,
+    roles: [{ credit_id: `c${idBase + i}`, character, episode_count: 12 - i }],
+  }));
+
+export const SHARED_ACTOR: SeriesCastMember = {
+  id: 7001,
+  name: 'Mara Quill',
+  profile_path: '/person-7001.jpg',
+  order: 0,
+  roles: [
+    { credit_id: 'c7001a', character: 'Guest at the Inn', episode_count: 1 },
+    { credit_id: 'c7001b', character: 'Edith Marsh', episode_count: 12 },
+  ],
 };
 
 const addDays = (date: string, days: number) => {
@@ -147,6 +176,30 @@ const HARBOUR_LIGHTS: Series = {
   episode_groups: [],
   alternative_titles: [],
   translations: [english('Harbour Lights', 'A lighthouse keeper and the town below.')],
+  created_by: [{ id: 7100, name: 'Ivo Brennan', profile_path: null }],
+  aggregate_credits: [
+    ...seriesCast(
+      [
+        ['Tom Hale', 'Arthur Penrose'],
+        ['Nell Ashby', 'Rose Penrose'],
+        ['Owen Fitch', 'Harbourmaster'],
+        ['Liv Carrow', 'Dr. Ines Wray'],
+        ['Sam Okafor', 'Constable Reed'],
+        ['Bea Lund', 'Molly'],
+        ['Rhys Tamm', 'Father Quinn'],
+        ['Ada Vance', 'Mrs. Kettle'],
+        ['Cole Brandt', 'Jonah'],
+        ['Iris Fenn', 'Young Rose'],
+        ['Hugo Marr', 'Fisherman'],
+      ],
+      7002,
+    ).toReversed(),
+    SHARED_ACTOR,
+  ],
+  content_ratings: [
+    { iso_3166_1: 'GB', rating: '15', descriptors: [] },
+    { iso_3166_1: 'US', rating: 'TV-14', descriptors: [] },
+  ],
 };
 
 /**
@@ -176,8 +229,42 @@ const OLD_SHOW: Series = {
   translations: [english('Old Show', 'A long-running show someone already had on disk.')],
 };
 
+const ferryEpisodes: Episode[] = [
+  ...episodes(1, 1, '2026-01-08', 950100),
+  {
+    id: 950101,
+    episode_number: 2,
+    season_number: 1,
+    name: 'Episode 2',
+    air_date: '2099-01-01',
+    overview: 'Season 1, episode 2.',
+    still_path: '/still-950101.jpg',
+    runtime: 45,
+  },
+];
+const LAMPLIGHT_FERRY: Series = {
+  id: 900011,
+  name: 'Lamplight Ferry',
+  original_name: 'Lamplight Ferry',
+  overview: 'The last ferry of the night and who rides it.',
+  poster_path: '/lamplight-ferry.jpg',
+  backdrop_path: null,
+  first_air_date: '2026-01-08',
+  origin_country: ['GB'],
+  original_language: 'en',
+  genres: [{ id: 18, name: 'Drama' }],
+  number_of_seasons: 1,
+  status: 'Returning Series',
+  seasons: [{ id: 9501, season_number: 1, name: 'Season 1', air_date: '2026-01-08', episodes: ferryEpisodes }],
+  external_ids: { imdb_id: 'tt9900011', tvdb_id: 7700011 },
+  episode_groups: [],
+  alternative_titles: [],
+  translations: [english('Lamplight Ferry', 'The last ferry of the night and who rides it.')],
+};
+
 export const SERIES: Series[] = [
   HARBOUR_LIGHTS,
+  LAMPLIGHT_FERRY,
   {
     id: 900002,
     name: 'Star Lantern',
@@ -223,6 +310,7 @@ export const SERIES: Series[] = [
     episode_groups: [],
     alternative_titles: [],
     translations: [english('Northbound Signal', 'A radio operator hears a voice from the future.')],
+    aggregate_credits: [{ ...SHARED_ACTOR, roles: [{ credit_id: 'c7001n', character: 'The Voice', episode_count: 24 }] }],
   },
   OLD_SHOW,
 ];
@@ -389,6 +477,16 @@ export const MOVIES: Movie[] = [
     status: 'Released',
     genres: [{ id: 18, name: 'Drama' }],
     external_ids: { imdb_id: 'tt9900101' },
+    credits: {
+      cast: [
+        { id: 7201, name: 'June Harrow', character: 'Clara', profile_path: '/person-7201.jpg', order: 0 },
+        { id: 7202, name: 'Pia Stone', character: '', profile_path: null, order: 1 },
+      ],
+      crew: [
+        { id: 7203, name: 'Wren Adair', job: 'Director', department: 'Directing' },
+        { id: 7204, name: 'Kit Moreau', job: 'Screenplay', department: 'Writing' },
+      ],
+    },
     alternative_titles: [{ iso_3166_1: 'US', title: 'Quiet Orchard', type: '' }],
     translations: [{ iso_3166_1: 'US', iso_639_1: 'en', name: 'English', english_name: 'English', data: { title: 'The Quiet Orchard', overview: '' } }],
     // A festival premiere before the theatrical date, and a later digital one (for the movie date rule).

@@ -1,18 +1,45 @@
 <script setup lang="ts">
+import { api } from '@omnarr/backend/api';
 import type { Id } from '@omnarr/backend/dataModel';
+import type { PlayerUnitRow } from '@omnarr/contracts';
 
 import { clock, CONTROLS_HIDE_MS, SEEK_STEP_SECONDS } from '~/lib/player';
+import { decodesHere } from '~/lib/playerDevice';
 import { heightMenu } from '~/lib/playerHeights';
 import { isOverlay } from '~/lib/playerSession';
+import { playOn, upcoming } from '~/lib/playOn';
 
-const props = defineProps<{ unitId: Id<'units'>; startAt: number; title: string; context: string }>();
-const emit = defineEmits<{ leave: [] }>();
+const props = defineProps<{ unitId: Id<'units'>; startAt: number; title: string; context: string; workTitle: string }>();
+const emit = defineEmits<{ leave: []; playNext: [unit: PlayerUnitRow] }>();
 
 const root = ref<HTMLDivElement | null>(null);
 const video = ref<HTMLVideoElement | null>(null);
-const player = usePlayer(props.unitId, props.startAt, video);
-const { screen, playback, paused, buffering, currentTime, duration, subtitlesOn, subtitleLine, endedWatched, heights, choice, quality } = player;
-const heightItems = computed(() => heightMenu(heights.value, choice.value, (next) => player.choose(next)));
+const player = usePlayer(
+  computed(() => ({ unitId: props.unitId, startAt: props.startAt })),
+  video,
+);
+const heightItems = computed(() => heightMenu(player.value.heights, player.value.choice, (next) => void player.value.choose(next)));
+
+const { data: next } = useViewerQuery(api.api.player.next, () => ({ unitId: props.unitId }));
+const today = useToday();
+const afterThis = computed(() => next.value && upcoming(next.value, decodesHere, today.value));
+const end = playOn(
+  computed(() => player.value.screen === 'ended'),
+  afterThis,
+  (unit) => emit('playNext', unit),
+);
+const endScreen = end.screen;
+
+function leave() {
+  end.cancel();
+  emit('leave');
+}
+
+onBeforeRouteLeave(() => {
+  if (!end.counting.value) return true;
+  end.cancel();
+  return false;
+});
 
 const controlsShown = ref(true);
 const muted = ref(false);
@@ -22,9 +49,9 @@ let hideTimer: ReturnType<typeof setTimeout> | undefined;
 function reveal() {
   controlsShown.value = true;
   clearTimeout(hideTimer);
-  if (!paused.value && !buffering.value) hideTimer = setTimeout(() => (controlsShown.value = false), CONTROLS_HIDE_MS);
+  if (!player.value.paused && !player.value.buffering) hideTimer = setTimeout(() => (controlsShown.value = false), CONTROLS_HIDE_MS);
 }
-watch([paused, buffering], reveal);
+watch(() => [player.value.paused, player.value.buffering], reveal);
 
 function onPicture(event: PointerEvent) {
   if (event.pointerType === 'touch') {
@@ -32,19 +59,24 @@ function onPicture(event: PointerEvent) {
     else reveal();
     return;
   }
-  player.togglePlay();
+  player.value.togglePlay();
   reveal();
 }
 
 const seekBy = (seconds: number) => {
-  player.seekTo(currentTime.value + seconds);
+  void player.value.seekTo(player.value.currentTime + seconds);
   reveal();
 };
 
 function onKey(event: KeyboardEvent) {
-  if (screen.value !== 'playing' || (event.target as HTMLElement | null)?.closest('input, [role="slider"]')) return;
+  end.touched();
+  if (event.key === 'Escape' && end.counting.value) {
+    end.cancel();
+    return;
+  }
+  if (player.value.screen !== 'playing' || (event.target as HTMLElement | null)?.closest('input, [role="slider"]')) return;
   const actions: Record<string, () => void> = {
-    ' ': () => player.togglePlay(),
+    ' ': () => player.value.togglePlay(),
     ArrowLeft: () => seekBy(-SEEK_STEP_SECONDS),
     ArrowRight: () => seekBy(SEEK_STEP_SECONDS),
   };
@@ -59,6 +91,7 @@ onMounted(() => window.addEventListener('keydown', onKey));
 onBeforeUnmount(() => {
   window.removeEventListener('keydown', onKey);
   clearTimeout(hideTimer);
+  end.dispose();
 });
 
 function toggleMute() {
@@ -75,73 +108,85 @@ function toggleFullscreen() {
   else (video.value as IosVideo | null)?.webkitEnterFullscreen?.();
 }
 
-const sliderValue = computed(() => dragging.value ?? currentTime.value);
+const sliderValue = computed(() => dragging.value ?? player.value.currentTime);
 const onSlide = (value: number | number[] | undefined) => (dragging.value = Array.isArray(value) ? value[0] : value);
 function commitSlide() {
-  if (dragging.value !== undefined) player.seekTo(dragging.value);
+  if (dragging.value !== undefined) void player.value.seekTo(dragging.value);
   dragging.value = undefined;
   reveal();
 }
 
-const overlay = computed(() => isOverlay(screen.value));
+const overlay = computed(() => isOverlay(player.value.screen));
 const roundButton = 'grid place-items-center rounded-full bg-black/45 text-white backdrop-blur-sm transition hover:bg-black/60';
 </script>
 
 <template>
-  <div ref="root" class="dark fixed inset-0 overflow-hidden bg-black text-white" :class="controlsShown || overlay ? '' : 'cursor-none'" @pointermove="reveal">
+  <div
+    ref="root"
+    class="dark fixed inset-0 overflow-hidden bg-black text-white"
+    :class="controlsShown || overlay ? '' : 'cursor-none'"
+    @pointermove="reveal"
+    @pointerdown="end.touched()"
+  >
     <video
-      v-if="playback"
+      v-if="player.playback"
       ref="video"
-      :src="playback.url"
+      :src="player.playback.url"
       class="absolute inset-0 size-full object-contain"
       crossorigin="anonymous"
       playsinline
       preload="metadata"
     >
       <track
-        v-if="playback.subtitle"
-        :key="playback.subtitle.url"
+        v-if="player.playback.subtitle"
+        :key="player.playback.subtitle.url"
         kind="subtitles"
-        :src="playback.subtitle.url"
-        :srclang="playback.subtitle.language"
-        :label="playback.subtitle.label"
+        :src="player.playback.subtitle.url"
+        :srclang="player.playback.subtitle.language"
+        :label="player.playback.subtitle.label"
       />
     </video>
 
     <div v-if="!overlay" class="absolute inset-0" @pointerup="onPicture" />
 
     <p
-      v-if="subtitlesOn && subtitleLine && !overlay"
+      v-if="player.subtitleLine && !overlay"
       class="pointer-events-none absolute inset-x-4 whitespace-pre-line text-center text-lg font-medium [text-shadow:0_1px_3px_rgb(0_0_0/0.9),0_0_8px_rgb(0_0_0/0.6)] transition-[bottom] sm:text-2xl"
       :class="controlsShown ? 'bottom-32 landscape:bottom-24' : 'bottom-12 landscape:bottom-6'"
     >
-      {{ subtitleLine }}
+      {{ player.subtitleLine }}
     </p>
 
-    <div v-if="screen === 'loading' || (buffering && !overlay)" class="pointer-events-none absolute inset-0 grid place-items-center">
+    <div v-if="player.screen === 'loading' || (player.buffering && !overlay)" class="pointer-events-none absolute inset-0 grid place-items-center">
       <div class="flex flex-col items-center gap-3">
         <UIcon name="i-lucide-loader-circle" class="size-10 animate-spin" />
-        <p v-if="screen === 'loading'" class="text-sm">{{ title }}</p>
+        <p v-if="player.screen === 'loading'" class="text-sm">{{ title }}</p>
         <p v-else class="text-sm">Buffering…</p>
       </div>
     </div>
 
-    <div v-if="overlay" class="absolute inset-0 grid place-items-center bg-black/70 p-6 text-center">
+    <PlayerEndScreen
+      v-if="endScreen"
+      :end="endScreen"
+      :title="title"
+      :work-title="workTitle"
+      :watched="player.endedWatched"
+      @back="leave"
+      @cancel="end.cancel()"
+      @play-next="end.playNext()"
+    />
+    <div v-else-if="overlay" class="absolute inset-0 grid place-items-center bg-black/70 p-6 text-center">
       <div class="max-w-sm space-y-3">
-        <template v-if="screen === 'ended'">
-          <p class="text-xl font-semibold">{{ title }} is over.</p>
-          <p v-if="endedWatched" class="inline-flex items-center gap-1.5 text-sm text-white/80"><UIcon name="i-lucide-circle-check" />Marked as watched</p>
-        </template>
-        <template v-else-if="screen === 'dropped'">
+        <template v-if="player.screen === 'dropped'">
           <p class="text-xl font-semibold">The connection dropped.</p>
-          <p class="text-sm text-white/80">Playback goes on from {{ clock(currentTime) }} once it's back.</p>
+          <p class="text-sm text-white/80">Playback goes on from {{ clock(player.currentTime) }} once it's back.</p>
         </template>
-        <template v-else-if="screen === 'preparing'">
+        <template v-else-if="player.screen === 'preparing'">
           <UIcon name="i-lucide-hourglass" class="size-8 text-white/80" />
           <p class="text-xl font-semibold">Preparing for this device</p>
           <p class="text-sm text-white/80">It can be played here once it's ready. Your place is kept.</p>
         </template>
-        <template v-else-if="screen === 'notSetUp'">
+        <template v-else-if="player.screen === 'notSetUp'">
           <p class="text-xl font-semibold">Playing here isn't set up yet.</p>
           <p class="text-sm text-white/80">Ask the admin to finish setting up omnarr's Player.</p>
         </template>
@@ -156,9 +201,9 @@ const roundButton = 'grid place-items-center rounded-full bg-black/45 text-white
             color="neutral"
             variant="outline"
             class="text-white ring-white/40 hover:bg-white/10"
-            @click="emit('leave')"
+            @click="leave"
           />
-          <UButton v-if="screen === 'dropped'" icon="i-lucide-refresh-cw" label="Retry" color="neutral" @click="player.retry()" />
+          <UButton v-if="player.screen === 'dropped'" icon="i-lucide-refresh-cw" label="Retry" color="neutral" @click="player.retry()" />
         </div>
       </div>
     </div>
@@ -169,7 +214,7 @@ const roundButton = 'grid place-items-center rounded-full bg-black/45 text-white
       enter-active-class="transition-opacity"
       leave-active-class="transition-opacity duration-500"
     >
-      <div v-show="controlsShown || screen === 'loading' || overlay" class="pointer-events-none absolute inset-0">
+      <div v-show="controlsShown || player.screen === 'loading' || overlay" class="pointer-events-none absolute inset-0">
         <div class="pointer-events-auto absolute inset-x-0 top-0 flex items-center gap-3 bg-gradient-to-b from-black/70 to-transparent px-3 pb-8 pt-3 sm:px-5">
           <UButton
             icon="i-lucide-arrow-left"
@@ -178,7 +223,7 @@ const roundButton = 'grid place-items-center rounded-full bg-black/45 text-white
             variant="link"
             size="xl"
             class="text-white hover:text-white/80"
-            @click="emit('leave')"
+            @click="leave"
           />
           <div class="min-w-0">
             <p class="truncate font-semibold">{{ title }}</p>
@@ -186,20 +231,20 @@ const roundButton = 'grid place-items-center rounded-full bg-black/45 text-white
           </div>
         </div>
 
-        <template v-if="screen === 'playing'">
+        <template v-if="player.screen === 'playing'">
           <div class="pointer-events-auto absolute left-1/2 top-1/2 flex -translate-x-1/2 -translate-y-1/2 items-center gap-8 sm:hidden">
             <button type="button" :class="[roundButton, 'size-12']" aria-label="Back 10 seconds" @click="seekBy(-SEEK_STEP_SECONDS)">
               <UIcon name="i-lucide-rotate-ccw" class="size-6" />
             </button>
-            <button type="button" :class="[roundButton, 'size-16']" :aria-label="paused ? 'Play' : 'Pause'" @click="player.togglePlay()">
-              <UIcon :name="paused ? 'i-lucide-play' : 'i-lucide-pause'" class="size-8" />
+            <button type="button" :class="[roundButton, 'size-16']" :aria-label="player.paused ? 'Play' : 'Pause'" @click="player.togglePlay()">
+              <UIcon :name="player.paused ? 'i-lucide-play' : 'i-lucide-pause'" class="size-8" />
             </button>
             <button type="button" :class="[roundButton, 'size-12']" aria-label="Forward 10 seconds" @click="seekBy(SEEK_STEP_SECONDS)">
               <UIcon name="i-lucide-rotate-cw" class="size-6" />
             </button>
           </div>
           <button
-            v-if="paused"
+            v-if="player.paused"
             type="button"
             :class="[roundButton, 'pointer-events-auto absolute left-1/2 top-1/2 hidden size-16 -translate-x-1/2 -translate-y-1/2 sm:grid']"
             aria-label="Play"
@@ -213,7 +258,7 @@ const roundButton = 'grid place-items-center rounded-full bg-black/45 text-white
               <span>{{ clock(sliderValue) }}</span>
               <USlider
                 :model-value="sliderValue"
-                :max="duration || 1"
+                :max="player.duration || 1"
                 :step="1"
                 size="sm"
                 color="neutral"
@@ -223,13 +268,13 @@ const roundButton = 'grid place-items-center rounded-full bg-black/45 text-white
                 @update:model-value="onSlide"
                 @change="commitSlide"
               />
-              <span>−{{ clock(Math.max(0, duration - sliderValue)) }}</span>
+              <span>−{{ clock(Math.max(0, player.duration - sliderValue)) }}</span>
             </div>
             <div class="flex items-center gap-1">
               <div class="hidden items-center gap-1 sm:flex">
                 <UButton
-                  :icon="paused ? 'i-lucide-play' : 'i-lucide-pause'"
-                  :aria-label="paused ? 'Play' : 'Pause'"
+                  :icon="player.paused ? 'i-lucide-play' : 'i-lucide-pause'"
+                  :aria-label="player.paused ? 'Play' : 'Pause'"
                   color="neutral"
                   variant="link"
                   class="text-white"
@@ -262,23 +307,21 @@ const roundButton = 'grid place-items-center rounded-full bg-black/45 text-white
               </div>
               <span class="flex-1" />
               <UDropdownMenu
-                v-if="heights.length > 1"
+                v-if="player.heights.length > 1"
                 :items="heightItems"
                 :content="{ side: 'top', align: 'end' }"
                 :portal="root ?? true"
                 :ui="{ content: 'dark', item: 'py-2 text-base' }"
               >
-                <UButton :label="quality" trailing-icon="i-lucide-chevron-up" color="neutral" variant="link" class="text-white tabular-nums" />
+                <UButton :label="player.quality" trailing-icon="i-lucide-chevron-up" color="neutral" variant="link" class="text-white tabular-nums" />
               </UDropdownMenu>
-              <UButton
-                v-if="playback?.subtitle"
-                :icon="subtitlesOn ? 'i-lucide-captions' : 'i-lucide-captions-off'"
-                aria-label="Subtitles"
-                :aria-pressed="subtitlesOn"
-                color="neutral"
-                variant="link"
-                class="text-white"
-                @click="player.toggleSubtitles()"
+              <PlayerTrackMenu
+                :audio="player.audioChoices"
+                :subtitles="player.tracks.subtitles"
+                :picks="player.picks"
+                :portal="root ?? true"
+                @pick-audio="player.pickAudio"
+                @pick-subtitle="player.pickSubtitle"
               />
               <UButton icon="i-lucide-maximize" aria-label="Full screen" color="neutral" variant="link" class="text-white" @click="toggleFullscreen" />
             </div>

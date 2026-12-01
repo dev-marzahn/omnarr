@@ -1,11 +1,14 @@
 import {
   type LibraryKind,
+  type PlayableSources,
+  type PlayerNext,
   type PlayerUnit,
+  type PlayerUnitCard,
   type PlayerUnitRow,
   type PlayerWork,
   type PlayerWorkCard,
   type PlayerWorkHead,
-  type UnitState,
+  type PlayerWorkState,
   type UnitWatch,
   type WorkWatch,
 } from '@omnarr/contracts';
@@ -14,35 +17,18 @@ import type { Doc, Id } from '../_generated/dataModel';
 import type { QueryCtx } from '../_generated/server';
 import { durationSecondsOf, primaryFileOf } from '../library/primary';
 import { IMAGE_SIZE, storedUrl, workImages } from '../metadata/images';
+import { titleDetails } from './details';
 import { playableSourcesOf } from './play';
+import { calendarDate, canPlay, episodeAfter, isSpecial, nextEpisode, shownAmong, shownUnitOf, shownUnitsOf, type ShownUnit, unitsOfWork } from './shown';
 import { unitWatch, watchStateOf } from './watch';
 
-type WatchedUnit = { unit: Doc<'units'>; durationSeconds: number | null; watch: UnitWatch; watchedAt: number };
+export type WatchedUnit = ShownUnit & { durationSeconds: number | null; watch: UnitWatch; watchedAt: number };
 
-type Watches = Map<Id<'units'>, Doc<'watchStates'>>;
+export type Watches = Map<Id<'units'>, Doc<'watchStates'>>;
 
 type WorkImages = Awaited<ReturnType<typeof workImages>>;
 
-const inEpisodeOrder = (a: Doc<'units'>, b: Doc<'units'>): number =>
-  (a.tmdbSeason ?? Infinity) - (b.tmdbSeason ?? Infinity) || (a.tmdbEpisode ?? Infinity) - (b.tmdbEpisode ?? Infinity);
-
-const PUBLISHED_STATES: ReadonlySet<UnitState> = new Set(['ready', 'notInTargetFormat']);
-
-async function hasPrimary(ctx: QueryCtx, unit: Doc<'units'>): Promise<boolean> {
-  if (PUBLISHED_STATES.has(unit.derivedState)) return true;
-  return unit.derivedState === 'preparing' && (await primaryFileOf(ctx, unit._id)) !== null;
-}
-
-async function playableUnitsOf(ctx: QueryCtx, workId: Id<'works'>): Promise<Doc<'units'>[]> {
-  const units = await ctx.db
-    .query('units')
-    .withIndex('by_work', (q) => q.eq('workId', workId))
-    .collect();
-  const kept = await Promise.all(units.map(async (unit) => ((await hasPrimary(ctx, unit)) ? [unit] : [])));
-  return kept.flat().sort(inEpisodeOrder);
-}
-
-async function viewerWatches(ctx: QueryCtx, viewerId: string): Promise<Watches> {
+export async function viewerWatches(ctx: QueryCtx, viewerId: string): Promise<Watches> {
   const rows = await ctx.db
     .query('watchStates')
     .withIndex('by_viewer_unit', (q) => q.eq('viewerId', viewerId))
@@ -50,37 +36,35 @@ async function viewerWatches(ctx: QueryCtx, viewerId: string): Promise<Watches> 
   return new Map(rows.map((row) => [row.unitId, row]));
 }
 
-async function watchesOfUnits(ctx: QueryCtx, viewerId: string, units: Doc<'units'>[]): Promise<Watches> {
-  const rows = await Promise.all(units.map((unit) => watchStateOf(ctx, viewerId, unit._id)));
+async function watchesOfUnits(ctx: QueryCtx, viewerId: string, shown: ShownUnit[]): Promise<Watches> {
+  const rows = await Promise.all(shown.map(({ unit }) => watchStateOf(ctx, viewerId, unit._id)));
   return new Map(rows.flatMap((row) => (row ? [[row.unitId, row] as const] : [])));
 }
 
-async function firstPrimaryFile(ctx: QueryCtx, units: Doc<'units'>[]): Promise<Doc<'files'> | undefined> {
-  for (const unit of units) {
+async function firstPrimaryFile(ctx: QueryCtx, shown: ShownUnit[]): Promise<Doc<'files'> | undefined> {
+  for (const { unit } of shown.filter(canPlay)) {
     const file = await primaryFileOf(ctx, unit._id);
     if (file) return file;
   }
   return undefined;
 }
 
-async function progressOf(ctx: QueryCtx, units: Doc<'units'>[], watches: Watches): Promise<number | null> {
-  const partway = units
-    .flatMap((unit) => watches.get(unit._id) ?? [])
-    .filter((row) => row.positionSeconds > 0)
-    .sort((a, b) => b.updatedAt - a.updatedAt);
-  for (const row of partway) {
-    const file = await primaryFileOf(ctx, row.unitId);
-    const durationSeconds = file && durationSecondsOf(file);
-    const progress = durationSeconds ? progressAt(unitWatch(row, durationSeconds), durationSeconds) : null;
-    if (progress !== null) return progress;
-  }
-  return null;
-}
-
 const progressAt = ({ resumeSeconds }: UnitWatch, durationSeconds: number | null): number | null =>
   resumeSeconds !== null && durationSeconds ? Math.min(1, resumeSeconds / durationSeconds) : null;
 
-const seasonCount = (units: Doc<'units'>[]): number => new Set(units.flatMap((unit) => (unit.tmdbSeason === undefined ? [] : [unit.tmdbSeason]))).size;
+const progressOf = (partway: WatchedUnit | undefined): number | null => (partway ? progressAt(partway.watch, partway.durationSeconds) : null);
+
+function allPlayableWatched<T extends ShownUnit>(shown: T[], isWatched: (entry: T) => boolean): boolean {
+  const playable = shown.filter(canPlay);
+  return playable.length > 0 && playable.every(isWatched);
+}
+
+function workStateOf(shown: ShownUnit[]): PlayerWorkState {
+  if (shown.some(canPlay)) return { name: 'playable' };
+  return shown[0]?.state ?? { name: 'nothingYet' };
+}
+
+const seasonCount = (shown: ShownUnit[]): number => new Set(shown.flatMap(({ unit }) => (unit.tmdbSeason === undefined ? [] : [unit.tmdbSeason]))).size;
 
 const titleOf = (work: Doc<'works'>, { posterUrl }: WorkImages) => ({
   workId: work._id,
@@ -95,52 +79,64 @@ const workHead = (work: Doc<'works'>, images: WorkImages): PlayerWorkHead => ({
   ...(images.backdropUrl ? { backdropUrl: images.backdropUrl } : {}),
 });
 
-type CardFacts = { units: Doc<'units'>[]; watch: WorkWatch; durationSeconds: number | null };
+type CardFacts = { shown: ShownUnit[]; watch: WorkWatch; durationSeconds: number | null };
 
-function cardOf(work: Doc<'works'>, images: WorkImages, { units, watch, durationSeconds }: CardFacts): PlayerWorkCard {
-  const common = { ...titleOf(work, images), watch };
-  return work.kind === 'series' ? { ...common, kind: 'series', seasons: seasonCount(units) } : { ...common, kind: 'movie', durationSeconds };
+function cardOf(work: Doc<'works'>, images: WorkImages, { shown, watch, durationSeconds }: CardFacts): PlayerWorkCard {
+  const common = { ...titleOf(work, images), watch, state: workStateOf(shown) };
+  return work.kind === 'series' ? { ...common, kind: 'series', seasons: seasonCount(shown) } : { ...common, kind: 'movie', durationSeconds };
 }
 
-async function libraryCardOf(ctx: QueryCtx, work: Doc<'works'>, watches: Watches): Promise<PlayerWorkCard | null> {
-  const units = await playableUnitsOf(ctx, work._id);
-  const first = await firstPrimaryFile(ctx, units);
-  if (!first) return null;
-  const watch = { watched: units.every((unit) => watches.get(unit._id)?.watched === true), progress: await progressOf(ctx, units, watches) };
-  return cardOf(work, await workImages(ctx, work._id), { units, watch, durationSeconds: durationSecondsOf(first) });
+export async function workCardOf(ctx: QueryCtx, work: Doc<'works'>, watches: Watches, now: number): Promise<PlayerWorkCard> {
+  const shown = await shownUnitsOf(ctx, work._id, now);
+  const first = await firstPrimaryFile(ctx, shown);
+  const watch = {
+    watched: allPlayableWatched(shown, ({ unit }) => watches.get(unit._id)?.watched === true),
+    progress: progressOf(await partwayMostRecently(ctx, shown, watches)),
+  };
+  return cardOf(work, await workImages(ctx, work._id), { shown, watch, durationSeconds: first ? durationSecondsOf(first) : null });
 }
 
-export async function playerLibrary(ctx: QueryCtx, viewerId: string, kind: LibraryKind): Promise<PlayerWorkCard[]> {
-  const library = (await ctx.db.query('libraries').collect()).find((row) => row.kind === kind);
-  if (!library) return [];
+export async function worksByTitle(ctx: QueryCtx, libraryId: Id<'libraries'>): Promise<Doc<'works'>[]> {
   const works = await ctx.db
     .query('works')
-    .withIndex('by_library', (q) => q.eq('libraryId', library._id))
+    .withIndex('by_library', (q) => q.eq('libraryId', libraryId))
     .collect();
+  return works.sort((a, b) => a.title.localeCompare(b.title));
+}
+
+export async function playerLibrary(ctx: QueryCtx, viewerId: string, kind: LibraryKind, now: number): Promise<PlayerWorkCard[]> {
+  const library = (await ctx.db.query('libraries').collect()).find((row) => row.kind === kind);
+  if (!library) return [];
   const watches = await viewerWatches(ctx, viewerId);
-  const cards = await Promise.all(works.map((work) => libraryCardOf(ctx, work, watches)));
-  return cards.filter((card) => card !== null).sort((a, b) => a.title.localeCompare(b.title));
+  return Promise.all((await worksByTitle(ctx, library._id)).map((work) => workCardOf(ctx, work, watches, now)));
 }
 
-async function watchedUnitsOf(ctx: QueryCtx, units: Doc<'units'>[], watches: Watches): Promise<WatchedUnit[]> {
-  const watched: WatchedUnit[] = [];
-  for (const unit of units) {
-    const file = await primaryFileOf(ctx, unit._id);
-    if (!file) continue;
-    const row = watches.get(unit._id) ?? null;
-    const durationSeconds = durationSecondsOf(file);
-    watched.push({ unit, durationSeconds, watch: unitWatch(row, durationSeconds), watchedAt: row?.updatedAt ?? 0 });
+export async function watchedUnitOf(ctx: QueryCtx, entry: ShownUnit, watches: Watches): Promise<WatchedUnit> {
+  const row = watches.get(entry.unit._id) ?? null;
+  const watchedAt = row?.updatedAt ?? 0;
+  if (!canPlay(entry)) return { ...entry, durationSeconds: null, watch: { watched: row?.watched ?? false, resumeSeconds: null }, watchedAt };
+  const file = await primaryFileOf(ctx, entry.unit._id);
+  const durationSeconds = file && durationSecondsOf(file);
+  return { ...entry, durationSeconds, watch: unitWatch(row, durationSeconds), watchedAt };
+}
+
+const isWatchedUnit = (entry: ShownUnit | WatchedUnit): entry is WatchedUnit => 'watch' in entry;
+
+export async function partwayMostRecently(ctx: QueryCtx, shown: (ShownUnit | WatchedUnit)[], watches: Watches): Promise<WatchedUnit | undefined> {
+  const started = shown
+    .flatMap((entry) => {
+      const row = watches.get(entry.unit._id);
+      return canPlay(entry) && row && row.positionSeconds > 0 ? [{ entry, at: row.updatedAt }] : [];
+    })
+    .sort((a, b) => b.at - a.at);
+  for (const { entry } of started) {
+    const watched = isWatchedUnit(entry) ? entry : await watchedUnitOf(ctx, entry, watches);
+    if (watched.watch.resumeSeconds !== null) return watched;
   }
-  return watched;
+  return undefined;
 }
 
-function partwayMostRecently(units: WatchedUnit[]): WatchedUnit | undefined {
-  let latest: WatchedUnit | undefined;
-  for (const entry of units) if (entry.watch.resumeSeconds !== null && (!latest || entry.watchedAt > latest.watchedAt)) latest = entry;
-  return latest;
-}
-
-async function rowOf(ctx: QueryCtx, { unit, durationSeconds, watch }: WatchedUnit): Promise<PlayerUnitRow> {
+async function rowOf(ctx: QueryCtx, { unit, durationSeconds, watch, state }: WatchedUnit): Promise<PlayerUnitRow> {
   const meta = await ctx.db
     .query('unitMetadata')
     .withIndex('by_unit', (q) => q.eq('unitId', unit._id))
@@ -154,42 +150,76 @@ async function rowOf(ctx: QueryCtx, { unit, durationSeconds, watch }: WatchedUni
     ...(unit.title !== undefined ? { title: unit.title } : {}),
     ...(meta?.overview ? { overview: meta.overview } : {}),
     ...(stillUrl ? { stillUrl } : {}),
+    ...(unit.airDateUtc !== undefined ? { airDate: calendarDate(unit.airDateUtc) } : {}),
     durationSeconds,
     watch,
+    state,
   };
 }
 
-const atLeastOne = <T>(items: T[]): items is [T, ...T[]] => items.length > 0;
+const ENDED_STATUSES: ReadonlySet<string> = new Set(['Ended', 'Canceled']);
 
-export async function playerWork(ctx: QueryCtx, viewerId: string, workId: Id<'works'>): Promise<PlayerWork | null> {
+function endYearOf(work: Doc<'works'>, meta: Doc<'workMetadata'> | null, units: Doc<'units'>[]): { endYear?: number } {
+  if (work.kind !== 'series' || meta?.tmdbStatus === undefined || !ENDED_STATUSES.has(meta.tmdbStatus)) return {};
+  const airDates = units.flatMap(({ airDateUtc }) => (airDateUtc === undefined ? [] : [airDateUtc]));
+  return airDates.length === 0 ? {} : { endYear: new Date(Math.max(...airDates)).getUTCFullYear() };
+}
+
+async function sourcesWhenPlayable(ctx: QueryCtx, entry: ShownUnit | undefined): Promise<PlayableSources | undefined> {
+  if (!entry || !canPlay(entry)) return undefined;
+  return (await playableSourcesOf(ctx, entry.unit._id)) ?? undefined;
+}
+
+const mainUnit = (watched: WatchedUnit[], partway: WatchedUnit | undefined): WatchedUnit | undefined =>
+  partway ?? nextEpisode(watched, (entry) => entry.watch.watched) ?? watched.find(canPlay) ?? watched[0];
+
+export async function playerWork(ctx: QueryCtx, viewerId: string, workId: Id<'works'>, now: number): Promise<PlayerWork | null> {
   const work = await ctx.db.get(workId);
   if (!work) return null;
-  const playable = await playableUnitsOf(ctx, workId);
-  const watched = await watchedUnitsOf(ctx, playable, await watchesOfUnits(ctx, viewerId, playable));
-  if (!atLeastOne(watched)) return null;
+  const units = await unitsOfWork(ctx, workId);
+  const shown = await shownAmong(ctx, units, now);
+  const watches = await watchesOfUnits(ctx, viewerId, shown);
+  const watched = await Promise.all(shown.map((entry) => watchedUnitOf(ctx, entry, watches)));
   const images = await workImages(ctx, workId);
-  const partway = partwayMostRecently(watched);
-  const watch = { watched: watched.every((entry) => entry.watch.watched), progress: partway ? progressAt(partway.watch, partway.durationSeconds) : null };
-  const card = cardOf(work, images, { units: watched.map((entry) => entry.unit), watch, durationSeconds: watched[0].durationSeconds });
-  const nextUnitId = (partway ?? watched.find((entry) => !entry.watch.watched) ?? watched[0]).unit._id;
-  const nextPlayable = await playableSourcesOf(ctx, nextUnitId);
-  if (!nextPlayable) return null;
+  const partway = await partwayMostRecently(ctx, watched, watches);
+  const watch = { watched: allPlayableWatched(watched, (entry) => entry.watch.watched), progress: progressOf(partway) };
+  const durationSeconds = watched.find(canPlay)?.durationSeconds ?? null;
+  const next = mainUnit(watched, partway);
+  const nextPlayable = await sourcesWhenPlayable(ctx, next);
   return {
-    ...card,
+    ...cardOf(work, images, { shown, watch, durationSeconds }),
+    ...endYearOf(work, images.meta, units),
     ...(images.backdropUrl ? { backdropUrl: images.backdropUrl } : {}),
     ...(images.meta?.overview ? { overview: images.meta.overview } : {}),
     units: await Promise.all(watched.map((entry) => rowOf(ctx, entry))),
-    nextUnitId,
-    nextPlayable,
+    ...(next ? { nextUnitId: next.unit._id } : {}),
+    ...(nextPlayable && { nextPlayable }),
+    details: await titleDetails(ctx, workId),
   };
 }
 
-export async function playerUnit(ctx: QueryCtx, viewerId: string, unitId: Id<'units'>): Promise<PlayerUnit | null> {
+export async function unitCardOf(ctx: QueryCtx, entry: WatchedUnit, work: Doc<'works'>): Promise<PlayerUnitCard> {
+  return { ...(await rowOf(ctx, entry)), work: workHead(work, await workImages(ctx, work._id)) };
+}
+
+export async function playerUnit(ctx: QueryCtx, viewerId: string, unitId: Id<'units'>, now: number): Promise<PlayerUnit | null> {
   const unit = await ctx.db.get(unitId);
   const work = unit && (await ctx.db.get(unit.workId));
-  if (!unit || !work || !(await hasPrimary(ctx, unit))) return null;
-  const [watched] = await watchedUnitsOf(ctx, [unit], await watchesOfUnits(ctx, viewerId, [unit]));
-  const playable = await playableSourcesOf(ctx, unitId);
-  if (!watched || !playable) return null;
-  return { ...(await rowOf(ctx, watched)), work: workHead(work, await workImages(ctx, work._id)), playable };
+  const shown = unit && (await shownUnitOf(ctx, unit, now));
+  if (!work || !shown) return null;
+  const card = await unitCardOf(ctx, await watchedUnitOf(ctx, shown, await watchesOfUnits(ctx, viewerId, [shown])), work);
+  const playable = await sourcesWhenPlayable(ctx, shown);
+  return { ...card, details: await titleDetails(ctx, work._id), ...(playable && { playable }) };
+}
+
+export async function playerNext(ctx: QueryCtx, viewerId: string, unitId: Id<'units'>, now: number): Promise<PlayerNext | null> {
+  const unit = await ctx.db.get(unitId);
+  const work = unit && (await ctx.db.get(unit.workId));
+  if (!work) return null;
+  if (work.kind === 'movie' || isSpecial(unit)) return { name: 'nothing' };
+  const next = episodeAfter(await shownUnitsOf(ctx, work._id, now), unit);
+  if (!next) return { name: 'seriesDone' };
+  const watched = await watchedUnitOf(ctx, next, await watchesOfUnits(ctx, viewerId, [next]));
+  const playable = await sourcesWhenPlayable(ctx, next);
+  return { name: 'episode', unit: await rowOf(ctx, watched), ...(playable && { playable }) };
 }

@@ -9,9 +9,11 @@ import { defineSchema } from 'convex/server';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vite-plus/test';
 
 import { api, components, internal } from '../convex/_generated/api';
+import type { Id } from '../convex/_generated/dataModel';
 import { findWorksByTitle, resolveUnits } from '../convex/metadata/resolve';
 import { workForSearch } from '../convex/pipeline/search';
 import schema from '../convex/schema';
+import { seedFile, seedShow, seedUnit, settleUnitStates } from './fakePrepare';
 import jojoPartsNames from './fixtures/xem/jojoPartsNames.json';
 import jojoPartsShape from './fixtures/xem/jojoPartsShape.json';
 import { asAdmin, drainPool, fetchXem, modules, seedLibraries, seedXemList, setup, useFetchFakes } from './setup';
@@ -146,4 +148,30 @@ describe('0003: Works with XEM aliases sync again, so the aliases get their scen
     await drainPool(t);
     expect(await stoneOcean()).toEqual([5]);
   });
+});
+
+test('0008: a Unit that already plays gets its first playable time from its oldest file version, earlier than one stamped since the deploy; one that never played gets none', async () => {
+  const t = setup();
+  migrationsComponent.register(t);
+  const libraries = await seedLibraries(t);
+  const workId = await seedShow(t, libraries);
+  const playing = await seedUnit(t, workId, 1);
+  const stampedSinceDeploy = await seedUnit(t, workId, 2);
+  const waiting = await seedUnit(t, workId, 3);
+  const first = await seedFile(t, { unitIds: [playing] });
+  const second = await seedFile(t, { unitIds: [stampedSinceDeploy], path: '/data/library/series/Show/E2.mkv', inode: '2049:2' });
+  await settleUnitStates(t);
+  await t.run(async (ctx) => {
+    await ctx.db.patch(playing, { firstPlayableAt: undefined });
+    await ctx.db.patch(stampedSinceDeploy, { firstPlayableAt: Date.now() + 60_000 });
+  });
+
+  await t.run((ctx) => runToCompletion(ctx, components.migrations, internal.migrations['0008_unit_first_playable'].default));
+  const createdAt = (versionId: Id<'fileVersions'>) => t.run(async (ctx) => (await ctx.db.get(versionId))!._creationTime);
+  const firstPlayable = await t.run(async (ctx) => ({
+    playing: (await ctx.db.get(playing))!.firstPlayableAt,
+    stampedSinceDeploy: (await ctx.db.get(stampedSinceDeploy))!.firstPlayableAt,
+    waiting: (await ctx.db.get(waiting))!.firstPlayableAt,
+  }));
+  expect(firstPlayable).toEqual({ playing: await createdAt(first.versionIds[0]!), stampedSinceDeploy: await createdAt(second.versionIds[0]!) });
 });

@@ -2,6 +2,7 @@ import { createServer, type Server } from 'node:http';
 
 import { dataLayout, type DataLayout } from '../fs/layout.ts';
 import { readSecret } from '../secrets.ts';
+import { ffmpegRemux } from './remux.ts';
 import { streamService, type StreamServiceOptions } from './service.ts';
 import { cachedSubtitles, ffmpegWebVtt, MAX_SUBTITLE_BYTES } from './webVtt.ts';
 
@@ -28,6 +29,7 @@ export function streamOptions(env: NodeJS.ProcessEnv): StreamServiceOptions {
     servedRoots: servedRootsOf(dataLayout(env.DATA_DIR || '/data')),
     web: { webUrl: originOf(env.OMNARR_WEB_URL), webPort: env.OMNARR_WEB_PORT || undefined },
     subtitles: cachedSubtitles(ffmpegWebVtt, { maxRuns: 2, maxBytes: 4 * MAX_SUBTITLE_BYTES }),
+    remux: ffmpegRemux(),
   };
 }
 

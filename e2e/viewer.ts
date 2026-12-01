@@ -28,24 +28,30 @@ export async function seriesLibrary(d: Deployment): Promise<SeriesLibrary['libra
   return (await adminCalls(d).query<SeriesLibrary>('api/library:list', { kind: 'series' })).library;
 }
 
-export async function publishFirstEpisode(d: Deployment): Promise<Published> {
-  const { query, action } = adminCalls(d);
-  await setUpJellyfinThroughProduct(d);
-  await action('api/indexers:create', { name: 'Newznab Main', url: 'http://newznab:4120/api', apiKey: NEWZNAB_KEY, priority: 10 });
+const HARBOUR_LIGHTS = '900001';
+
+export async function subscribeToSeasonOne(d: Deployment, tmdbId: string): Promise<string> {
   const library = await seriesLibrary(d);
-  const { workId } = await action<{ workId: string }>('api/library:subscribe', {
-    tmdbId: '900001',
+  const { workId } = await adminCalls(d).action<{ workId: string }>('api/library:subscribe', {
+    tmdbId,
     kind: 'series',
     libraryId: library.libraryId,
     releaseProfileId: library.defaultReleaseProfileId,
     seasons: [1],
   });
+  return workId;
+}
+
+export const unitsOf = async (d: Deployment, workId: string): Promise<DetailUnit[]> =>
+  (await adminCalls(d).query<{ units: DetailUnit[] }>('api/library:detail', { workId })).units;
+
+export async function publishFirstEpisode(d: Deployment): Promise<Published> {
+  await setUpJellyfinThroughProduct(d);
+  await adminCalls(d).action('api/indexers:create', { name: 'Newznab Main', url: 'http://newznab:4120/api', apiKey: NEWZNAB_KEY, priority: 10 });
+  const workId = await subscribeToSeasonOne(d, HARBOUR_LIGHTS);
   const unit = await waitFor(
     'S01E01 to be ready',
-    async () =>
-      (await query<{ units: DetailUnit[] }>('api/library:detail', { workId })).units.find(
-        (u) => u.tmdbSeason === 1 && u.tmdbEpisode === 1 && u.state === 'ready',
-      ),
+    async () => (await unitsOf(d, workId)).find((u) => u.tmdbSeason === 1 && u.tmdbEpisode === 1 && u.state === 'ready'),
     600_000,
     1_000,
   );
@@ -71,7 +77,7 @@ const fileUrlPrefix = () => `${streamOrigin()}/v1/file/`;
 
 export const isFileResponse = (response: Response) => response.url().startsWith(fileUrlPrefix());
 
-export const fileTokenOf = (fileUrl: string) => fileUrl.slice(fileUrlPrefix().length);
+export const fileTokenOf = (fileUrl: string) => fileUrl.slice(fileUrlPrefix().length).split('?')[0]!;
 
 export function tokenParts(token: string): { payload: string; signature: string } {
   const [payload, signature, ...rest] = token.split('.');

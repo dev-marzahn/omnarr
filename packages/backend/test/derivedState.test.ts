@@ -131,6 +131,16 @@ describe('the preparing and ready rules, from rows', () => {
   test('a pending re-publish of the primary that does not fit still counts as visible: "not yet in target format"', async () => {
     expect(await fileFor(false, false, { state: 'pending', targetItemRef: 'jf-old' })).toBe('notInTargetFormat');
   });
+
+  test('a first file that is visible while its Rendition is pending is first playable now, though still "preparing"', async () => {
+    expect(await fileFor(false, true)).toBe('preparing');
+    expect((await season1())[0]!.firstPlayableAt).toEqual(expect.any(Number));
+  });
+
+  test('a first publish not visible yet is not first playable', async () => {
+    await fileFor(true, false, { state: 'pending' }, 'staged');
+    expect((await season1())[0]!.firstPlayableAt).toBeUndefined();
+  });
 });
 
 describe('results.published', () => {

@@ -467,6 +467,7 @@ describe('sync failures and limits', () => {
         title: 'X',
         genreIds: [],
         originCountry: [],
+        details: { genres: [], cast: [], crew: [] },
         numberingSuggestion: { scheme: 'standard', reason: 'none' },
         mappingStatus: 'tmdbOnly',
         mappingNotes: [],

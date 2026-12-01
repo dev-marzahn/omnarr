@@ -22,6 +22,7 @@ import {
   seedNyaa,
   seedXemList,
   settleSearches,
+  STEP_WITHIN_SEARCH_BUDGET_MS,
   setup,
   shippedProfile,
   useFetchFakes,
@@ -647,7 +648,7 @@ describe('paging and follow-ups', () => {
       });
       await onePerPage();
       await subscribe('900001', [1]);
-      await settleSearches(t);
+      await settleSearches(t, STEP_WITHIN_SEARCH_BUDGET_MS);
 
       expect(seasonRequests(fake).map((q) => q.get('offset'))).toEqual(['0', '1', '2', '3', '4', '5', '6']);
       expect((await seasonAttempt(1)).indexerResults).toEqual([expect.objectContaining({ status: 'ok', pages: 7, truncated: true })]);
@@ -657,7 +658,7 @@ describe('paging and follow-ups', () => {
       const fake = harbourIndexer({ items: episodes(12, recent), pageMax: 1 });
       await onePerPage();
       await subscribe('900001', [1]);
-      await settleSearches(t);
+      await settleSearches(t, STEP_WITHIN_SEARCH_BUDGET_MS);
       expect(seasonRequests(fake)).toHaveLength(10);
       expect((await seasonAttempt(1)).indexerResults).toEqual([expect.objectContaining({ pages: 10, truncated: true })]);
     });
@@ -678,7 +679,7 @@ describe('paging and follow-ups', () => {
       });
       await onePerPage();
       await subscribe('900001', [2]);
-      await settleSearches(t);
+      await settleSearches(t, STEP_WITHIN_SEARCH_BUDGET_MS);
       expect(seasonRequests(fake)).toHaveLength(4);
     });
 
@@ -687,7 +688,7 @@ describe('paging and follow-ups', () => {
       // A user-started search may spend up to 95 of 100: 5 requests are left.
       await onePerPage({ apiLimit: { max: 100, source: 'user' }, usage: [{ hourStart: Date.now() - HOUR, requests: 90, errors: 0 }] });
       await subscribe('900001', [1]);
-      await settleSearches(t);
+      await settleSearches(t, STEP_WITHIN_SEARCH_BUDGET_MS);
       expect(seasonRequests(fake)).toHaveLength(5);
     });
 
@@ -700,7 +701,7 @@ describe('paging and follow-ups', () => {
       useFetchFakes({ indexers: { 'indexer.fake': limited } });
       const indexerId = await onePerPage();
       await subscribe('900001', [1]);
-      await settleSearches(t);
+      await settleSearches(t, STEP_WITHIN_SEARCH_BUDGET_MS);
       expect(seasonRequests(fake)).toHaveLength(6);
       expect((await t.run((ctx) => ctx.db.get(indexerId)))!.rateLimitedUntil).toBeGreaterThan(Date.now());
     });

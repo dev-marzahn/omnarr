@@ -87,6 +87,8 @@ import {
   UnitKind,
   ExpectedUnit,
   UnitState,
+  ViewerPreferences,
+  WorkDetails,
   WorkKind,
 } from '@omnarr/contracts';
 import { ScanCounts, ScanItemStatus, ScanMatch, ScanRunState, ScanSchedule, ScanSuggestion, ScanTrigger, UnmatchedReason } from '@omnarr/contracts';
@@ -159,6 +161,7 @@ export default defineSchema({
     airDateUtc: v.optional(v.number()),
     monitored: v.boolean(),
     derivedState: zodToConvex(UnitState),
+    firstPlayableAt: v.optional(v.number()),
     activeGrabId: v.optional(v.id('grabs')),
     lastSearchAttemptId: v.optional(v.id('searchAttempts')),
     // Set by search.start on every Unit it searches.
@@ -167,7 +170,8 @@ export default defineSchema({
     .index('by_work', ['workId'])
     .index('by_last_search', ['lastSearchAt'])
     .index('by_work_tmdb', ['workId', 'tmdbSeason', 'tmdbEpisode'])
-    .index('by_work_air_date', ['workId', 'airDateUtc']),
+    .index('by_work_air_date', ['workId', 'airDateUtc'])
+    .index('by_first_playable', ['firstPlayableAt']),
 
   unitMappings: defineTable({
     unitId: v.id('units'),
@@ -609,6 +613,7 @@ export default defineSchema({
     originCountry: v.optional(v.array(v.string())),
     originalLanguage: v.optional(v.string()),
     tmdbStatus: v.optional(v.string()),
+    details: v.optional(zodToConvex(WorkDetails)),
     buildState: zodToConvex(BuildState),
     // The seasons ticked at subscribe, kept until the first write succeeds, so a retry monitors them.
     initialSeasons: v.optional(v.array(v.number())),
@@ -780,6 +785,11 @@ export default defineSchema({
   })
     .index('by_viewer_unit', ['viewerId', 'unitId'])
     .index('by_unit', ['unitId']),
+
+  viewerPreferences: defineTable({
+    viewerId: v.string(),
+    ...zodToConvexFields(ViewerPreferences.shape),
+  }).index('by_viewer', ['viewerId']),
 
   referenceSeeds: defineTable({
     name: v.string(),

@@ -4,6 +4,8 @@ import { z } from 'zod';
 import { AudioStream, ProbeContainer, VideoStream } from '../playback.ts';
 import { LanguageCode } from '../release.ts';
 import { LibraryKind, UnitKind, WorkKind } from './library.ts';
+import { ViewerPreferences } from './preferences.ts';
+import { TitleDetails } from './titleDetails.ts';
 
 export const WATCHED_FROM_FRACTION = 0.9;
 export const RESUME_FROM_FRACTION = 0.05;
@@ -24,6 +26,20 @@ export const WorkWatch = z
   .strict();
 export type WorkWatch = z.infer<typeof WorkWatch>;
 
+export const ViewerUnitStateName = z.enum(['playable', 'preparing', 'comingSoon', 'airs', 'noAirDate']);
+export type ViewerUnitStateName = z.infer<typeof ViewerUnitStateName>;
+
+const Airs = z.object({ name: z.literal('airs'), airDate: z.iso.date() }).strict();
+
+export const ViewerUnitState = z.discriminatedUnion('name', [Airs, z.object({ name: ViewerUnitStateName.exclude(['airs']) }).strict()]);
+export type ViewerUnitState = z.infer<typeof ViewerUnitState>;
+
+export const PlayerWorkState = z.discriminatedUnion('name', [
+  Airs,
+  z.object({ name: z.enum([...ViewerUnitStateName.exclude(['airs']).options, 'nothingYet']) }).strict(),
+]);
+export type PlayerWorkState = z.infer<typeof PlayerWorkState>;
+
 export const PlayerWorkHead = z
   .object({
     workId: zid('works'),
@@ -36,7 +52,7 @@ export const PlayerWorkHead = z
   .strict();
 export type PlayerWorkHead = z.infer<typeof PlayerWorkHead>;
 
-const cardFields = PlayerWorkHead.omit({ kind: true, backdropUrl: true }).extend({ watch: WorkWatch }).shape;
+const cardFields = PlayerWorkHead.omit({ kind: true, backdropUrl: true }).extend({ watch: WorkWatch, state: PlayerWorkState }).shape;
 
 export const PlayerSeriesCard = z.object({ ...cardFields, kind: z.literal('series'), seasons: z.number() }).strict();
 export const PlayerMovieCard = z.object({ ...cardFields, kind: z.literal('movie'), durationSeconds: z.number().nullable() }).strict();
@@ -58,8 +74,10 @@ export const PlayerUnitRow = z
     title: z.string().optional(),
     overview: z.string().optional(),
     stillUrl: z.string().optional(),
+    airDate: z.iso.date().optional(),
     durationSeconds: z.number().nullable(),
     watch: UnitWatch,
+    state: ViewerUnitState,
   })
   .strict();
 export type PlayerUnitRow = z.infer<typeof PlayerUnitRow>;
@@ -90,21 +108,62 @@ const workDetail = {
   overview: z.string().optional(),
   backdropUrl: z.string().optional(),
   units: z.array(PlayerUnitRow),
-  nextUnitId: zid('units'),
-  nextPlayable: PlayableSources,
+  nextUnitId: zid('units').optional(),
+  nextPlayable: PlayableSources.optional(),
+  details: TitleDetails,
 };
 
-export const PlayerWork = z.discriminatedUnion('kind', [PlayerSeriesCard.extend(workDetail).strict(), PlayerMovieCard.extend(workDetail).strict()]);
+export const PlayerWork = z.discriminatedUnion('kind', [
+  PlayerSeriesCard.extend({ ...workDetail, endYear: z.int().optional() }).strict(),
+  PlayerMovieCard.extend(workDetail).strict(),
+]);
 export type PlayerWork = z.infer<typeof PlayerWork>;
 
 export const PlayerUnitRequest = z.object({ unitId: zid('units') });
 export type PlayerUnitRequest = z.infer<typeof PlayerUnitRequest>;
 
-export const PlayerUnit = PlayerUnitRow.extend({
-  work: PlayerWorkHead,
-  playable: PlayableSources,
-}).strict();
+export const PlayerUnitCard = PlayerUnitRow.extend({ work: PlayerWorkHead }).strict();
+export type PlayerUnitCard = z.infer<typeof PlayerUnitCard>;
+
+export const PlayerUnit = PlayerUnitCard.extend({ details: TitleDetails, playable: PlayableSources.optional() }).strict();
 export type PlayerUnit = z.infer<typeof PlayerUnit>;
+
+export const PlayerNext = z.discriminatedUnion('name', [
+  z.object({ name: z.literal('nothing') }).strict(),
+  z.object({ name: z.literal('seriesDone') }).strict(),
+  z.object({ name: z.literal('episode'), unit: PlayerUnitRow, playable: PlayableSources.optional() }).strict(),
+]);
+export type PlayerNext = z.infer<typeof PlayerNext>;
+
+export const HOME_ROW_CARDS = 20;
+
+export const PlayerRecentlyAdded = z
+  .object({
+    work: PlayerWorkCard,
+    newest: PlayerUnitRow.pick({ unitId: true, season: true, episode: true }).strict(),
+  })
+  .strict();
+export type PlayerRecentlyAdded = z.infer<typeof PlayerRecentlyAdded>;
+
+export const PlayerLibraryRow = z
+  .object({
+    libraryId: zid('libraries'),
+    kind: LibraryKind,
+    name: z.string(),
+    works: z.array(PlayerWorkCard).max(HOME_ROW_CARDS),
+  })
+  .strict();
+export type PlayerLibraryRow = z.infer<typeof PlayerLibraryRow>;
+
+export const PlayerHome = z
+  .object({
+    continueWatching: z.array(PlayerUnitCard).max(HOME_ROW_CARDS),
+    nextUp: z.array(PlayerUnitCard).max(HOME_ROW_CARDS),
+    recentlyAdded: z.array(PlayerRecentlyAdded).max(HOME_ROW_CARDS),
+    libraries: z.array(PlayerLibraryRow),
+  })
+  .strict();
+export type PlayerHome = z.infer<typeof PlayerHome>;
 
 export const PlaySubtitle = z
   .object({
@@ -113,9 +172,22 @@ export const PlaySubtitle = z
     language: LanguageCode.optional(),
     default: z.boolean(),
     forced: z.boolean(),
+    hearingImpaired: z.boolean(),
   })
   .strict();
 export type PlaySubtitle = z.infer<typeof PlaySubtitle>;
+
+export const PlayAudio = z
+  .object({
+    remuxUrl: z.string(),
+    language: LanguageCode.optional(),
+    channels: z.number(),
+    title: z.string().optional(),
+    default: z.boolean(),
+    inPlainFile: z.boolean(),
+  })
+  .strict();
+export type PlayAudio = z.infer<typeof PlayAudio>;
 
 export const PlaySource = z.object({ fileId: z.string(), url: z.string(), format: PlaySourceFormat.nullable() }).strict();
 export type PlaySource = z.infer<typeof PlaySource>;
@@ -125,6 +197,8 @@ export const PlayDto = z
     sources: z.array(PlaySource).min(1),
     rungDue: z.boolean(),
     subtitles: z.array(PlaySubtitle),
+    audio: z.array(PlayAudio),
+    preferences: ViewerPreferences,
     linksExpireInMs: z.number().positive(),
     durationSeconds: z.number().nullable(),
     resumeSeconds: z.number().nullable(),

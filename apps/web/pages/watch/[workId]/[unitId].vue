@@ -1,8 +1,11 @@
 <script setup lang="ts">
 import { api } from '@omnarr/backend/api';
 
-import { neighbours, runtime } from '~/lib/player';
+import { episodeCode, neighbours, runtime } from '~/lib/player';
+import { decodesHere } from '~/lib/playerDevice';
 import { routeId } from '~/lib/routeId';
+import { shortDate } from '~/lib/viewerDates';
+import { titleBlock } from '~/lib/viewerStates';
 
 definePageMeta({ layout: 'player' });
 
@@ -16,8 +19,19 @@ const error = computed(() => unitError.value ?? workError.value);
 const seriesTitle = computed(() => unit.value?.work.title ?? work.value?.title ?? 'the series');
 const back = computed(() => ({ label: seriesTitle.value, to: `/watch/${workId.value}` }));
 const around = computed(() => neighbours(work.value?.units ?? [], unitId.value));
-const kicker = computed(() => (unit.value ? `${unit.value.work.title} · Season ${unit.value.season ?? 0}, Episode ${unit.value.episode ?? 0}` : ''));
-const title = computed(() => unit.value?.title ?? `Episode ${unit.value?.episode ?? ''}`);
+const today = useToday();
+const loaded = computed(() => unit.value ?? undefined);
+const kicker = computed(() => loaded.value && episodeCode(loaded.value));
+const facts = computed(() =>
+  loaded.value
+    ? [
+        loaded.value.airDate && shortDate(loaded.value.airDate, today.value),
+        loaded.value.durationSeconds === null ? undefined : runtime(loaded.value.durationSeconds),
+      ].filter((part) => part !== undefined)
+    : [],
+);
+const block = computed(() => loaded.value && titleBlock(loaded.value.state, loaded.value.playable, decodesHere));
+const title = computed(() => loaded.value?.title ?? `Episode ${loaded.value?.episode ?? ''}`);
 const shortLink = (episode?: number) => `Episode ${episode ?? ''}`;
 const longLink = (episode?: number, name?: string) => (name ? `E${episode ?? ''} · ${name}` : shortLink(episode));
 </script>
@@ -48,14 +62,23 @@ const longLink = (episode?: number, name?: string) => (name ? `E${episode ?? ''}
     <template v-else>
       <PlayerHero :back="back" :backdrop-url="unit.work.backdropUrl">
         <div class="flex flex-col gap-4 sm:flex-row sm:gap-6">
-          <Poster :src="unit.stillUrl" :alt="title" kind="still" size="fill" class="sm:w-80" />
+          <Poster
+            :src="unit.stillUrl ?? unit.work.backdropUrl"
+            :alt="title"
+            kind="still"
+            size="fill"
+            class="sm:w-80"
+            :class="!(unit.playable && unit.stillUrl) && 'opacity-60 grayscale'"
+          />
           <div class="min-w-0 flex-1 space-y-2">
             <p class="text-sm text-muted">{{ kicker }}</p>
             <h1 class="text-xl font-bold leading-tight text-highlighted sm:text-2xl">{{ title }}</h1>
-            <p v-if="unit.durationSeconds !== null" class="text-sm text-muted tabular-nums">{{ runtime(unit.durationSeconds) }}</p>
+            <p v-if="facts.length > 0" class="text-sm text-muted tabular-nums">{{ facts.join(' · ') }}</p>
             <p v-if="unit.overview" class="max-w-2xl text-sm">{{ unit.overview }}</p>
-            <PlayerPlayButtons :unit-id="unit.unitId" :watch="unit.watch" :duration-seconds="unit.durationSeconds" :playable="unit.playable" />
-            <PlayerWatchedToggle :unit-id="unit.unitId" :watched="unit.watch.watched" />
+            <PlayerPlayButtons v-if="block?.name === 'play'" :unit-id="unit.unitId" :watch="unit.watch" :duration-seconds="unit.durationSeconds" />
+            <PlayerPreparingHere v-else-if="block?.name === 'preparingHere'" />
+            <PlayerWaitBlock v-else :state="unit.state" :kind="unit.work.kind" />
+            <PlayerWatchedToggle v-if="block?.name !== 'state'" :unit-id="unit.unitId" :watched="unit.watch.watched" />
           </div>
         </div>
       </PlayerHero>
