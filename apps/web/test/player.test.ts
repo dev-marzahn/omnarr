@@ -1,5 +1,5 @@
 import type { Id } from '@omnarr/backend/dataModel';
-import type { PlayerUnitRow, PlayerWorkCard, PlaySubtitle } from '@omnarr/contracts';
+import type { PlayerUnitRow, PlayerWorkCard } from '@omnarr/contracts';
 import { describe, expect, test } from 'vite-plus/test';
 
 import {
@@ -14,7 +14,6 @@ import {
   runtime,
   seasonsOf,
   shownWorks,
-  shownSubtitle,
   startAt,
   timeLeft,
   viewerLibraryQuery,
@@ -146,19 +145,5 @@ describe('episodes', () => {
     expect(neighbours(units, 's1e2')).toEqual({ previous: units[0], next: units[2] });
     expect(neighbours(units, 's1e1').previous).toBeUndefined();
     expect(neighbours(units, 'gone')).toEqual({});
-  });
-});
-
-describe('the Player', () => {
-  const track = (fields: Partial<PlaySubtitle>): PlaySubtitle => ({ url: 'u', label: 'English', default: false, forced: false, ...fields });
-
-  test('shows the default text track, else a forced one', () => {
-    expect(shownSubtitle([track({ label: 'forced', forced: true }), track({ label: 'default', default: true })])?.label).toBe('default');
-    expect(shownSubtitle([track({}), track({ label: 'forced', forced: true })])?.label).toBe('forced');
-  });
-
-  test('offers no plain text track', () => {
-    expect(shownSubtitle([track({ label: 'English' }), track({ label: 'German' })])).toBeUndefined();
-    expect(shownSubtitle([])).toBeUndefined();
   });
 });

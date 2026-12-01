@@ -34,6 +34,7 @@ const SAVED_TOLERANCE_SECONDS = 0.25;
 let d: Deployment;
 let browser: Browser;
 let published: Published;
+let secondEpisode: Published;
 let fileToken: string;
 
 beforeAll(async () => {
@@ -131,8 +132,23 @@ test('the stream service refuses an unsigned and an expired URL', async (ctx) =>
 
 const sectionTitled = (page: Page, title: string) => page.locator('section').filter({ has: page.getByRole('heading', { name: title, exact: true }) });
 
-test('S01E01 played to its end shows watched, and Next up offers S01E02', async (ctx) => {
-  after(ctx, 'the Admin creates a Viewer', 'S01E01 is published');
+test(
+  'S01E02 is published',
+  async (ctx) => {
+    after(ctx, 'S01E01 is published');
+    const ready = await waitFor(
+      'S01E02 to be ready',
+      async () => (await unitsOf(d, published.workId)).find((u) => u.tmdbSeason === 1 && u.tmdbEpisode === 2 && u.state === 'ready'),
+      600_000,
+      1_000,
+    );
+    secondEpisode = { workId: published.workId, unitId: ready.unitId };
+  },
+  PUBLISHED_MS,
+);
+
+test('S01E01 played to its end counts down to S01E02; cancelled, it shows watched, and Next up offers S01E02', async (ctx) => {
+  after(ctx, 'the Admin creates a Viewer', 'S01E02 is published');
   const page = await signedInViewer(browser, d, VIEWER);
   await page.goto(`/watch/play/${published.unitId}?at=0`);
   await page.waitForFunction(() => {
@@ -142,13 +158,37 @@ test('S01E01 played to its end shows watched, and Next up offers S01E02', async 
   await page.locator('video').evaluate((video: HTMLVideoElement) => {
     video.currentTime = video.duration - 1;
   });
-  await page.getByText('Marked as watched', { exact: true }).waitFor();
+  await page.getByText(/^Next episode in \d+$/).waitFor();
+  await page.getByText('S1 · E2', { exact: true }).waitFor();
+  await page.getByRole('button', { name: 'Cancel', exact: true }).click();
+  await page.getByRole('button', { name: 'Play next episode', exact: true }).waitFor();
+  expect(page.url()).toBe(`${d.webUrl}/watch/play/${published.unitId}?at=0`);
 
   await page.goto(`/watch/${published.workId}`);
   await page.locator(`#unit-${published.unitId}`).getByText('Watched', { exact: true }).waitFor();
 
   await page.goto('/watch');
   await sectionTitled(page, 'Next up').getByText('S1 · E2 · Episode 2', { exact: true }).waitFor();
+  await page.close();
+}, 180_000);
+
+test('the Viewer switches S01E02 to its second audio track, and the stream service remuxes it', async (ctx) => {
+  after(ctx, 'the Admin creates a Viewer', 'S01E02 is published');
+  const page = await signedInViewer(browser, d, VIEWER);
+  await page.goto(`/watch/play/${secondEpisode.unitId}?at=0`);
+  await pausedOnceItPlays(page);
+
+  await page.getByRole('button', { name: 'Audio and subtitles' }).click();
+  const menu = page.getByRole('menu', { name: 'Audio and subtitles' });
+  expect(await menu.getByRole('group', { name: 'Audio' }).getByRole('menuitemradio').allTextContents()).toEqual(['English · Stereo', 'Japanese · Stereo']);
+  const [remux] = await Promise.all([
+    page.waitForResponse((candidate) => isFileResponse(candidate) && candidate.request().method() === 'GET' && candidate.status() === 200),
+    menu.getByRole('menuitemradio', { name: 'Japanese · Stereo' }).click(),
+  ]);
+  expect(remux.headers()['content-type']).toBe('video/mp4');
+  expect(claimsOf(fileTokenOf(remux.url()))).toMatchObject({ kind: 'file', audio: 2 });
+  await page.waitForFunction(() => (document.querySelector('video')?.readyState ?? 0) >= HTMLMediaElement.HAVE_CURRENT_DATA);
+  expect(await menu.getByRole('menuitemradio', { name: 'Japanese · Stereo' }).getAttribute('aria-checked')).toBe('true');
   await page.close();
 }, 180_000);
 

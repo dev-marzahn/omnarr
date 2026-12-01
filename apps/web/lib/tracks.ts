@@ -1,7 +1,7 @@
 import type { AudioStream, PreferredLanguage, SubtitleStream, ViewerPreferences } from '@omnarr/contracts';
 
 export type AudioChoice = Pick<AudioStream, 'language' | 'default' | 'title'>;
-export type SubtitleChoice = Pick<SubtitleStream, 'language' | 'default' | 'forced' | 'hearingImpaired'> & { format: 'text' };
+export type SubtitleChoice = Pick<SubtitleStream, 'language' | 'default' | 'forced' | 'hearingImpaired'> & { format?: 'text' };
 
 export type FileTracks<A extends AudioChoice, S extends SubtitleChoice> = { audio: readonly A[]; subtitles: readonly S[] };
 export type PickedTracks<A extends AudioChoice, S extends SubtitleChoice> = { audio: A | null; subtitle: S | null };

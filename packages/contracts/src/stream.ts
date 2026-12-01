@@ -8,7 +8,7 @@ const claimsBase = {
   exp: z.number().int().positive(),
 };
 
-const FileClaims = z.object({ ...claimsBase, kind: z.literal('file') }).strict();
+const FileClaims = z.object({ ...claimsBase, kind: z.literal('file'), audio: z.number().int().nonnegative().optional() }).strict();
 const SubtitleClaims = z.object({ ...claimsBase, kind: z.literal('subtitle'), track: z.number().int().nonnegative().optional() }).strict();
 
 export const StreamClaims = z.discriminatedUnion('kind', [FileClaims, SubtitleClaims]);
@@ -18,6 +18,9 @@ export const StreamTarget = z.discriminatedUnion('kind', [FileClaims.omit({ exp:
 export type StreamTarget = z.infer<typeof StreamTarget>;
 
 export const streamPath = (kind: StreamKind, token: string): string => `/v1/${kind}/${token}`;
+
+export const REMUX_START_PARAM = 't';
+export const REMUX_START_HEADER = 'Remux-Start-Seconds';
 
 const encoder = new TextEncoder();
 

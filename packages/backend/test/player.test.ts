@@ -1,6 +1,7 @@
 import {
   HOME_ROW_CARDS,
   type PlayableSources,
+  type AudioStream,
   type ProbeStream,
   type ProbeSummary,
   PROTOCOL_VERSION,
@@ -337,16 +338,24 @@ describe('play', () => {
         format: { container: 'matroska', heightClass: 1080, bitRateKbps: 12_000, video: { codec: 'h264', bitDepth: 8, hdr: 'sdr' } },
       },
     ]);
-    expect(rest).toEqual({ rungDue: false, linksExpireInMs: STREAM_TOKEN_LIFETIME_MS, durationSeconds: DURATION_SECONDS, resumeSeconds: 120, watched: false });
+    expect(rest).toEqual({
+      rungDue: false,
+      audio: [],
+      preferences: { audioLanguages: [], subtitleLanguages: [], showSubtitles: 'whenAudioUnlisted' },
+      linksExpireInMs: STREAM_TOKEN_LIFETIME_MS,
+      durationSeconds: DURATION_SECONDS,
+      resumeSeconds: 120,
+      watched: false,
+    });
 
     const claimsOf = (url: string) => verifyStreamToken(url.split('/').pop()!, SECRET, Date.now());
     expect(fileUrl).toMatch(/^https:\/\/stream\.example\.net\/v1\/file\//);
     expect(await claimsOf(fileUrl)).toMatchObject({ viewerId: mara.id, path: WEBDL_PATH, kind: 'file' });
     expect(subtitles.map(({ url: _url, ...subtitle }) => subtitle)).toEqual([
-      { label: 'English', language: 'en', default: true, forced: false },
-      { label: 'German forced', language: 'de', default: false, forced: true },
-      { label: 'Unknown language SDH', default: false, forced: false },
-      { label: 'French', language: 'fr', default: false, forced: false },
+      { label: 'English', language: 'en', default: true, forced: false, hearingImpaired: false },
+      { label: 'German forced', language: 'de', default: false, forced: true, hearingImpaired: false },
+      { label: 'Unknown language SDH', default: false, forced: false, hearingImpaired: true },
+      { label: 'French', language: 'fr', default: false, forced: false, hearingImpaired: false },
     ]);
     expect(await Promise.all(subtitles.map((subtitle) => claimsOf(subtitle.url)))).toEqual([
       expect.objectContaining({ viewerId: mara.id, path: WEBDL_PATH, kind: 'subtitle', track: 2 }),
@@ -355,6 +364,42 @@ describe('play', () => {
       expect.not.objectContaining({ track: expect.anything() }),
     ]);
     expect(await claimsOf(subtitles[3]!.url)).toMatchObject({ path: SIDECAR, kind: 'subtitle' });
+  });
+
+  test("lists the file's audio tracks, each signed for a remux, and marks the one the plain file plays", async () => {
+    const stereo = (index: number, fields: Partial<AudioStream>): AudioStream => ({
+      index,
+      kind: 'audio',
+      codec: 'aac',
+      channels: 2,
+      default: false,
+      forced: false,
+      hearingImpaired: false,
+      ...fields,
+    });
+    await t.run(async (ctx) => {
+      const file = (await ctx.db.query('files').collect())[0]!;
+      const audio = [
+        stereo(1, { language: 'en', title: 'Commentary' }),
+        stereo(6, { language: 'ja', channels: 6, default: true }),
+        stereo(7, { language: 'und' }),
+      ];
+      await ctx.db.patch(file._id, { probe: { ...PROBE, streams: [...PROBE.streams, ...audio] } });
+    });
+    const result = await mara.as.mutation(api.api.player.play, { unitId: pilot });
+    if (!('play' in result)) throw new Error(`refused: ${result.error}`);
+    const { audio } = result.play;
+    expect(audio.map(({ remuxUrl: _url, ...track }) => track)).toEqual([
+      { language: 'en', title: 'Commentary', channels: 2, default: false, inPlainFile: false },
+      { language: 'ja', channels: 6, default: true, inPlainFile: true },
+      { channels: 2, default: false, inPlainFile: false },
+    ]);
+    const claimsOf = (url: string) => verifyStreamToken(url.split('/').pop()!, SECRET, Date.now());
+    expect(await Promise.all(audio.map(({ remuxUrl }) => claimsOf(remuxUrl)))).toEqual([
+      expect.objectContaining({ viewerId: mara.id, path: WEBDL_PATH, kind: 'file', audio: 1 }),
+      expect.objectContaining({ audio: 6 }),
+      expect.objectContaining({ audio: 7 }),
+    ]);
   });
 
   test('refuses a Unit without a Primary', async () => {
@@ -657,6 +702,45 @@ describe("a Work's next episode and progress", () => {
         },
       ],
     });
+  });
+});
+
+describe('what plays on after a Unit', () => {
+  const next = (unitId: Id<'units'>) => mara.as.query(api.api.player.next, { unitId });
+  const seedPlayable = async (episode: number, season = 1) => {
+    const unitId = await seedUnit(t, workId, episode, `S${season}E${episode}`, season);
+    await seedFile(t, { unitIds: [unitId], probe: PROBE, path: `${SEASON_1}/Show - S0${season}E0${episode}.mkv`, inode: `2049:${season}0${episode}` });
+    return unitId;
+  };
+
+  test('the next episode in order, across seasons, with its state, resume point and play sources', async () => {
+    const second = await seedPlayable(2);
+    const nextSeason = await seedPlayable(1, 2);
+    await settleUnitStates(t);
+    await mara.as.mutation(api.api.player.savePosition, { unitId: nextSeason, seconds: 300 });
+    expect(await next(pilot)).toMatchObject({ name: 'episode', unit: { unitId: second, state: { name: 'playable' } }, playable: { rungDue: false } });
+    expect(await next(second)).toMatchObject({ name: 'episode', unit: { unitId: nextSeason, season: 2, episode: 1, watch: { resumeSeconds: 300 } } });
+  });
+
+  test('skips hidden Units and specials, and a Unit not playable yet comes with its state and no sources', async () => {
+    await patchUnit(await seedUnit(t, workId, 2, 'Hidden'), { monitored: false });
+    await seedPlayable(1, 0);
+    const airs = await seedUnit(t, workId, 3, 'Airs');
+    await patchUnit(airs, { airDateUtc: startOfToday() + 3 * DAY_MS });
+    await settleUnitStates(t);
+    const after = await next(pilot);
+    expect(after).toMatchObject({ name: 'episode', unit: { unitId: airs, state: { name: 'airs' } } });
+    expect(after).not.toHaveProperty('playable');
+  });
+
+  test('after the last episode the series is done; after a special or a movie nothing plays on', async () => {
+    const special = await seedPlayable(1, 0);
+    const movieId = await seedShow(t, libraries, { libraryId: libraries.movies, kind: 'movie', title: 'Film', folder: 'Film (2020)' });
+    const movie = await t.run((ctx) => ctx.db.insert('units', { workId: movieId, kind: 'movie', monitored: true, derivedState: 'wanted' }));
+    await settleUnitStates(t);
+    expect(await next(pilot)).toEqual({ name: 'seriesDone' });
+    expect(await next(special)).toEqual({ name: 'nothing' });
+    expect(await next(movie)).toEqual({ name: 'nothing' });
   });
 });
 

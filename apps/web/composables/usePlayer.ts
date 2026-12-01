@@ -2,40 +2,52 @@ import { api } from '@omnarr/backend/api';
 import type { Id } from '@omnarr/backend/dataModel';
 
 import { browserSettledHeight, decodesHere } from '~/lib/playerDevice';
+import { fetchRemuxStart, switchesAudioInPlace } from '~/lib/playerRemux';
 import { playerSession } from '~/lib/playerSession';
+import { followedSessions, type PlayFrom } from '~/lib/playerSessions';
 import { streamFileUrl } from '~/lib/urls';
 
-export function usePlayer(unitId: Id<'units'>, startAt: number, video: Readonly<Ref<HTMLVideoElement | null>>) {
+export function usePlayer(from: Readonly<Ref<PlayFrom<Id<'units'>>>>, video: Readonly<Ref<HTMLVideoElement | null>>) {
   const play = useMutation(api.api.player.play);
   const savePosition = useMutation(api.api.player.savePosition);
   const { stream } = useUrls();
-  const session = playerSession(startAt, {
-    play: () => leaveOnSignOut(() => play({ unitId })),
-    savePosition: (seconds) => leaveOnSignOut(() => savePosition({ unitId, seconds })),
-    streamUrl: (url) => streamFileUrl(url, stream),
-    decodes: decodesHere,
-    settledHeight: browserSettledHeight,
-  });
+  const inPlace = switchesAudioInPlace();
 
-  watch(video, (element, _previous, onCleanup) => {
+  const current = followedSessions(from, ({ unitId, startAt }, playOn) =>
+    playerSession(
+      startAt,
+      {
+        play: () => leaveOnSignOut(() => play({ unitId })),
+        savePosition: (seconds) => leaveOnSignOut(() => savePosition({ unitId, seconds })),
+        streamUrl: (url) => streamFileUrl(url, stream),
+        decodes: decodesHere,
+        settledHeight: browserSettledHeight,
+        remuxStart: fetchRemuxStart,
+        switchesAudioInPlace: inPlace,
+      },
+      playOn,
+    ),
+  );
+
+  watch([video, current], ([element, session], _previous, onCleanup) => {
     if (element) onCleanup(session.attach(element));
   });
 
   function saveOnHide() {
-    if (document.visibilityState === 'hidden') void session.save();
+    if (document.visibilityState === 'hidden') void current.value.save();
   }
-  const saveOnLeave = () => void session.save();
+  const saveOnLeave = () => void current.value.save();
 
   onMounted(() => {
     document.addEventListener('visibilitychange', saveOnHide);
     window.addEventListener('pagehide', saveOnLeave);
-    void session.start();
+    void current.value.start();
   });
   onBeforeUnmount(() => {
     document.removeEventListener('visibilitychange', saveOnHide);
     window.removeEventListener('pagehide', saveOnLeave);
-    session.stop();
+    current.value.stop();
   });
 
-  return session;
+  return computed(() => reactive(current.value));
 }

@@ -2,6 +2,7 @@ import {
   PlayerHome,
   PlayerLibrary,
   PlayerLibraryRequest,
+  PlayerNext,
   PlayerUnit,
   PlayerUnitRequest,
   PlayerWork,
@@ -14,7 +15,7 @@ import {
 
 import { viewerMutation, viewerQuery } from '../lib/functions';
 import { playerHome } from '../player/home';
-import { playerLibrary, playerUnit, playerWork } from '../player/library';
+import { playerLibrary, playerNext, playerUnit, playerWork } from '../player/library';
 import { playInfo } from '../player/play';
 import { savePosition as savePositionOf, setWatched as setWatchedOf } from '../player/watch';
 
@@ -40,6 +41,12 @@ export const unit = viewerQuery({
   args: PlayerUnitRequest.shape,
   returns: PlayerUnit.nullable(),
   handler: (ctx, { unitId }) => playerUnit(ctx, ctx.viewer.id, unitId, Date.now()),
+});
+
+export const next = viewerQuery({
+  args: PlayerUnitRequest.shape,
+  returns: PlayerNext.nullable(),
+  handler: (ctx, { unitId }) => playerNext(ctx, ctx.viewer.id, unitId, Date.now()),
 });
 
 export const play = viewerMutation({

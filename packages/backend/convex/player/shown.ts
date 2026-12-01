@@ -11,9 +11,10 @@ const SPECIALS_SEASON = 0;
 
 const seasonRank = ({ tmdbSeason }: Doc<'units'>): number => (tmdbSeason === undefined || tmdbSeason === SPECIALS_SEASON ? Infinity : tmdbSeason);
 
-const inViewerOrder = (a: Doc<'units'>, b: Doc<'units'>): number => seasonRank(a) - seasonRank(b) || (a.tmdbEpisode ?? Infinity) - (b.tmdbEpisode ?? Infinity);
+const compareInViewerOrder = (a: Doc<'units'>, b: Doc<'units'>): number =>
+  seasonRank(a) - seasonRank(b) || (a.tmdbEpisode ?? Infinity) - (b.tmdbEpisode ?? Infinity);
 
-const isSpecial = (unit: Doc<'units'>): boolean => unit.tmdbSeason === SPECIALS_SEASON;
+export const isSpecial = (unit: Doc<'units'>): boolean => unit.tmdbSeason === SPECIALS_SEASON;
 
 const STATES_THAT_MAY_HAVE_A_PRIMARY: ReadonlySet<UnitState> = new Set(['notInTargetFormat', 'preparing']);
 
@@ -61,13 +62,16 @@ export const unitsOfWork = (ctx: QueryCtx, workId: Id<'works'>): Promise<Doc<'un
 
 export async function shownAmong(ctx: QueryCtx, units: Doc<'units'>[], now: number): Promise<ShownUnit[]> {
   const shown = await Promise.all(units.map((unit) => shownUnitOf(ctx, unit, now)));
-  return shown.filter((entry) => entry !== null).sort((a, b) => inViewerOrder(a.unit, b.unit));
+  return shown.filter((entry) => entry !== null).sort((a, b) => compareInViewerOrder(a.unit, b.unit));
 }
 
 export const shownUnitsOf = async (ctx: QueryCtx, workId: Id<'works'>, now: number): Promise<ShownUnit[]> =>
   shownAmong(ctx, await unitsOfWork(ctx, workId), now);
 
 export const canPlay = ({ state }: ShownUnit): boolean => state.name === 'playable';
+
+export const episodeAfter = <T extends ShownUnit>(inViewerOrder: T[], unit: Doc<'units'>): T | undefined =>
+  inViewerOrder.find((entry) => !isSpecial(entry.unit) && compareInViewerOrder(entry.unit, unit) > 0);
 
 export function nextEpisode<T extends ShownUnit>(inViewerOrder: T[], isWatched: (entry: T) => boolean): T | undefined {
   const episodes = inViewerOrder.filter(({ unit }) => !isSpecial(unit));

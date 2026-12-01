@@ -4,6 +4,7 @@ import { z } from 'zod';
 import { AudioStream, ProbeContainer, VideoStream } from '../playback.ts';
 import { LanguageCode } from '../release.ts';
 import { LibraryKind, UnitKind, WorkKind } from './library.ts';
+import { ViewerPreferences } from './preferences.ts';
 import { TitleDetails } from './titleDetails.ts';
 
 export const WATCHED_FROM_FRACTION = 0.9;
@@ -127,6 +128,13 @@ export type PlayerUnitCard = z.infer<typeof PlayerUnitCard>;
 export const PlayerUnit = PlayerUnitCard.extend({ details: TitleDetails, playable: PlayableSources.optional() }).strict();
 export type PlayerUnit = z.infer<typeof PlayerUnit>;
 
+export const PlayerNext = z.discriminatedUnion('name', [
+  z.object({ name: z.literal('nothing') }).strict(),
+  z.object({ name: z.literal('seriesDone') }).strict(),
+  z.object({ name: z.literal('episode'), unit: PlayerUnitRow, playable: PlayableSources.optional() }).strict(),
+]);
+export type PlayerNext = z.infer<typeof PlayerNext>;
+
 export const HOME_ROW_CARDS = 20;
 
 export const PlayerRecentlyAdded = z
@@ -164,9 +172,22 @@ export const PlaySubtitle = z
     language: LanguageCode.optional(),
     default: z.boolean(),
     forced: z.boolean(),
+    hearingImpaired: z.boolean(),
   })
   .strict();
 export type PlaySubtitle = z.infer<typeof PlaySubtitle>;
+
+export const PlayAudio = z
+  .object({
+    remuxUrl: z.string(),
+    language: LanguageCode.optional(),
+    channels: z.number(),
+    title: z.string().optional(),
+    default: z.boolean(),
+    inPlainFile: z.boolean(),
+  })
+  .strict();
+export type PlayAudio = z.infer<typeof PlayAudio>;
 
 export const PlaySource = z.object({ fileId: z.string(), url: z.string(), format: PlaySourceFormat.nullable() }).strict();
 export type PlaySource = z.infer<typeof PlaySource>;
@@ -176,6 +197,8 @@ export const PlayDto = z
     sources: z.array(PlaySource).min(1),
     rungDue: z.boolean(),
     subtitles: z.array(PlaySubtitle),
+    audio: z.array(PlayAudio),
+    preferences: ViewerPreferences,
     linksExpireInMs: z.number().positive(),
     durationSeconds: z.number().nullable(),
     resumeSeconds: z.number().nullable(),

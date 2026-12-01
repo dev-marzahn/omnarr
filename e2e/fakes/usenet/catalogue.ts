@@ -53,7 +53,7 @@ const entry = (guid: string, title: string, media: string, partSize: number, dam
 export const E2E_CATALOGUE: CatalogueEntry[] = [
   // H.264, E-AC-3 5.1, English and German SubRip in Matroska.
   entry('hl-s01e01', 'Harbour.Lights.S01E01.1080p.WEB-DL.DDP5.1.H.264-GRPB', 'webdl.mkv', 64 * 1024),
-  entry('hl-s01e02', 'Harbour.Lights.S01E02.1080p.WEB-DL.AAC2.0.H.264-GRPF', 'sample.mkv', E2E_PART_SIZE),
+  entry('hl-s01e02', 'Harbour.Lights.S01E02.1080p.WEB-DL.AAC2.0.H.264-GRPF', 'two-audio.mkv', E2E_PART_SIZE),
   entry('hl-s01e02-bad', 'Harbour.Lights.S01E02.1080p.WEB-DL.AAC2.0.H.264-GRPB', 'sample.mkv', E2E_PART_SIZE, true),
   // A video transcode long enough to kill the worker during it.
   entry('hl-s02e01', 'Harbour.Lights.S02E01.1080p.WEB-DL.DDP5.1-GRPB', GENERATED_MEDIA.file, DEFAULT_PART_SIZE),

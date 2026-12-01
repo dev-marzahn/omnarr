@@ -77,7 +77,7 @@ const fileUrlPrefix = () => `${streamOrigin()}/v1/file/`;
 
 export const isFileResponse = (response: Response) => response.url().startsWith(fileUrlPrefix());
 
-export const fileTokenOf = (fileUrl: string) => fileUrl.slice(fileUrlPrefix().length);
+export const fileTokenOf = (fileUrl: string) => fileUrl.slice(fileUrlPrefix().length).split('?')[0]!;
 
 export function tokenParts(token: string): { payload: string; signature: string } {
   const [payload, signature, ...rest] = token.split('.');

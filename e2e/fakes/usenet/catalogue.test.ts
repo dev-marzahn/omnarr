@@ -16,7 +16,7 @@ describe('the e2e catalogue', () => {
         guid: 'hl-s01e02',
         title: 'Harbour.Lights.S01E02.1080p.WEB-DL.AAC2.0.H.264-GRPF',
         fileName: 'Harbour.Lights.S01E02.1080p.WEB-DL.AAC2.0.H.264-GRPF.mkv',
-        media: 'sample.mkv',
+        media: 'two-audio.mkv',
         damaged: undefined,
       },
       {

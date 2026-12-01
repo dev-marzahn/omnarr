@@ -1,6 +1,7 @@
 import {
   type LibraryKind,
   type PlayableSources,
+  type PlayerNext,
   type PlayerUnit,
   type PlayerUnitCard,
   type PlayerUnitRow,
@@ -18,7 +19,7 @@ import { durationSecondsOf, primaryFileOf } from '../library/primary';
 import { IMAGE_SIZE, storedUrl, workImages } from '../metadata/images';
 import { titleDetails } from './details';
 import { playableSourcesOf } from './play';
-import { calendarDate, canPlay, nextEpisode, shownAmong, shownUnitOf, shownUnitsOf, type ShownUnit, unitsOfWork } from './shown';
+import { calendarDate, canPlay, episodeAfter, isSpecial, nextEpisode, shownAmong, shownUnitOf, shownUnitsOf, type ShownUnit, unitsOfWork } from './shown';
 import { unitWatch, watchStateOf } from './watch';
 
 export type WatchedUnit = ShownUnit & { durationSeconds: number | null; watch: UnitWatch; watchedAt: number };
@@ -209,4 +210,16 @@ export async function playerUnit(ctx: QueryCtx, viewerId: string, unitId: Id<'un
   const card = await unitCardOf(ctx, await watchedUnitOf(ctx, shown, await watchesOfUnits(ctx, viewerId, [shown])), work);
   const playable = await sourcesWhenPlayable(ctx, shown);
   return { ...card, details: await titleDetails(ctx, work._id), ...(playable && { playable }) };
+}
+
+export async function playerNext(ctx: QueryCtx, viewerId: string, unitId: Id<'units'>, now: number): Promise<PlayerNext | null> {
+  const unit = await ctx.db.get(unitId);
+  const work = unit && (await ctx.db.get(unit.workId));
+  if (!work) return null;
+  if (work.kind === 'movie' || isSpecial(unit)) return { name: 'nothing' };
+  const next = episodeAfter(await shownUnitsOf(ctx, work._id, now), unit);
+  if (!next) return { name: 'seriesDone' };
+  const watched = await watchedUnitOf(ctx, next, await watchesOfUnits(ctx, viewerId, [next]));
+  const playable = await sourcesWhenPlayable(ctx, next);
+  return { name: 'episode', unit: await rowOf(ctx, watched), ...(playable && { playable }) };
 }

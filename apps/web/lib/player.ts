@@ -1,4 +1,4 @@
-import type { PlayerUnitRow, PlayerWorkCard, PlaySubtitle, UnitWatch, WorkKind } from '@omnarr/contracts';
+import type { PlayerUnitRow, PlayerWorkCard, UnitWatch, WorkKind } from '@omnarr/contracts';
 
 export const isMovie = (kind: WorkKind): boolean => kind === 'movie';
 
@@ -93,9 +93,6 @@ export function startAt(query: Record<string, unknown>): number {
   const seconds = Number(one(query.at));
   return Number.isFinite(seconds) && seconds > 0 ? seconds : 0;
 }
-
-export const shownSubtitle = (subtitles: PlaySubtitle[]): PlaySubtitle | undefined =>
-  subtitles.find((track) => track.default) ?? subtitles.find((track) => track.forced);
 
 export const SAVE_EVERY_MS = 10_000;
 export const CONTROLS_HIDE_MS = 3_000;
