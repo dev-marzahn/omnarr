@@ -2,8 +2,10 @@
 import { api } from '@omnarr/backend/api';
 
 import { episodeCode, neighbours, runtime } from '~/lib/player';
+import { decodesHere } from '~/lib/playerDevice';
 import { routeId } from '~/lib/routeId';
 import { shortDate } from '~/lib/viewerDates';
+import { titleBlock } from '~/lib/viewerStates';
 
 definePageMeta({ layout: 'player' });
 
@@ -28,6 +30,7 @@ const facts = computed(() =>
       ].filter((part) => part !== undefined)
     : [],
 );
+const block = computed(() => loaded.value && titleBlock(loaded.value.state, loaded.value.playable, decodesHere));
 const title = computed(() => loaded.value?.title ?? `Episode ${loaded.value?.episode ?? ''}`);
 const shortLink = (episode?: number) => `Episode ${episode ?? ''}`;
 const longLink = (episode?: number, name?: string) => (name ? `E${episode ?? ''} · ${name}` : shortLink(episode));
@@ -72,11 +75,10 @@ const longLink = (episode?: number, name?: string) => (name ? `E${episode ?? ''}
             <h1 class="text-xl font-bold leading-tight text-highlighted sm:text-2xl">{{ title }}</h1>
             <p v-if="facts.length > 0" class="text-sm text-muted tabular-nums">{{ facts.join(' · ') }}</p>
             <p v-if="unit.overview" class="max-w-2xl text-sm">{{ unit.overview }}</p>
-            <template v-if="unit.playable">
-              <PlayerPlayButtons :unit-id="unit.unitId" :watch="unit.watch" :duration-seconds="unit.durationSeconds" :playable="unit.playable" />
-              <PlayerWatchedToggle :unit-id="unit.unitId" :watched="unit.watch.watched" />
-            </template>
+            <PlayerPlayButtons v-if="block?.name === 'play'" :unit-id="unit.unitId" :watch="unit.watch" :duration-seconds="unit.durationSeconds" />
+            <PlayerPreparingHere v-else-if="block?.name === 'preparingHere'" />
             <PlayerWaitBlock v-else :state="unit.state" :kind="unit.work.kind" />
+            <PlayerWatchedToggle v-if="block?.name !== 'state'" :unit-id="unit.unitId" :watched="unit.watch.watched" />
           </div>
         </div>
       </PlayerHero>

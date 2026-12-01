@@ -1,7 +1,15 @@
-import type { PlayerWorkState, WorkKind } from '@omnarr/contracts';
+import type { PlayableSources, PlayerWorkState, PlaySourceFormat, WorkKind } from '@omnarr/contracts';
 
 import { isMovie } from './player';
+import { preparingHere } from './playerFormats';
 import { type CalendarDate, dayWords } from './viewerDates';
+
+export type TitleBlock = { name: 'play' } | { name: 'preparingHere' } | { name: 'state'; state: PlayerWorkState };
+
+export function titleBlock(state: PlayerWorkState, sources: PlayableSources | undefined, decodable: (format: PlaySourceFormat | null) => boolean): TitleBlock {
+  if (!sources) return { name: 'state', state };
+  return preparingHere(sources, decodable) ? { name: 'preparingHere' } : { name: 'play' };
+}
 
 export function shownState(state: PlayerWorkState, today: CalendarDate): PlayerWorkState {
   return state.name === 'airs' && state.airDate < today ? { name: 'comingSoon' } : state;

@@ -4,8 +4,10 @@ import type { Id } from '@omnarr/backend/dataModel';
 import type { PlayerUnitRow } from '@omnarr/contracts';
 
 import { episodeCode, seasonLabel, seasonsOf } from '~/lib/player';
+import { decodesHere } from '~/lib/playerDevice';
 import { routeId } from '~/lib/routeId';
 import { certificationLabel, crewLine, genresLine, titleFacts } from '~/lib/titleDetails';
+import { titleBlock } from '~/lib/viewerStates';
 
 definePageMeta({ layout: 'player' });
 
@@ -18,6 +20,7 @@ const work = computed(() => data.value ?? undefined);
 const isMovie = computed(() => work.value?.kind === 'movie');
 const unitOf = (unitId: Id<'units'> | undefined) => work.value?.units.find((unit) => unit.unitId === unitId);
 const next = computed(() => unitOf(work.value?.nextUnitId));
+const block = computed(() => next.value && titleBlock(next.value.state, work.value?.nextPlayable, decodesHere));
 const nextCode = computed(() => (isMovie.value || !next.value || next.value.watch.watched ? undefined : episodeCode(next.value)));
 const crew = computed(() => work.value && crewLine(work.value.kind, work.value.details));
 const certification = computed(() => work.value && certificationLabel(work.value.details));
@@ -91,17 +94,16 @@ const askOpen = computed({
             <span class="text-muted">{{ crew.label }}</span> <span class="text-highlighted">{{ crew.names }}</span>
           </p>
           <div v-if="next" class="col-span-2 space-y-2 sm:col-span-1">
-            <template v-if="work.nextPlayable">
-              <PlayerPlayButtons
-                :unit-id="next.unitId"
-                :watch="next.watch"
-                :duration-seconds="next.durationSeconds"
-                :playable="work.nextPlayable"
-                :code="nextCode"
-              />
-              <PlayerWatchedToggle v-if="isMovie" :unit-id="next.unitId" :watched="next.watch.watched" />
-            </template>
+            <PlayerPlayButtons
+              v-if="block?.name === 'play'"
+              :unit-id="next.unitId"
+              :watch="next.watch"
+              :duration-seconds="next.durationSeconds"
+              :code="nextCode"
+            />
+            <PlayerPreparingHere v-else-if="block?.name === 'preparingHere'" />
             <PlayerWaitBlock v-else :state="next.state" :kind="work.kind" :subject="isMovie ? undefined : episodeCode(next)" />
+            <PlayerWatchedToggle v-if="isMovie && block?.name !== 'state'" :unit-id="next.unitId" :watched="next.watch.watched" />
           </div>
         </div>
       </PlayerHero>

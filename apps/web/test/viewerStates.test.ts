@@ -1,11 +1,11 @@
 import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
-import type { PlayerWorkState, WorkKind } from '@omnarr/contracts';
+import type { PlayerWorkState, PlaySourceFormat, WorkKind } from '@omnarr/contracts';
 import { describe, expect, test } from 'vite-plus/test';
 
 import { dayWords, localDate, msToNextLocalDay, shortDate } from '../lib/viewerDates';
-import { isPlayable, shownState, stateBadge, unitSentence } from '../lib/viewerStates';
+import { isPlayable, shownState, stateBadge, titleBlock, unitSentence } from '../lib/viewerStates';
 
 const TODAY = '2026-11-30';
 const KINDS: WorkKind[] = ['series', 'movie'];
@@ -56,6 +56,16 @@ describe('the Viewer states', () => {
 
   test('only Playable plays, whatever the date', () => {
     expect(STATES.filter(isPlayable)).toEqual([{ name: 'playable' }]);
+  });
+
+  test('a title page offers Play when this device plays a ready file, Preparing while one is due for it, else the state', () => {
+    const readyFormat = { container: 'mp4', heightClass: 1080, video: { codec: 'h264', bitDepth: 8, hdr: 'sdr' } } as const;
+    const decodable = (format: PlaySourceFormat | null) => format !== null;
+    const playable: PlayerWorkState = { name: 'playable' };
+    expect(titleBlock(playable, { formats: [readyFormat], rungDue: true }, decodable)).toEqual({ name: 'play' });
+    expect(titleBlock(playable, { formats: [null], rungDue: false }, decodable)).toEqual({ name: 'play' });
+    expect(titleBlock(playable, { formats: [null], rungDue: true }, decodable)).toEqual({ name: 'preparingHere' });
+    expect(STATES.map((state) => titleBlock(state, undefined, decodable))).toEqual(STATES.map((state) => ({ name: 'state', state })));
   });
 
   test("each state's badge, a movie's words where they differ, and none for Playable", () => {
