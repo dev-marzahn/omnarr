@@ -96,14 +96,36 @@ export const IDLE_STEP_MS = METADATA_POOL_RETRY.initialBackoffMs;
 
 export const HELD_PUMPS_THAT_MEAN_REAL_WORK_HUNG = 2_000;
 
-function countFetchesAsRealWork() {
-  const fetchBeforeDrain = globalThis.fetch;
-  const countingFetch: typeof fetch = (input, init) => realWork.during(() => fetchBeforeDrain(input, init));
-  globalThis.fetch = countingFetch;
-  return {
-    stop() {
-      globalThis.fetch = fetchBeforeDrain;
-    },
+function countCallsAsRealWork<Key extends PropertyKey, Method extends (...args: never[]) => Promise<unknown>>(owner: Record<Key, Method>, key: Key) {
+  const ownBefore = Object.getOwnPropertyDescriptor(owner, key);
+  const before = owner[key];
+  const counting = (...args: Parameters<Method>) => realWork.during(() => before.apply(owner, args));
+  Object.defineProperty(owner, key, { value: counting, configurable: true, writable: true });
+  return () => {
+    if (ownBefore) Object.defineProperty(owner, key, ownBefore);
+    else delete owner[key];
+  };
+}
+
+const SUBTLE_CRYPTO_METHODS = [
+  'decrypt',
+  'deriveBits',
+  'deriveKey',
+  'digest',
+  'encrypt',
+  'exportKey',
+  'generateKey',
+  'importKey',
+  'sign',
+  'unwrapKey',
+  'verify',
+  'wrapKey',
+] as const satisfies readonly (keyof SubtleCrypto)[];
+
+function countOutsideWaitsAsRealWork(): () => void {
+  const restores = [countCallsAsRealWork(globalThis, 'fetch'), ...SUBTLE_CRYPTO_METHODS.map((key) => countCallsAsRealWork(crypto.subtle, key))];
+  return () => {
+    for (const restore of restores) restore();
   };
 }
 
@@ -142,11 +164,11 @@ function stepWhenIdleHoldDuringRealWorkElseNextTimer(t: Backend, idleStepMs: num
 }
 
 async function drainStepWhenIdleHoldDuringRealWorkElseNextTimer(t: Backend, idleStepMs: number): Promise<void> {
-  const fetches = countFetchesAsRealWork();
+  const stopCountingOutsideWaits = countOutsideWaitsAsRealWork();
   try {
     await t.finishAllScheduledFunctions(stepWhenIdleHoldDuringRealWorkElseNextTimer(t, idleStepMs));
   } finally {
-    fetches.stop();
+    stopCountingOutsideWaits();
   }
   await moveClockPastEveryCommit(t);
 }

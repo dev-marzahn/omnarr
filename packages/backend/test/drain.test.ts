@@ -35,18 +35,31 @@ async function syncDrainedWith(wrapFetch: (tmdb: Fetch) => Fetch) {
   await admin.mutation(api.api.metadata.syncNow, { workId });
   const before = { fake: Date.now(), real: vi.getRealSystemTime() };
   await drainPool(t);
-  const metadata = await t.run((ctx) =>
-    ctx.db
+  const { metadata, images } = await t.run(async (ctx) => ({
+    metadata: await ctx.db
       .query('workMetadata')
       .withIndex('by_work', (q) => q.eq('workId', workId))
       .unique(),
-  );
-  return { buildState: metadata?.buildState, fakeMs: Date.now() - before.fake, realMs: vi.getRealSystemTime() - before.real };
+    images: await ctx.db
+      .query('images')
+      .withIndex('by_work', (q) => q.eq('workId', workId))
+      .collect(),
+  }));
+  return {
+    buildState: metadata?.buildState,
+    storedImages: images.length,
+    fakeMs: Date.now() - before.fake,
+    realMs: vi.getRealSystemTime() - before.real,
+  };
 }
 
 const firstRequestOnly = (tmdb: Fetch, first: (input: RequestInfo | URL, init?: RequestInit) => Promise<Response>): Fetch => {
   let requests = 0;
   return (input, init) => (requests++ === 0 ? first(input, init) : tmdb(input, init));
+};
+
+const stallRealTurns = async (realTurns: number) => {
+  for (let turn = 0; turn < realTurns; turn++) await realTurn();
 };
 
 const timedOutStalls: boolean[] = [];
@@ -55,7 +68,7 @@ const stallingFor =
   (realTurns: number) =>
   (tmdb: Fetch): Fetch =>
     firstRequestOnly(tmdb, async (input, init) => {
-      for (let turn = 0; turn < realTurns; turn++) await realTurn();
+      await stallRealTurns(realTurns);
       timedOutStalls.push(init?.signal?.aborted ?? false);
       return tmdb(input, init);
     });
@@ -70,6 +83,27 @@ test('a fetch that stalls longer for real during a drain moves the fake clock no
   expect(stalled.fakeMs).toBe(unstalled.fakeMs);
   expect(stalledFourTimesAsLong.fakeMs).toBe(unstalled.fakeMs);
   expect(unstalled.fakeMs).toBeLessThan(2 * HOUR);
+});
+
+const everyRequestStallingFor =
+  (realTurns: number) =>
+  (tmdb: Fetch): Fetch =>
+  async (input, init) => {
+    await stallRealTurns(realTurns);
+    return tmdb(input, init);
+  };
+
+const BRIEF_STALL_REAL_TURNS = 20;
+
+test('images fetched and stored while every fetch stalls for real move the fake clock no further', async () => {
+  const unstalled = await syncDrainedWith(everyRequestStallingFor(0));
+  const stalled = await syncDrainedWith(everyRequestStallingFor(BRIEF_STALL_REAL_TURNS));
+
+  for (const drained of [unstalled, stalled]) {
+    expect(drained.buildState).toBe('ready');
+    expect(drained.storedImages).toBeGreaterThan(0);
+  }
+  expect(stalled.fakeMs).toBe(unstalled.fakeMs);
 });
 
 test('a fetch that never answers during a drain is timed out by its own abort timer', async () => {
