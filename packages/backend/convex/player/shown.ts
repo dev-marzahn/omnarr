@@ -35,7 +35,7 @@ async function isPreparing(ctx: QueryCtx, unit: Doc<'units'>, now: number): Prom
   return unit.derivedState === 'notMonitored' && unmonitoredFilesArePreparing(ctx, unit, now);
 }
 
-const calendarDate = (airDateUtc: number): string => new Date(airDateUtc).toISOString().slice(0, 10);
+export const calendarDate = (airDateUtc: number): string => new Date(airDateUtc).toISOString().slice(0, 10);
 
 type Facts = { playable: boolean; preparing: boolean };
 
@@ -53,14 +53,19 @@ export async function shownUnitOf(ctx: QueryCtx, unit: Doc<'units'>, now: number
   return state && { unit, state };
 }
 
-export async function shownUnitsOf(ctx: QueryCtx, workId: Id<'works'>, now: number): Promise<ShownUnit[]> {
-  const units = await ctx.db
+export const unitsOfWork = (ctx: QueryCtx, workId: Id<'works'>): Promise<Doc<'units'>[]> =>
+  ctx.db
     .query('units')
     .withIndex('by_work', (q) => q.eq('workId', workId))
     .collect();
+
+export async function shownAmong(ctx: QueryCtx, units: Doc<'units'>[], now: number): Promise<ShownUnit[]> {
   const shown = await Promise.all(units.map((unit) => shownUnitOf(ctx, unit, now)));
   return shown.filter((entry) => entry !== null).sort((a, b) => inViewerOrder(a.unit, b.unit));
 }
+
+export const shownUnitsOf = async (ctx: QueryCtx, workId: Id<'works'>, now: number): Promise<ShownUnit[]> =>
+  shownAmong(ctx, await unitsOfWork(ctx, workId), now);
 
 export const canPlay = ({ state }: ShownUnit): boolean => state.name === 'playable';
 

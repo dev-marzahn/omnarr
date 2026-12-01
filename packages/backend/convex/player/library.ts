@@ -16,7 +16,7 @@ import type { QueryCtx } from '../_generated/server';
 import { durationSecondsOf, primaryFileOf } from '../library/primary';
 import { IMAGE_SIZE, storedUrl, workImages } from '../metadata/images';
 import { titleDetails } from './details';
-import { canPlay, nextEpisode, shownUnitOf, shownUnitsOf, type ShownUnit } from './shown';
+import { calendarDate, canPlay, nextEpisode, shownAmong, shownUnitOf, shownUnitsOf, type ShownUnit, unitsOfWork } from './shown';
 import { unitWatch, watchStateOf } from './watch';
 
 export type WatchedUnit = ShownUnit & { durationSeconds: number | null; watch: UnitWatch; watchedAt: number };
@@ -147,10 +147,19 @@ async function rowOf(ctx: QueryCtx, { unit, durationSeconds, watch, state }: Wat
     ...(unit.title !== undefined ? { title: unit.title } : {}),
     ...(meta?.overview ? { overview: meta.overview } : {}),
     ...(stillUrl ? { stillUrl } : {}),
+    ...(unit.airDateUtc !== undefined ? { airDate: calendarDate(unit.airDateUtc) } : {}),
     durationSeconds,
     watch,
     state,
   };
+}
+
+const ENDED_STATUSES: ReadonlySet<string> = new Set(['Ended', 'Canceled']);
+
+function endYearOf(work: Doc<'works'>, meta: Doc<'workMetadata'> | null, units: Doc<'units'>[]): { endYear?: number } {
+  if (work.kind !== 'series' || meta?.tmdbStatus === undefined || !ENDED_STATUSES.has(meta.tmdbStatus)) return {};
+  const airDates = units.flatMap(({ airDateUtc }) => (airDateUtc === undefined ? [] : [airDateUtc]));
+  return airDates.length === 0 ? {} : { endYear: new Date(Math.max(...airDates)).getUTCFullYear() };
 }
 
 const mainUnit = (watched: WatchedUnit[], partway: WatchedUnit | undefined): WatchedUnit | undefined =>
@@ -159,7 +168,8 @@ const mainUnit = (watched: WatchedUnit[], partway: WatchedUnit | undefined): Wat
 export async function playerWork(ctx: QueryCtx, viewerId: string, workId: Id<'works'>, now: number): Promise<PlayerWork | null> {
   const work = await ctx.db.get(workId);
   if (!work) return null;
-  const shown = await shownUnitsOf(ctx, workId, now);
+  const units = await unitsOfWork(ctx, workId);
+  const shown = await shownAmong(ctx, units, now);
   const watches = await watchesOfUnits(ctx, viewerId, shown);
   const watched = await Promise.all(shown.map((entry) => watchedUnitOf(ctx, entry, watches)));
   const images = await workImages(ctx, workId);
@@ -169,6 +179,7 @@ export async function playerWork(ctx: QueryCtx, viewerId: string, workId: Id<'wo
   const next = mainUnit(watched, partway);
   return {
     ...cardOf(work, images, { shown, watch, durationSeconds }),
+    ...endYearOf(work, images.meta, units),
     ...(images.backdropUrl ? { backdropUrl: images.backdropUrl } : {}),
     ...(images.meta?.overview ? { overview: images.meta.overview } : {}),
     units: await Promise.all(watched.map((entry) => rowOf(ctx, entry))),

@@ -1,26 +1,46 @@
 <script setup lang="ts">
 import { api } from '@omnarr/backend/api';
+import type { Id } from '@omnarr/backend/dataModel';
 import type { PlayerUnitRow } from '@omnarr/contracts';
 
-import { episodeCode, seasonLabel, seasonsOf, workMeta } from '~/lib/player';
+import { episodeCode, seasonLabel, seasonsOf } from '~/lib/player';
 import { routeId } from '~/lib/routeId';
+import { certificationLabel, crewLine, genresLine, titleFacts } from '~/lib/titleDetails';
+import { isPlayable } from '~/lib/viewerStates';
 
 definePageMeta({ layout: 'player' });
 
 const route = useRoute();
 const workId = computed(() => routeId<'works'>(route.params.workId));
 const { data, error } = useViewerQuery(api.api.player.work, () => (workId.value ? { workId: workId.value } : 'skip'));
-const lastLibraryQuery = useLastLibraryQuery();
-const back = computed(() => ({ label: 'Library', to: { path: '/watch', query: lastLibraryQuery.value } }));
+const back = useViewerBack();
 
 const work = computed(() => data.value ?? undefined);
 const isMovie = computed(() => work.value?.kind === 'movie');
-const next = computed(() => work.value?.units.find((unit) => unit.unitId === work.value?.nextUnitId));
+const unitOf = (unitId: Id<'units'> | undefined) => work.value?.units.find((unit) => unit.unitId === unitId);
+const next = computed(() => unitOf(work.value?.nextUnitId));
+const nextPlayable = computed(() => next.value !== undefined && isPlayable(next.value.state));
+const nextCode = computed(() => (isMovie.value || !next.value || next.value.watch.watched ? undefined : episodeCode(next.value)));
+const crew = computed(() => work.value && crewLine(work.value.kind, work.value.details));
+const certification = computed(() => work.value && certificationLabel(work.value.details));
+const genres = computed(() => work.value && genresLine(work.value.details));
+
+const asked = computed(() => unitOf(routeId<'units'>(route.query.unit)));
 const season = ref<number>();
 watch(
-  next,
-  (unit) => {
+  [asked, next],
+  ([fromQuery, main]) => {
+    const unit = fromQuery ?? main;
     if (season.value === undefined && unit) season.value = unit.season ?? 0;
+  },
+  { immediate: true },
+);
+watch(
+  asked,
+  async (unit) => {
+    if (!unit) return;
+    await nextTick();
+    document.getElementById(`unit-${unit.unitId}`)?.scrollIntoView({ block: 'center' });
   },
   { immediate: true },
 );
@@ -59,36 +79,50 @@ const askOpen = computed({
     <template v-else>
       <PlayerHero :back="back" :backdrop-url="work.backdropUrl">
         <div class="grid grid-cols-[92px_minmax(0,1fr)] gap-x-4 gap-y-3 sm:grid-cols-[132px_minmax(0,1fr)] sm:gap-x-6">
-          <Poster :src="work.posterUrl" :alt="work.title" size="fill" class="sm:row-span-3" />
+          <Poster :src="work.posterUrl" :alt="work.title" size="fill" class="sm:row-span-4" />
           <div class="space-y-2">
             <h1 class="text-[22px] font-bold leading-tight text-highlighted sm:text-[28px]">{{ work.title }}</h1>
-            <p class="flex flex-wrap gap-x-3 text-sm text-muted tabular-nums">
-              <span v-for="part in workMeta(work)" :key="part">{{ part }}</span>
+            <p class="flex flex-wrap items-center gap-x-2 gap-y-1 text-sm text-muted tabular-nums">
+              <span>{{ titleFacts(work).join(' · ') }}</span>
+              <UBadge v-if="certification" :label="certification" color="neutral" variant="outline" size="sm" />
             </p>
+            <p v-if="genres" class="text-sm text-muted">{{ genres }}</p>
           </div>
           <p v-if="work.overview" class="col-span-2 max-w-2xl text-sm line-clamp-4 sm:col-span-1 sm:line-clamp-3">{{ work.overview }}</p>
+          <p v-if="crew" class="col-span-2 text-sm sm:col-span-1">
+            <span class="text-muted">{{ crew.label }}</span> <span class="text-highlighted">{{ crew.names }}</span>
+          </p>
           <div v-if="next" class="col-span-2 space-y-2 sm:col-span-1">
-            <PlayerPlayButtons
-              :unit-id="next.unitId"
-              :watch="next.watch"
-              :duration-seconds="next.durationSeconds"
-              :code="isMovie ? undefined : episodeCode(next)"
-            />
-            <PlayerWatchedToggle v-if="isMovie" :unit-id="next.unitId" :watched="next.watch.watched" />
+            <template v-if="nextPlayable">
+              <PlayerPlayButtons :unit-id="next.unitId" :watch="next.watch" :duration-seconds="next.durationSeconds" :code="nextCode" />
+              <PlayerWatchedToggle v-if="isMovie" :unit-id="next.unitId" :watched="next.watch.watched" />
+            </template>
+            <PlayerWaitBlock v-else :state="next.state" :kind="work.kind" :subject="isMovie ? undefined : episodeCode(next)" />
           </div>
         </div>
       </PlayerHero>
 
       <section v-if="!isMovie" class="pt-4">
-        <div class="flex items-center justify-between gap-3">
-          <USelect v-model="season" :items="seasonItems" aria-label="Season" class="w-48" />
-          <span class="text-sm text-muted">{{ episodes.length }} {{ episodes.length === 1 ? 'episode' : 'episodes' }}</span>
-        </div>
-        <ul class="divide-y divide-default">
-          <PlayerEpisodeRow v-for="unit in episodes" :key="unit.unitId" :unit="unit" :work-id="work.workId" @ask-resume="asking = $event" />
-        </ul>
-        <PlayerResumeModal v-model:open="askOpen" :unit="asking" />
+        <p v-if="work.units.length === 0" class="py-6 text-sm text-muted">No episodes yet.</p>
+        <template v-else>
+          <div class="flex items-center justify-between gap-3">
+            <USelect v-model="season" :items="seasonItems" aria-label="Season" class="w-48" />
+            <span class="text-sm text-muted">{{ episodes.length }} {{ episodes.length === 1 ? 'episode' : 'episodes' }}</span>
+          </div>
+          <ul class="divide-y divide-default">
+            <PlayerEpisodeRow
+              v-for="unit in episodes"
+              :key="unit.unitId"
+              :unit="unit"
+              :work-id="work.workId"
+              :backdrop-url="work.backdropUrl"
+              @ask-resume="asking = $event"
+            />
+          </ul>
+          <PlayerResumeModal v-model:open="askOpen" :unit="asking" />
+        </template>
       </section>
+      <PlayerCast :cast="work.details.cast" class="pt-6" />
     </template>
   </div>
 </template>

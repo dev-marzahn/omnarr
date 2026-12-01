@@ -1,40 +1,17 @@
 <script setup lang="ts">
 import { api } from '@omnarr/backend/api';
 
-import { LIBRARY_TYPES, type LibraryType, libraryTypeOf, shownWorks, viewerLibraryQuery, viewerLibraryState } from '~/lib/player';
+import { isHomeEmpty, recentLine, shownLibraries } from '~/lib/viewerHome';
+import { HOME_BACK, seeAllPath } from '~/lib/viewerRoutes';
 
 definePageMeta({ layout: 'player' });
 
-const route = useRoute();
-const router = useRouter();
-const series = useViewerQuery(api.api.player.library, { kind: 'series' });
-const movies = useViewerQuery(api.api.player.library, { kind: 'movies' });
+const { data: home, error } = useViewerQuery(api.api.player.home, {});
+const back = useViewerBack();
+onMounted(() => (back.value = HOME_BACK));
 
-const fromRoute = computed(() => viewerLibraryState(route.query));
-const text = ref(fromRoute.value.q);
-const type = ref<LibraryType>(fromRoute.value.type);
-watch(fromRoute, (routed) => {
-  if (routed.q !== text.value.trim()) text.value = routed.q;
-  type.value = routed.type;
-});
-const selectType = (value: string | undefined) => (type.value = libraryTypeOf(value));
-const state = computed(() => ({ q: text.value, type: type.value }));
-watch(state, () => void router.replace({ query: viewerLibraryQuery(state.value) }));
-const lastLibraryQuery = useLastLibraryQuery();
-watch(state, () => (lastLibraryQuery.value = viewerLibraryQuery(state.value)), { immediate: true });
-
-const error = computed(() => series.error.value ?? movies.error.value);
-const loaded = computed(() => (series.data.value && movies.data.value ? { series: series.data.value.works, movies: movies.data.value.works } : undefined));
-const empty = computed(() => loaded.value && loaded.value.series.length + loaded.value.movies.length === 0);
-const shown = computed(() => (loaded.value ? shownWorks(loaded.value.series, loaded.value.movies, { q: text.value, type: type.value }) : []));
-const TYPE_LABEL: Record<LibraryType, string> = { all: 'All', series: 'Series', movies: 'Movies' };
-const filters = LIBRARY_TYPES.map((value) => ({ value, label: TYPE_LABEL[value] }));
-const noMatch = computed(() =>
-  type.value === 'all'
-    ? `Nothing matches “${text.value.trim()}”. Check the spelling, or try part of the title.`
-    : `Only ${type.value} are shown. Try All, or part of the title.`,
-);
-const GRID = 'grid grid-cols-3 gap-3 sm:grid-cols-4 sm:gap-5 md:grid-cols-5 lg:grid-cols-6';
+const libraries = computed(() => (home.value ? shownLibraries(home.value) : []));
+const SKELETON_ROWS = 3;
 
 function retry() {
   window.location.reload();
@@ -43,7 +20,7 @@ function retry() {
 
 <template>
   <div>
-    <h1 class="sr-only">Library</h1>
+    <h1 class="sr-only">Home</h1>
     <UEmpty
       v-if="error"
       icon="i-lucide-wifi-off"
@@ -51,40 +28,41 @@ function retry() {
       description="Check your connection. It loads again on its own once omnarr can be reached."
       :actions="[{ label: 'Try again', icon: 'i-lucide-refresh-cw', onClick: retry }]"
     />
+    <div v-else-if="!home" class="space-y-8" aria-busy="true">
+      <div v-for="row in SKELETON_ROWS" :key="row" class="space-y-3">
+        <USkeleton class="h-6 w-40" />
+        <div class="flex gap-3 overflow-hidden sm:gap-4">
+          <USkeleton v-for="i in 4" :key="i" class="aspect-video w-[77%] shrink-0 rounded-lg sm:w-1/3 lg:w-1/4" />
+        </div>
+      </div>
+    </div>
     <UEmpty
-      v-else-if="empty"
+      v-else-if="isHomeEmpty(home)"
       icon="i-lucide-clapperboard"
       title="Nothing to watch yet."
       description="Series and movies show up here as soon as they are ready to play."
     />
-    <template v-else>
-      <div class="mb-5 flex items-center gap-3">
-        <UInput
-          v-model="text"
-          icon="i-lucide-search"
-          size="lg"
-          placeholder="Search titles"
-          aria-label="Search titles"
-          class="min-w-0 flex-1 sm:w-96 sm:flex-none"
-        >
-          <template v-if="text" #trailing>
-            <UButton color="neutral" variant="link" size="sm" icon="i-lucide-x" aria-label="Clear search" @click="text = ''" />
-          </template>
-        </UInput>
-        <span class="hidden flex-1 sm:block" />
-        <ResponsiveFilter :model-value="type" :items="filters" class="w-32 shrink-0 sm:w-auto" @update:model-value="selectType" />
-      </div>
-      <div v-if="!loaded" :class="GRID">
-        <div v-for="i in 12" :key="i" class="space-y-2">
-          <USkeleton class="aspect-[2/3] w-full rounded-lg" />
-          <USkeleton class="h-4 w-3/4" />
-          <USkeleton class="h-3 w-1/2" />
-        </div>
-      </div>
-      <UEmpty v-else-if="shown.length === 0" icon="i-lucide-search-x" :title="noMatch" :actions="[{ label: 'Clear search', onClick: () => (text = '') }]" />
-      <div v-else :class="GRID">
-        <PlayerWorkCard v-for="work in shown" :key="work.workId" :work="work" />
-      </div>
-    </template>
+    <div v-else class="space-y-8">
+      <PlayerRow v-if="home.continueWatching.length" v-slot="{ item }" title="Continue watching" :items="home.continueWatching" shape="still">
+        <PlayerStillCard :card="item" partway />
+      </PlayerRow>
+      <PlayerRow v-if="home.nextUp.length" v-slot="{ item }" title="Next up" :items="home.nextUp" shape="still">
+        <PlayerStillCard :card="item" />
+      </PlayerRow>
+      <PlayerRow v-if="home.recentlyAdded.length" v-slot="{ item }" title="Recently added" :items="home.recentlyAdded" shape="poster">
+        <PlayerWorkCard :work="item.work" :line="recentLine(item)" />
+      </PlayerRow>
+      <PlayerRow
+        v-for="library in libraries"
+        :key="library.libraryId"
+        v-slot="{ item }"
+        :title="library.name"
+        :items="library.works"
+        shape="poster"
+        :see-all="seeAllPath(library.kind)"
+      >
+        <PlayerWorkCard :work="item" />
+      </PlayerRow>
+    </div>
   </div>
 </template>

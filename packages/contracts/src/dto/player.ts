@@ -72,6 +72,7 @@ export const PlayerUnitRow = z
     title: z.string().optional(),
     overview: z.string().optional(),
     stillUrl: z.string().optional(),
+    airDate: z.iso.date().optional(),
     durationSeconds: z.number().nullable(),
     watch: UnitWatch,
     state: ViewerUnitState,
@@ -90,7 +91,10 @@ const workDetail = {
   details: TitleDetails,
 };
 
-export const PlayerWork = z.discriminatedUnion('kind', [PlayerSeriesCard.extend(workDetail).strict(), PlayerMovieCard.extend(workDetail).strict()]);
+export const PlayerWork = z.discriminatedUnion('kind', [
+  PlayerSeriesCard.extend({ ...workDetail, endYear: z.int().optional() }).strict(),
+  PlayerMovieCard.extend(workDetail).strict(),
+]);
 export type PlayerWork = z.infer<typeof PlayerWork>;
 
 export const PlayerUnitRequest = z.object({ unitId: zid('units') });

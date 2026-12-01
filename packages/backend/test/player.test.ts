@@ -209,6 +209,7 @@ describe('what a Viewer sees', () => {
           season: 1,
           episode: 1,
           title: 'Pilot',
+          airDate: '2019-01-01',
           durationSeconds: null,
           watch: { watched: false, resumeSeconds: null },
           state: { name: 'comingSoon' },
@@ -251,6 +252,29 @@ describe('what a Viewer sees', () => {
     await t.run((ctx) => ctx.db.insert('workMetadata', { workId, buildState: 'ready', mappingNotes: [], projectionVersion: 0, nextSyncAt: 0, details }));
     expect((await mara.as.query(api.api.player.work, { workId }))!.details).toEqual(details);
     expect((await mara.as.query(api.api.player.unit, { unitId: pilot }))!.details).toEqual(details);
+  });
+
+  test('each episode carries its air date, and one with none carries no date', async () => {
+    const undated = await seedUnit(t, workId, 2);
+    await patchUnit(undated, { airDateUtc: undefined });
+    await settleUnitStates(t);
+    const { units } = (await mara.as.query(api.api.player.work, { workId }))!;
+    expect(units.find((unit) => unit.unitId === pilot)!.airDate).toBe('2019-01-01');
+    expect(units.find((unit) => unit.unitId === undated)).not.toHaveProperty('airDate');
+  });
+
+  test('a series TMDB calls ended or canceled ends in the year of its last air date, even an episode the Viewer is not shown; one still running has no end', async () => {
+    const finale = await seedUnit(t, workId, 1, 'Finale', 3);
+    await patchUnit(finale, { airDateUtc: Date.UTC(2022, 4, 1), monitored: false });
+    const meta = await t.run((ctx) =>
+      ctx.db.insert('workMetadata', { workId, buildState: 'ready', mappingNotes: [], projectionVersion: 0, nextSyncAt: 0, tmdbStatus: 'Returning Series' }),
+    );
+    const endYear = async () => (await mara.as.query(api.api.player.work, { workId }))!;
+    expect(await endYear()).not.toHaveProperty('endYear');
+    for (const tmdbStatus of ['Ended', 'Canceled']) {
+      await t.run((ctx) => ctx.db.patch(meta, { tmdbStatus }));
+      expect(await endYear()).toMatchObject({ endYear: 2022 });
+    }
   });
 
   test('a caller that is not signed in is refused', async () => {

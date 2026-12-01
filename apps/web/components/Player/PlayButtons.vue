@@ -6,7 +6,7 @@ import { playActions, playPath, progressOf, timeLeft } from '~/lib/player';
 const props = defineProps<{ unitId: string; watch: UnitWatch; durationSeconds: number | null; code?: string }>();
 const actions = computed(() => playActions(props.watch, props.code));
 const progress = computed(() => progressOf(props.watch, props.durationSeconds));
-const left = computed(() => timeLeft(props.watch, props.durationSeconds));
+const left = computed(() => [props.code, timeLeft(props.watch, props.durationSeconds)].filter((part) => part !== undefined).join(' · '));
 </script>
 
 <template>

@@ -2,6 +2,9 @@ import { api } from '@omnarr/backend/api';
 import type { Id } from '@omnarr/backend/dataModel';
 import type { FunctionArgs, FunctionReference } from 'convex/server';
 
+import { type CalendarDate, localDate } from '~/lib/viewerDates';
+import { HOME_BACK, type ViewerBack } from '~/lib/viewerRoutes';
+
 const signedOut = (error: unknown) => errorCode(error) === 'unauthorized';
 
 export async function leaveOnSignOut<T>(call: () => Promise<T>): Promise<T | undefined> {
@@ -22,7 +25,11 @@ export function useViewerQuery<Query extends FunctionReference<'query'>>(query: 
   return result;
 }
 
-export const useLastLibraryQuery = () => useState<Record<string, string>>('viewer-library-query', () => ({}));
+export const useViewerBack = () => useState<ViewerBack>('viewer-back', () => HOME_BACK);
+
+export const useTodayState = () => useState<CalendarDate>('viewer-today', () => localDate(new Date()));
+
+export const useToday = (): Readonly<Ref<CalendarDate>> => readonly(useTodayState());
 
 export function useSetWatched() {
   const setWatched = useMutation(api.api.player.setWatched);

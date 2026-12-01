@@ -1,4 +1,6 @@
-import type { PlayerUnitRow, PlayerWork, PlayerWorkCard, PlaySubtitle, UnitWatch } from '@omnarr/contracts';
+import type { PlayerUnitRow, PlayerWorkCard, PlaySubtitle, UnitWatch, WorkKind } from '@omnarr/contracts';
+
+export const isMovie = (kind: WorkKind): boolean => kind === 'movie';
 
 export const LIBRARY_TYPES = ['all', 'series', 'movies'] as const;
 export type LibraryType = (typeof LIBRARY_TYPES)[number];
@@ -27,7 +29,7 @@ export function shownWorks(series: PlayerWorkCard[], movies: PlayerWorkCard[], {
   return pool.filter((work) => work.title.toLocaleLowerCase().includes(needle)).sort(byTitle);
 }
 
-const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
+export const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 
 export function runtime(seconds: number): string {
   const minutes = Math.max(1, Math.round(seconds / 60));
@@ -50,7 +52,7 @@ const lengthOf = (work: PlayerWorkCard): string | undefined =>
 
 export const cardLine = (work: PlayerWorkCard): string => [work.year, lengthOf(work)].filter((part) => part !== undefined).join(' · ');
 
-export const episodeCode = (unit: Pick<PlayerUnitRow, 'season' | 'episode'>): string => `S${unit.season ?? 0} E${unit.episode ?? 0}`;
+export const episodeCode = (unit: Pick<PlayerUnitRow, 'season' | 'episode'>): string => `S${unit.season ?? 0} · E${unit.episode ?? 0}`;
 
 export function timeLeft(watch: UnitWatch, durationSeconds: number | null): string | undefined {
   if (watch.resumeSeconds === null || durationSeconds === null) return undefined;
@@ -67,20 +69,17 @@ export type PlayAction = { label: string; icon: string; at: number };
 export function playActions(watch: UnitWatch, code?: string): { main: PlayAction; startOver?: PlayAction } {
   const startOver = { label: 'Start over', icon: 'i-lucide-rotate-ccw', at: 0 };
   if (watch.resumeSeconds === null) return { main: { label: code ? `Play ${code}` : 'Play', icon: 'i-lucide-play', at: 0 } };
-  const label = code ? `Resume ${code}` : `Resume from ${clock(watch.resumeSeconds)}`;
-  return { main: { label, icon: 'i-lucide-play', at: watch.resumeSeconds }, startOver };
+  return { main: { label: `Resume from ${clock(watch.resumeSeconds)}`, icon: 'i-lucide-play', at: watch.resumeSeconds }, startOver };
 }
+
+const SPECIALS = 0;
+const seasonRank = (season: number) => (season === SPECIALS ? Infinity : season);
 
 export function seasonsOf(units: PlayerUnitRow[]): number[] {
-  return [...new Set(units.map((unit) => unit.season ?? 0))].sort((a, b) => a - b);
+  return [...new Set(units.map((unit) => unit.season ?? SPECIALS))].sort((a, b) => seasonRank(a) - seasonRank(b));
 }
 
-export const seasonLabel = (season: number): string => (season === 0 ? 'Specials' : `Season ${season}`);
-
-export function workMeta(work: PlayerWork): string[] {
-  const episodes = work.kind === 'series' ? plural(work.units.length, 'episode') : undefined;
-  return [work.year?.toString(), lengthOf(work), episodes].filter((part) => part !== undefined);
-}
+export const seasonLabel = (season: number): string => (season === SPECIALS ? 'Specials' : `Season ${season}`);
 
 export function neighbours(units: PlayerUnitRow[], unitId: string): { previous?: PlayerUnitRow; next?: PlayerUnitRow } {
   const index = units.findIndex((unit) => unit.unitId === unitId);

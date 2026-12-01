@@ -19,7 +19,6 @@ import {
   timeLeft,
   viewerLibraryQuery,
   viewerLibraryState,
-  workMeta,
 } from '../lib/player';
 
 const unseen = { watched: false, progress: null };
@@ -112,28 +111,22 @@ describe('lines', () => {
     expect(cardLine(movieCard('Untitled'))).toBe('');
   });
 
-  test("a Work's meta: a series gives its seasons and counts its episodes, a movie its runtime", () => {
-    const detail = { units: [episode(1, 1), episode(1, 2), episode(2, 1)], nextUnitId: 's1e1' as Id<'units'>, details: { genres: [], cast: [], crew: [] } };
-    expect(workMeta({ ...seriesCard('Severance', { year: 2022, seasons: 2 }), ...detail })).toEqual(['2022', '2 seasons', '3 episodes']);
-    expect(workMeta({ ...movieCard('Arrival', { year: 2016, durationSeconds: 7200 }), ...detail })).toEqual(['2016', '2 h']);
-  });
-
   test('an episode code', () => {
-    expect(episodeCode({ season: 1, episode: 3 })).toBe('S1 E3');
+    expect(episodeCode({ season: 1, episode: 3 })).toBe('S1 · E3');
   });
 });
 
 describe('playActions', () => {
   test('Play from the start when nothing is partway', () => {
     expect(playActions({ watched: true, resumeSeconds: null })).toEqual({ main: { label: 'Play', icon: 'i-lucide-play', at: 0 } });
-    expect(playActions({ watched: false, resumeSeconds: null }, 'S1 E4').main.label).toBe('Play S1 E4');
+    expect(playActions({ watched: false, resumeSeconds: null }, 'S1 · E4').main.label).toBe('Play S1 · E4');
   });
 
   test('Resume from the point, with Start over beside it', () => {
     const { main, startOver } = playActions({ watched: false, resumeSeconds: 2530 });
     expect(main).toEqual({ label: 'Resume from 42:10', icon: 'i-lucide-play', at: 2530 });
     expect(startOver?.at).toBe(0);
-    expect(playActions({ watched: false, resumeSeconds: 2530 }, 'S1 E3').main.label).toBe('Resume S1 E3');
+    expect(playActions({ watched: false, resumeSeconds: 2530 }, 'S1 · E3').main.label).toBe('Resume from 42:10');
   });
 
   test('the Player is opened at whole seconds, and reads only a positive start back', () => {
@@ -145,8 +138,8 @@ describe('playActions', () => {
 describe('episodes', () => {
   const units = [episode(1, 1), episode(1, 2), episode(2, 1)];
 
-  test('the seasons with a playable episode, in order', () => {
-    expect(seasonsOf([episode(2, 1), episode(0, 1), episode(2, 2)])).toEqual([0, 2]);
+  test('the seasons with a shown episode, in order with Specials last', () => {
+    expect(seasonsOf([episode(2, 1), episode(0, 1), episode(1, 2), episode(2, 2)])).toEqual([1, 2, 0]);
   });
 
   test('the episodes before and after, across seasons', () => {
