@@ -1,14 +1,5 @@
-// The releases stackUpgrade upgrades between: their compose files
-// and their three images.
-//
-// "from": with E2E_FROM_VERSION (the release workflow), the GitHub release's
-// compose files and the images they pin; otherwise an older commit,
-// E2E_FROM_COMMIT or 62f05fc, built here as E2E_FROM_LOCAL_VERSION.
-// "to": this checkout's files, and E2E_TO_*_IMAGE when the workflow built
-// them, else this checkout built here as E2E_TO_VERSION.
-// The crash-loop fixture is "to"'s backend with a migration that throws.
-import { execFileSync, execSync } from 'node:child_process';
-import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -23,10 +14,21 @@ export type Release = { version: string; dir: string; images: ProjectImages };
 const DOCKERFILES = { backend: 'packages/backend/Dockerfile', worker: 'apps/worker/Dockerfile', web: 'apps/web/Dockerfile' } as const;
 
 /** A commit's files in a new temporary folder, as `git archive` gives them. */
-function archive(rev: string): string {
+export function archive(rev: string, cwd: string): string {
+  try {
+    execFileSync('git', ['cat-file', '-e', `${rev}^{commit}`], { cwd, stdio: 'pipe' });
+  } catch {
+    throw new Error(`commit "${rev}" is not in this checkout`);
+  }
   const dir = mkdtempSync(join(tmpdir(), `omnarr-release-${rev}-`));
-  execSync(`git archive ${rev} | tar -x -C ${JSON.stringify(dir)}`, { cwd: root, stdio: 'inherit' });
-  return dir;
+  try {
+    const tar = execFileSync('git', ['archive', rev], { cwd, maxBuffer: 256 * 1024 * 1024 });
+    execFileSync('tar', ['-x', '-C', dir], { input: tar, stdio: ['pipe', 'inherit', 'inherit'] });
+    return dir;
+  } catch (error) {
+    rmSync(dir, { recursive: true, force: true });
+    throw error;
+  }
 }
 
 function build(context: string, name: keyof typeof DOCKERFILES, version: string, tag: string): string {
@@ -60,7 +62,7 @@ export async function fromRelease(defaultCommit: string): Promise<Release> {
   const published = process.env.E2E_FROM_VERSION;
   if (published) return publishedRelease(published);
   const version = process.env.E2E_FROM_LOCAL_VERSION || '0.1.0-p1';
-  const dir = archive(process.env.E2E_FROM_COMMIT || defaultCommit);
+  const dir = archive(process.env.E2E_FROM_COMMIT || defaultCommit, root);
   return { version, dir, images: buildAll(dir, version, version) };
 }
 
@@ -77,7 +79,7 @@ export function toRelease(): Release {
  * migration, which throws on the first row. Only the e2e builds it.
  */
 export function failingBackend(to: Release): string {
-  const dir = archive('HEAD');
+  const dir = archive('HEAD', root);
   const migrations = join(dir, 'packages/backend/convex/migrations');
   writeFileSync(
     join(migrations, '9999_fails_on_purpose.ts'),

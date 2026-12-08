@@ -17,6 +17,7 @@ import {
   down,
   exportSnapshot,
   finishSetup,
+  freePort,
   PROJECT,
   rows,
   setEnv,
@@ -28,7 +29,7 @@ import {
 } from './stack.ts';
 import { adminCalls, approveOnPhone, PAGE_MS, readDeviceCode, saveShot, signedInAdmin, subscribeToSeasonOne, type Viewer } from './viewer.ts';
 
-const TV_FROM_COMMIT = '62f05fc';
+const TV_FROM_COMMIT = '9d9ec897';
 const TV_USER_AGENT = 'Mozilla/5.0 (Linux; Android 11) AppleWebKit/537.36 Chrome/131.0.0.0 OmnarrTV/1.0';
 const TV_VIEWPORT = { width: 1920, height: 1080 };
 const HARBOUR_LIGHTS = '900001';
@@ -50,7 +51,7 @@ beforeAll(async () => {
   previousRelease = await fromRelease(TV_FROM_COMMIT);
   currentRelease = toRelease();
   useRelease(previousRelease);
-  d = await up();
+  d = await up({ env: { OMNARR_JELLYFIN_PORT: String(await freePort()) } });
   browser = await chromium.launch();
 }, 1_800_000);
 
