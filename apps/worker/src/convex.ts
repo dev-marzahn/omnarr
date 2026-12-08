@@ -40,6 +40,7 @@ import {
   type FileCheckPageResponse,
   type FileCheckReportRequest,
   type SupportBundleData,
+  type WatchImportBatchRequest,
   type WorkerErrorCode,
 } from '@omnarr/contracts';
 import { ConvexClient } from 'convex/browser';
@@ -73,6 +74,7 @@ export interface WorkerBackend {
   scanRecordProbes(request: ScanRecordProbesRequest): Promise<void>;
   fileCheckPage(request: FileCheckPageRequest): Promise<FileCheckPageResponse>;
   fileCheckReport(request: FileCheckReportRequest): Promise<void>;
+  watchImportBatch(request: WatchImportBatchRequest): Promise<void>;
   /** `worker.artifactUploadUrl`: where a job POSTs its log; the upload answers with `{ storageId }`. Fenced on the lease. */
   artifactUploadUrl(request: Lease): Promise<{ uploadUrl: string }>;
   /** `worker.bundleData`: the support bundle's DTOs, for a leased `buildSupportBundle` job. */
@@ -181,6 +183,7 @@ export function convexBackend(options: {
     scanRecordProbes: async (request) => void (await client.mutation(api.scan.report.recordProbes, { ...call, ...request })),
     fileCheckPage: (request) => client.mutation(api.library.missingFiles.page, { ...call, ...request }),
     fileCheckReport: async (request) => void (await client.mutation(api.library.missingFiles.report, { ...call, ...request })),
+    watchImportBatch: async (request) => void (await client.mutation(api.watchImport.apply.applyBatch, { ...call, ...request })),
     artifactUploadUrl: async (request) => {
       const { uploadUrl } = await client.mutation(api.jobs.worker.artifactUploadUrl, { ...call, ...request });
       return { uploadUrl: uploadUrlFor(uploadUrl, options.url) };

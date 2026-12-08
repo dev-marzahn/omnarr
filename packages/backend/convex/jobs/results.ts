@@ -29,6 +29,7 @@ import { metadataPool } from '../metadata/pool';
 import { rungEnded, rungMade } from '../pipeline/ladder';
 import { isHeld, prepared, prepareEnded, promoteToPrimary } from '../pipeline/preparation';
 import { targetOf } from '../playback/target';
+import { recordWatchImportEnded, recordWatchImportResult } from '../watchImport/state';
 import { enqueueJob } from './queue';
 
 type ResultOf<C extends JobResult['class']> = Extract<JobResult, { class: C }>;
@@ -301,6 +302,7 @@ export async function applyResult(ctx: MutationCtx, job: Doc<'jobs'>, result: Jo
   else if (result.class === 'rung') await rungMade(ctx, job, result);
   else if (result.class === 'maintenance') await maintenance(ctx, job, result);
   else if (result.class === 'indexer') await indexerAnswered(ctx, job, result);
+  else if (result.class === 'watchImport') await recordWatchImportResult(ctx, job._id, result);
 }
 
 /**
@@ -403,5 +405,7 @@ export async function applyEnd(
     await raiseItemLeftInClient(ctx, payload, detail);
   } else if (payload?.class === 'maintenance' && payload.action === 'testUsenetServer') {
     await recordProviderTest(ctx, job._id, 'failed');
+  } else if (payload?.class === 'watchImport' && payload.action === 'import') {
+    await recordWatchImportEnded(ctx, job._id, detail);
   }
 }

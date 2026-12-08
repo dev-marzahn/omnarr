@@ -281,7 +281,7 @@ test('storageUnavailable is raised at once and is terminal, like every system co
 });
 
 test('maxAttempts per class', () => {
-  expect(DEFAULT_LIMITS.maxAttempts).toEqual({ 'download.submit': 5, import: 5, prepare: 2, rung: 2, maintenance: 3, indexer: 1 });
+  expect(DEFAULT_LIMITS.maxAttempts).toEqual({ 'download.submit': 5, import: 5, prepare: 2, rung: 2, maintenance: 3, indexer: 1, watchImport: 1 });
 });
 
 test('indexer jobs run 4 at a time and are never retried; a definition waits at least 2 s', () => {

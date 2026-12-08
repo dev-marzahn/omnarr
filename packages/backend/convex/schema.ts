@@ -85,7 +85,7 @@ import {
   WorkKind,
 } from '@omnarr/contracts';
 import { ScanCounts, ScanItemStatus, ScanMatch, ScanRunState, ScanSchedule, ScanSuggestion, ScanTrigger, UnmatchedReason } from '@omnarr/contracts';
-import { SeasonName } from '@omnarr/contracts';
+import { SeasonName, WatchImportMapping, WatchImportRun, WatchImportSource, WatchImportStagedEntry } from '@omnarr/contracts';
 import { zodToConvex, zodToConvexFields } from 'convex-helpers/server/zod4';
 import { defineSchema, defineTable } from 'convex/server';
 import { v } from 'convex/values';
@@ -745,6 +745,17 @@ export default defineSchema({
   })
     .index('by_viewer_unit', ['viewerId', 'unitId'])
     .index('by_unit', ['unitId']),
+
+  watchImports: defineTable({
+    dismissedAt: v.optional(v.number()),
+    source: zodToConvex(WatchImportSource),
+    mapping: zodToConvex(WatchImportMapping),
+    run: v.optional(zodToConvex(WatchImportRun)),
+  }),
+
+  watchImportStaged: defineTable(zodToConvexFields(WatchImportStagedEntry.shape))
+    .index('by_job', ['jobId'])
+    .index('by_job_viewer_unit', ['jobId', 'viewerId', 'unitId']),
 
   viewerPreferences: defineTable({
     viewerId: v.string(),

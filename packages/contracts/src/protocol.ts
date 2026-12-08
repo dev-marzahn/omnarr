@@ -4,6 +4,7 @@
 import { zid } from 'convex-helpers/server/zod4';
 import { z } from 'zod';
 
+import { WatchImportBatchItem } from './dto/watchImport.ts';
 import { FailureCode } from './failures.ts';
 import { ClientKind, ClientStage, ClientStatus, JobClass, JobPayload, JobResult } from './jobs.ts';
 import { STORAGE_AREAS, StorageArea } from './kinds.ts';
@@ -164,6 +165,13 @@ export const FileCheckPageResponse = z.object({ files: z.array(CheckedFile), cur
 export type FileCheckPageResponse = z.infer<typeof FileCheckPageResponse>;
 export const FileCheckReportRequest = Lease.extend({ verdicts: z.array(CheckedFile.extend({ verdict: z.enum(['present', 'missing']) })) });
 export type FileCheckReportRequest = z.infer<typeof FileCheckReportRequest>;
+
+export const WatchImportBatchRequest = Lease.extend({
+  total: z.number().int().nonnegative(),
+  processed: z.number().int().nonnegative(),
+  items: z.array(WatchImportBatchItem),
+});
+export type WatchImportBatchRequest = z.infer<typeof WatchImportBatchRequest>;
 
 /** `worker.artifactUploadUrl(jobId, leaseEpoch)`: a file-storage upload URL for a job's ffmpeg log or support bundle. */
 export const ArtifactUploadUrlRequest = Lease;

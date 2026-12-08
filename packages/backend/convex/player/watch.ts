@@ -1,9 +1,10 @@
-import { RESUME_FROM_FRACTION, WATCHED_FROM_FRACTION, type UnitWatch, type WatchResult } from '@omnarr/contracts';
+import { RESUME_FROM_FRACTION, shouldReplaceOmnarrWatch, WATCHED_FROM_FRACTION, type UnitWatch, type WatchResult } from '@omnarr/contracts';
 import { v } from 'convex/values';
 
 import { internal } from '../_generated/api';
 import type { Doc, Id } from '../_generated/dataModel';
 import { internalMutation, type MutationCtx, type QueryCtx } from '../_generated/server';
+import { findUser } from '../lib/authAccounts';
 import { PAGE_OF_ROWS } from '../lib/limits';
 import { durationSecondsOf, primaryFileOf } from '../library/primary';
 
@@ -57,6 +58,60 @@ export async function setWatched(ctx: MutationCtx, key: WatchKey, watched: boole
   if (!(await primaryFileOf(ctx, key.unitId))) return { error: 'notPlayable' };
   await writeWatchState(ctx, key, await watchStateOf(ctx, key.viewerId, key.unitId), { positionSeconds: 0, watched });
   return { watched, resumeSeconds: null };
+}
+
+export type ImportedWatchEntry = {
+  viewerId: string;
+  unitId: Id<'units'>;
+  positionSeconds: number;
+  watched: boolean;
+  updatedAt: number;
+};
+
+export type ImportedWatchOutcome =
+  | { outcome: 'viewerDeleted' }
+  | { outcome: 'noFile' }
+  | { outcome: 'keptOmnarr' }
+  | { outcome: 'imported'; watched: boolean; hasResume: boolean };
+
+function importedStoredState(positionSeconds: number, watched: boolean, durationSeconds: number | null): Stored {
+  if (pastWatchedMark(positionSeconds, durationSeconds)) return { positionSeconds: 0, watched: true };
+  return { positionSeconds, watched };
+}
+
+export async function applyImportedWatchBatch<T extends ImportedWatchEntry>(
+  ctx: MutationCtx,
+  entries: T[],
+): Promise<{ entry: T; result: ImportedWatchOutcome }[]> {
+  const viewerExists = new Map<string, boolean>();
+  const outcomes: { entry: T; result: ImportedWatchOutcome }[] = [];
+  for (const entry of entries) {
+    let alive = viewerExists.get(entry.viewerId);
+    if (alive === undefined) {
+      alive = (await findUser(ctx, '_id', entry.viewerId)) !== null;
+      viewerExists.set(entry.viewerId, alive);
+    }
+    if (!alive) {
+      outcomes.push({ entry, result: { outcome: 'viewerDeleted' } });
+      continue;
+    }
+    const file = await primaryFileOf(ctx, entry.unitId);
+    if (!file) {
+      outcomes.push({ entry, result: { outcome: 'noFile' } });
+      continue;
+    }
+    const existing = await watchStateOf(ctx, entry.viewerId, entry.unitId);
+    if (!shouldReplaceOmnarrWatch(entry.updatedAt, existing ? existing.updatedAt : null)) {
+      outcomes.push({ entry, result: { outcome: 'keptOmnarr' } });
+      continue;
+    }
+    const stored = importedStoredState(entry.positionSeconds, entry.watched, durationSecondsOf(file));
+    const fields = { ...stored, updatedAt: entry.updatedAt };
+    if (existing) await ctx.db.patch(existing._id, fields);
+    else await ctx.db.insert('watchStates', { viewerId: entry.viewerId, unitId: entry.unitId, ...fields });
+    outcomes.push({ entry, result: { outcome: 'imported', watched: stored.watched, hasResume: stored.positionSeconds > 0 } });
+  }
+  return outcomes;
 }
 
 export const forgetViewer = internalMutation({

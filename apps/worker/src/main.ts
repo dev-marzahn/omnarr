@@ -40,6 +40,7 @@
 //
 // NZBGet is at nzbget:6789 on the internal network; the clients' settings
 // come from `downloadClients` through the reconciler.
+import { existsSync } from 'node:fs';
 import { hostname } from 'node:os';
 
 import { type ClientKind, DEFAULT_DEFINITIONS_URL, DEFAULT_LIMITS, type Limits, limitsFrom } from '@omnarr/contracts';
@@ -50,7 +51,7 @@ import { gluetunReader } from './clients/gluetun.ts';
 import { nzbgetClient } from './clients/nzbget.ts';
 import { qbittorrentClient } from './clients/qbittorrent.ts';
 import { convexBackend } from './convex.ts';
-import { dataLayout } from './fs/layout.ts';
+import { dataLayout, inside, toLocal } from './fs/layout.ts';
 import { downloadSubmitHandler } from './jobs/downloadSubmit.ts';
 import { importHandler } from './jobs/import.ts';
 import { indexerHandler } from './jobs/indexer.ts';
@@ -67,6 +68,7 @@ import { runSetupClients } from './setup/clients.ts';
 import { MOUNTS, runSetup, showSetupPassword } from './setup/setup.ts';
 import { serveStream } from './stream/server.ts';
 import { LogBuffer } from './supportBundle.ts';
+import { watchImportHandler } from './watchImport/handler.ts';
 import { startWorker } from './worker.ts';
 
 if (process.argv[2] === 'setup-clients') process.exit(runSetupClients(process.env, (line) => console.log(line)));
@@ -164,6 +166,11 @@ if (process.env.QBITTORRENT_URL) {
   vpn = new VpnMonitor({ ...(gluetun ? { gluetun } : {}), peerPort, setListenPort: (port, signal) => qbittorrent.setListenPort(port, signal), limits, log });
 }
 const vpnDir = process.env.OMNARR_VPN_DIR || '/vpn';
+const jellyfinConfigDir = process.env.OMNARR_JELLYFIN_CONFIG_DIR || '/jellyfin-config';
+const libraryFileExists = (path: string) => {
+  const local = toLocal(layout, path);
+  return inside(layout.library, local) && existsSync(local);
+};
 const runtime = new ClientRuntimeStore();
 
 /** The engine's outside GET: sites and the definitions server. */
@@ -185,6 +192,7 @@ const worker = startWorker({
     import: importHandler({ layout, probe, backend }),
     prepare: prepareHandler({ layout, probe, run: runChild, backend }),
     rung: rungHandler({ layout, probe, run: runChild, backend }),
+    watchImport: watchImportHandler({ configDir: jellyfinConfigDir, backend, fileExists: libraryFileExists }),
     maintenance: maintenanceHandler({
       layout,
       clients,

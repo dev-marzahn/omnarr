@@ -202,8 +202,8 @@ const DAY = 24 * HOUR;
 
 export const DEFAULT_LIMITS = {
   // A relayed indexer request isn't retried; its failure stays on the search attempt.
-  maxAttempts: { 'download.submit': 5, import: 5, prepare: 2, rung: 2, maintenance: 3, indexer: 1 } satisfies Record<JobClass, number>,
-  concurrency: { 'download.submit': 4, import: 2, prepare: 1, rung: 1, maintenance: 2, indexer: 4 } satisfies Record<JobClass, number>,
+  maxAttempts: { 'download.submit': 5, import: 5, prepare: 2, rung: 2, maintenance: 3, indexer: 1, watchImport: 1 } satisfies Record<JobClass, number>,
+  concurrency: { 'download.submit': 4, import: 2, prepare: 1, rung: 1, maintenance: 2, indexer: 4, watchImport: 1 } satisfies Record<JobClass, number>,
   badReleaseGrabs: 3,
   // A Grab run whose step or replay failed (a mutation out of conflict retries) restarts from that step this many times, then fails.
   runRestarts: 3,

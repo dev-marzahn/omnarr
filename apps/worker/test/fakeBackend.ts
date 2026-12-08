@@ -23,6 +23,7 @@ import {
   type FileCheckPageResponse,
   type FileCheckReportRequest,
   type SupportBundleData,
+  type WatchImportBatchRequest,
 } from '@omnarr/contracts';
 import { ConvexError } from 'convex/values';
 
@@ -234,6 +235,14 @@ export class FakeBackend implements WorkerBackend {
 
   public trackedFilesByRoot: Record<string, CheckedFile[]> = {};
   public fileVerdicts: FileCheckReportRequest['verdicts'] = [];
+
+  public watchImportBatches: WatchImportBatchRequest[] = [];
+
+  public async watchImportBatch(args: WatchImportBatchRequest): Promise<void> {
+    this.record('watchImportBatch', args);
+    this.fenced(args.jobId, args.leaseEpoch);
+    this.watchImportBatches.push(args);
+  }
 
   public async fileCheckPage(args: FileCheckPageRequest): Promise<FileCheckPageResponse> {
     this.record('fileCheckPage', args);

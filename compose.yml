@@ -103,6 +103,7 @@ services:
       - secrets:/run/omnarr/secrets:ro
       - ./vpn:/vpn
       - ./definitions:/definitions:ro
+      - jellyfin-config:/jellyfin-config:ro
     depends_on:
       backend: { condition: service_healthy }
 

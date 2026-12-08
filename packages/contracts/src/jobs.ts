@@ -4,6 +4,7 @@ import { zid } from 'convex-helpers/server/zod4';
 import { z } from 'zod';
 
 import { LibraryKind } from './dto/library.ts';
+import { JellyfinUserSummary } from './dto/watchImport.ts';
 import { FailureCode } from './failures.ts';
 import { IndexerFailure, IndexerPage, IndexerRequest, IndexerTestResult } from './indexer.ts';
 import { ClientKind } from './kinds.ts';
@@ -302,6 +303,36 @@ export const IndexerPageResult = z.union([
   z.object({ ok: z.literal(false), skipped: z.literal('paced') }).strict(),
 ]);
 
+export const WatchImportPayload = z.discriminatedUnion('action', [
+  z.object({ class: z.literal('watchImport'), action: z.literal('inspect') }).strict(),
+  z
+    .object({
+      class: z.literal('watchImport'),
+      action: z.literal('import'),
+      mapping: z.record(z.string(), z.string()),
+    })
+    .strict(),
+]);
+export type WatchImportPayload = z.infer<typeof WatchImportPayload>;
+
+const WatchImportInspectOutcome = z.discriminatedUnion('outcome', [
+  z.object({ outcome: z.literal('noData') }).strict(),
+  z.object({ outcome: z.literal('unreadable'), reason: z.string() }).strict(),
+  z.object({ outcome: z.literal('ready'), lastModifiedAt: z.number(), users: z.array(JellyfinUserSummary) }).strict(),
+]);
+
+const WatchImportRunOutcome = z.discriminatedUnion('outcome', [
+  z.object({ outcome: z.literal('done'), total: z.number().int().nonnegative() }).strict(),
+  z.object({ outcome: z.literal('noData') }).strict(),
+  z.object({ outcome: z.literal('unreadable'), reason: z.string() }).strict(),
+]);
+
+export const WatchImportResult = z.discriminatedUnion('action', [
+  z.object({ class: z.literal('watchImport'), action: z.literal('inspect'), result: WatchImportInspectOutcome }).strict(),
+  z.object({ class: z.literal('watchImport'), action: z.literal('import'), result: WatchImportRunOutcome }).strict(),
+]);
+export type WatchImportResult = z.infer<typeof WatchImportResult>;
+
 export const JobPayload = z.discriminatedUnion('class', [
   DownloadSubmitPayload,
   ImportPayload,
@@ -309,6 +340,7 @@ export const JobPayload = z.discriminatedUnion('class', [
   RungPayload,
   MaintenancePayload,
   IndexerJobPayload,
+  WatchImportPayload,
 ]);
 export type JobPayload = z.infer<typeof JobPayload>;
 
@@ -320,6 +352,7 @@ export const StoredJobPayload = z.discriminatedUnion('class', [
   LegacyPublishPayload,
   StoredMaintenancePayload,
   IndexerJobPayload,
+  WatchImportPayload,
 ]);
 export type StoredJobPayload = z.infer<typeof StoredJobPayload>;
 
@@ -375,6 +408,7 @@ export const JobResult = z.discriminatedUnion('class', [
   RungResult,
   MaintenanceResult,
   z.object({ class: z.literal('indexer'), outcome: IndexerPageResult.optional(), test: z.lazy(() => IndexerTestResult).optional() }).strict(),
+  WatchImportResult,
 ]);
 export type JobResult = z.infer<typeof JobResult>;
 

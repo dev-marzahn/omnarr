@@ -23,6 +23,7 @@ import type * as api_setup from "../api/setup.js";
 import type * as api_system from "../api/system.js";
 import type * as api_units from "../api/units.js";
 import type * as api_viewers from "../api/viewers.js";
+import type * as api_watchImport from "../api/watchImport.js";
 import type * as auth from "../auth.js";
 import type * as authOptions from "../authOptions.js";
 import type * as crons from "../crons.js";
@@ -172,6 +173,9 @@ import type * as sites_siteInput from "../sites/siteInput.js";
 import type * as stream_sign from "../stream/sign.js";
 import type * as updates from "../updates.js";
 import type * as viewers_accounts from "../viewers/accounts.js";
+import type * as watchImport_apply from "../watchImport/apply.js";
+import type * as watchImport_state from "../watchImport/state.js";
+import type * as watchImport_store from "../watchImport/store.js";
 
 import type {
   ApiFromModules,
@@ -195,6 +199,7 @@ declare const fullApi: ApiFromModules<{
   "api/system": typeof api_system;
   "api/units": typeof api_units;
   "api/viewers": typeof api_viewers;
+  "api/watchImport": typeof api_watchImport;
   auth: typeof auth;
   authOptions: typeof authOptions;
   crons: typeof crons;
@@ -344,6 +349,9 @@ declare const fullApi: ApiFromModules<{
   "stream/sign": typeof stream_sign;
   updates: typeof updates;
   "viewers/accounts": typeof viewers_accounts;
+  "watchImport/apply": typeof watchImport_apply;
+  "watchImport/state": typeof watchImport_state;
+  "watchImport/store": typeof watchImport_store;
 }>;
 
 /**
