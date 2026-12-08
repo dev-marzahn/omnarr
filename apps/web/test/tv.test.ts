@@ -45,16 +45,20 @@ describe('TV detection', () => {
     expect(layoutForRoute(undefined, true)).toBeUndefined();
   });
 
-  test('applies TV root document attributes only on watch routes, never on admin routes', () => {
+  test('applies TV root document attributes on watch and /tv routes, never on admin routes', () => {
     expect(isTvDocumentActive(true, '/watch')).toBe(true);
     expect(isTvDocumentActive(true, '/watch/library')).toBe(true);
     expect(isTvDocumentActive(true, '/watch/play/u1')).toBe(true);
+    expect(isTvDocumentActive(true, '/tv/code')).toBe(true);
+    expect(isTvDocumentActive(true, '/tv/who')).toBe(true);
+    expect(isTvDocumentActive(true, '/tv/pin')).toBe(true);
     expect(isTvDocumentActive(true, '/library')).toBe(false);
     expect(isTvDocumentActive(true, '/settings/viewers')).toBe(false);
     expect(isTvDocumentActive(false, '/watch')).toBe(false);
+    expect(isTvDocumentActive(false, '/tv/code')).toBe(false);
   });
 
-  test('exposes only implemented TV menu destinations (no dead /tv/* routes)', () => {
-    expect(TV_MENU_IDS).toEqual(['home', 'library', 'languages', 'signOut']);
+  test('exposes all six TV menu destinations', () => {
+    expect(TV_MENU_IDS).toEqual(['home', 'library', 'languages', 'pin', 'switchViewer', 'signOut']);
   });
 });

@@ -1,11 +1,11 @@
 import type { AuthClient } from './authClient';
-import { isPlayerPath } from './shells';
+import { isPlayerPath, isTvPath } from './shells';
 
 export const TV_UA_TOKEN = 'OmnarrTV/';
 export const TV_QUERY_KEY = 'tv';
 export const TV_STORAGE_KEY = 'omnarr:tv-mode';
 
-export const TV_MENU_IDS = ['home', 'library', 'languages', 'signOut'] as const;
+export const TV_MENU_IDS = ['home', 'library', 'languages', 'pin', 'switchViewer', 'signOut'] as const;
 export type TvMenuId = (typeof TV_MENU_IDS)[number];
 
 export type TvQueryValue = string | null | undefined | (string | null | undefined)[];
@@ -34,7 +34,7 @@ export function isTvMode(userAgent: string, query: TvQueryInput, stored = false)
   return override !== undefined ? override : stored;
 }
 
-export const isTvDocumentActive = (tv: boolean, path: string): boolean => tv && isPlayerPath(path);
+export const isTvDocumentActive = (tv: boolean, path: string): boolean => tv && (isPlayerPath(path) || isTvPath(path));
 
 export function sessionUserDisplayName(user: Pick<SessionUser, 'name' | 'username'> | null | undefined, fallback = 'Viewer'): string {
   return user?.username || user?.name || fallback;

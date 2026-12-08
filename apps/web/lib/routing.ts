@@ -1,15 +1,26 @@
 import type { Role, SetupState } from '@omnarr/contracts';
 
 import { FRAME_PATH, SETUP_ORDER } from './firstRun';
-import { ADMIN_HOME, isLinkPath, isPlayerPath, isSetupPath, isTvsPath, PLAYER_HOME, SIGN_IN_PATH } from './shells';
+import { ADMIN_HOME, isLinkPath, isPlayerPath, isSetupPath, isTvPath, isTvsPath, PLAYER_HOME, SIGN_IN_PATH } from './shells';
+import { TV_CODE_PATH } from './tvLaunch';
 
-export function routeFor(state: SetupState, role: Role | null, path: string, fullPath: string): string | undefined {
+export type RouteOptions = {
+  tv?: boolean;
+  hasDeviceToken?: boolean;
+};
+
+export function routeFor(state: SetupState, role: Role | null, path: string, fullPath: string, options?: RouteOptions): string | undefined {
   if (!state.adminExists) return path === FRAME_PATH.account ? undefined : FRAME_PATH.account;
   if (!role) {
+    if (options?.tv) {
+      if (isTvPath(path)) return undefined;
+      if (options.hasDeviceToken && isPlayerPath(path)) return undefined;
+      return TV_CODE_PATH;
+    }
     if (path === SIGN_IN_PATH) return undefined;
     return isLinkPath(path) ? `${SIGN_IN_PATH}?next=${encodeURIComponent(fullPath)}` : SIGN_IN_PATH;
   }
-  if (role === 'viewer') return isPlayerPath(path) || isLinkPath(path) || isTvsPath(path) ? undefined : PLAYER_HOME;
+  if (role === 'viewer') return isPlayerPath(path) || isLinkPath(path) || isTvsPath(path) || isTvPath(path) ? undefined : PLAYER_HOME;
   const step = state.step ?? 'done';
   if (step === 'done') return isSetupPath(path) || path === SIGN_IN_PATH ? ADMIN_HOME : undefined;
   const asked = SETUP_ORDER.findIndex((candidate) => FRAME_PATH[candidate] === path);

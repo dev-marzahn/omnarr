@@ -36,9 +36,10 @@ describe('routeFor', () => {
       expect(routeFor(state, 'admin', path, path)).toBeUndefined();
   });
 
-  test('a Viewer: the Player, /link and /account/tvs only; sign-in, setup and every admin page send them to it', () => {
+  test('a Viewer: the Player, /link, /account/tvs and /tv/* only; sign-in, setup and every admin page send them to it', () => {
     const state = { adminExists: true } as const;
-    for (const path of ['/watch', '/watch/u1', '/watch/works/w1', '/link', '/account/tvs']) expect(routeFor(state, 'viewer', path, path)).toBeUndefined();
+    for (const path of ['/watch', '/watch/u1', '/watch/works/w1', '/link', '/account/tvs', '/tv/code', '/tv/who', '/tv/pin'])
+      expect(routeFor(state, 'viewer', path, path)).toBeUndefined();
     for (const path of [
       '/',
       '/login',
@@ -52,6 +53,17 @@ describe('routeFor', () => {
       '/watchlist',
     ])
       expect(routeFor(state, 'viewer', path, path)).toBe('/watch');
+  });
+
+  test('TV mode still enforces Viewer role guard on admin paths and sends unsigned TVs to /tv/code', () => {
+    const state = { adminExists: true, step: 'done' } as const;
+    expect(routeFor(state, 'viewer', '/library', '/library?tv=1', { tv: true })).toBe('/watch');
+    expect(routeFor(state, 'viewer', '/settings/viewers', '/settings/viewers?tv=1', { tv: true })).toBe('/watch');
+    expect(routeFor(state, 'viewer', '/watch', '/watch?tv=1', { tv: true })).toBeUndefined();
+    expect(routeFor(state, null, '/library', '/library', { tv: true, hasDeviceToken: false })).toBe('/tv/code');
+    expect(routeFor(state, null, '/watch', '/watch', { tv: true, hasDeviceToken: false })).toBe('/tv/code');
+    expect(routeFor(state, null, '/watch', '/watch', { tv: true, hasDeviceToken: true })).toBeUndefined();
+    expect(routeFor(state, null, '/tv/who', '/tv/who', { tv: true, hasDeviceToken: true })).toBeUndefined();
   });
 });
 

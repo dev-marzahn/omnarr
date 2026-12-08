@@ -2,12 +2,17 @@
 import type { FocusZone } from '~/lib/focus';
 import { PLAYER_HOME } from '~/lib/shells';
 import { sessionUserDisplayName, type TvMenuId } from '~/lib/tv';
+import { TV_CODE_PATH, TV_PIN_PATH, TV_WHO_PATH } from '~/lib/tvSignIn';
 import { VIEWER_LIBRARY } from '~/lib/viewerRoutes';
 
 const route = useRoute();
 const { $auth } = useNuxtApp();
 const session = $auth.useSession();
 const menu = useTvMenu();
+const deviceStore = useDeviceStore();
+const { token: deviceToken } = useDeviceToken();
+const { data: deviceViewers } = useDeviceViewers();
+const { signOutCurrent } = useDeviceActions();
 
 const name = computed(() => sessionUserDisplayName(session.value.data?.user));
 const initial = computed(() => name.value.slice(0, 1).toUpperCase());
@@ -53,6 +58,26 @@ const menuItems: readonly MenuEntry[] = [
     },
   },
   {
+    id: 'pin',
+    label: 'TV PIN',
+    icon: 'i-lucide-lock',
+    section: 'viewer',
+    action: () => {
+      menu.closeMenu();
+      void navigateTo(`${TV_PIN_PATH}?mode=manage&returnTo=${encodeURIComponent(route.fullPath)}`);
+    },
+  },
+  {
+    id: 'switchViewer',
+    label: 'Switch Viewer',
+    icon: 'i-lucide-users',
+    section: 'viewer',
+    action: () => {
+      menu.closeMenu();
+      void navigateTo(`${TV_WHO_PATH}?returnTo=${encodeURIComponent(route.fullPath)}`);
+    },
+  },
+  {
     id: 'signOut',
     label: 'Sign out of this TV',
     icon: 'i-lucide-log-out',
@@ -64,13 +89,19 @@ const menuItems: readonly MenuEntry[] = [
 ];
 
 const navItems = menuItems.filter((item) => item.section === 'nav');
-const viewerItems = menuItems.filter((item) => item.section === 'viewer');
+const viewerItems = computed(() =>
+  menuItems.filter((item) => {
+    if (item.section !== 'viewer') return false;
+    if ((item.id === 'pin' || item.id === 'switchViewer') && !deviceToken.value) return false;
+    return true;
+  }),
+);
 
 const menuZones = computed<FocusZone[]>(() => [
   {
     id: 'menu',
     orientation: 'vertical',
-    items: menuItems.map((item) => ({ id: item.id })),
+    items: [...navItems, ...viewerItems.value].map((item) => ({ id: item.id })),
   },
 ]);
 
@@ -85,6 +116,13 @@ const confirmZones = computed<FocusZone[]>(() => [
 async function performSignOut() {
   confirmSignOut.value = false;
   menu.open.value = false;
+  if (deviceStore.getToken()) {
+    const currentId = session.value.data?.user?.id;
+    const remaining = (deviceViewers.value ?? []).filter((viewer) => viewer.id !== currentId);
+    await signOutCurrent();
+    await navigateTo(remaining.length > 0 ? `${TV_WHO_PATH}?focus=first` : TV_CODE_PATH, { replace: true });
+    return;
+  }
   await $auth.signOut();
   await navigateTo('/login');
 }
