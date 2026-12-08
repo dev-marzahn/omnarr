@@ -8,8 +8,6 @@
 import { api } from '@omnarr/backend/api';
 
 import { itemCrumbs } from '~/lib/breadcrumbs';
-import { copyText } from '~/lib/browser';
-import { jellyfinItemUrl } from '~/lib/jellyfin';
 import { routeId } from '~/lib/routeId';
 
 const route = useRoute();
@@ -38,17 +36,11 @@ const kicker = computed(() => {
   return `S${pad(t.tmdbSeason)}E${pad(t.tmdbEpisode)}${t.tmdbSeason === 0 ? ' · Specials' : ''}`;
 });
 
-// "Open in Jellyfin" and the address the Android app needs.
-const jellyfinAddress = useJellyfinAddress();
 const searchNow = useMutation(api.api.units.searchNow);
 const setMonitored = useMutation(api.api.units.setMonitored);
 const searchAndPick = useSearchAndPick();
 const fail = (title: string) => toast.add({ title, description: 'Try again.', color: 'error', icon: 'i-lucide-triangle-alert' });
-const actions = computed(() =>
-  data.value?.jellyfinItemPath
-    ? [{ label: 'Open in Jellyfin', icon: 'i-lucide-external-link', to: jellyfinItemUrl(jellyfinAddress.value, data.value.jellyfinItemPath), target: '_blank' }]
-    : [],
-);
+const actions = computed(() => []);
 const menu = computed(() => {
   const t = data.value;
   if (!t) return [];
@@ -56,7 +48,6 @@ const menu = computed(() => {
     ...(t.state === 'wanted' || t.state === 'failed'
       ? [{ label: 'Search now', icon: 'i-lucide-search', onSelect: () => searchNow({ unitIds: [t.unitId] }).catch(() => fail("The search couldn't start")) }]
       : []),
-    // Beside the automatic Search now: a search that doesn't grab, opened on Candidates.
     { label: 'Search and pick', icon: 'i-lucide-list-checks', onSelect: () => searchAndPick({ unitId: t.unitId, workId: t.workId, workKind: t.workKind }) },
     {
       label: t.monitored ? 'Stop monitoring' : 'Monitor',
@@ -64,19 +55,6 @@ const menu = computed(() => {
       onSelect: () =>
         setMonitored({ target: { kind: 'units', unitIds: [t.unitId] }, monitored: !t.monitored }).catch(() => fail("Monitoring couldn't be changed")),
     },
-    ...(t.jellyfinItemPath
-      ? [
-          {
-            label: `Jellyfin app address: ${jellyfinAddress.value}`,
-            icon: 'i-lucide-copy',
-            onSelect: () =>
-              copyText(jellyfinAddress.value).then(
-                () => toast.add({ title: 'Address copied', color: 'success' }),
-                () => toast.add({ title: "The address couldn't be copied", color: 'error' }),
-              ),
-          },
-        ]
-      : []),
   ];
 });
 </script>

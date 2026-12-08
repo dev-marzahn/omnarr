@@ -14,20 +14,7 @@ import { join } from 'node:path';
 import { makeFunctionReference } from 'convex/server';
 import { afterAll, beforeAll, expect, test } from 'vite-plus/test';
 
-import {
-  after,
-  compose,
-  dataFiles,
-  dataFolders,
-  down,
-  jellyfinSeriesItems,
-  rows,
-  runInternal,
-  setUpJellyfinThroughProduct,
-  up,
-  waitFor,
-  type Deployment,
-} from './stack.ts';
+import { after, compose, connectWorker, dataFiles, dataFolders, down, rows, runInternal, up, waitFor, type Deployment } from './stack.ts';
 
 // The backend's generated API isn't a dependency of this package, so calls go by name.
 // oxlint-disable-next-line typescript/no-explicit-any
@@ -71,7 +58,7 @@ afterAll(() => {
 });
 
 test('a Sonarr library is scanned, matched to TMDB and tracked where it is; files Jellyfin would misread move to library naming', async () => {
-  await setUpJellyfinThroughProduct(d);
+  await connectWorker(d);
   for (const folder of [`${FOLDER}/Season 1`, `${ROOT}/${ANIME.folder}`, `${ROOT}/${CLIP.folder}`])
     compose(['exec', '-T', 'worker', 'mkdir', '-p', folder], ['test', 'worker']);
   for (const episode of EPISODES) compose(['cp', episode.source, `worker:${FOLDER}/${episode.relPath}`], ['test', 'worker']);
@@ -131,20 +118,18 @@ test('a Sonarr library is scanned, matched to TMDB and tracked where it is; file
   expect(oldShow).toMatchObject({ folder: 'Old Show (2015)', monitorNewUnits: false, releaseProfileId: library.defaultReleaseProfileId });
   expect(works.find((w) => w.title === 'Star Lantern')).toMatchObject({ folder: ANIME.workFolder });
 
-  // Jellyfin lists every file, and the Units show whether they fit; no Unit is monitored.
-  // waitFor retries a probe that throws, so a failed Publication ends the wait as a value.
-  const published = await waitFor(
-    'every Publication to be visible or one to fail',
+  await waitFor(
+    'every moveLibraryFile job to finish',
     async () => {
-      const publications = rows<{ state: string }>(d.env, 'publications');
-      if (publications.some((p) => p.state === 'failed')) return 'failed';
-      return publications.length === 26 && publications.every((p) => p.state === 'visible') ? 'visible' : undefined;
+      const moves = rows<{ status: string; idempotencyKey: string }>(d.env, 'jobs').filter((j) => j.idempotencyKey.startsWith('moveLibraryFile:'));
+      if (moves.some((j) => j.status === 'failed')) throw new Error('moveLibraryFile failed');
+      return moves.length === 2 && moves.every((j) => j.status === 'done') ? true : undefined;
     },
-    300_000,
+    120_000,
     1_000,
   );
   const openIssues = () => rows<{ state: string; detail?: string }>(d.env, 'issues').filter((i) => i.state === 'open');
-  expect(published === 'visible' ? [] : openIssues().map((i) => i.detail)).toEqual([]);
+  expect(openIssues()).toEqual([]);
 
   // The Sonarr files stay where they are; the anime file and the clip were moved to library naming.
   const files = rows<{ _id: string; path: string; origin: string; role: string; keepsName?: boolean; sidecars?: { path: string; language?: string }[] }>(
@@ -172,27 +157,14 @@ test('a Sonarr library is scanned, matched to TMDB and tracked where it is; file
   expect(clip.sidecars).toEqual([{ path: subtitle, language: 'en', forced: false, sdh: false, format: 'srt' }]);
   expect(dataFiles(FOLDER)).toEqual([...before, clip.path, subtitle].map((p) => p.replace(`${FOLDER}/`, '')).sort());
 
-  // Jellyfin's own reading: each file's season and episode are its Unit's, under its Work folder's series.
-  const units = rows<{ _id: string; workId: string; tmdbSeason?: number; tmdbEpisode?: number }>(d.env, 'units');
+  const units = rows<{ _id: string; workId: string; derivedState: string; firstPlayableAt?: number }>(d.env, 'units');
   const links = rows<{ fileId: string; unitId: string }>(d.env, 'fileUnits');
-  const { series, episodes } = await jellyfinSeriesItems(d);
   for (const file of files) {
     const unit = units.find((u) => u._id === links.find((l) => l.fileId === file._id)!.unitId)!;
-    const work = works.find((w) => w._id === unit.workId)!;
-    const item = episodes.find((e) => e.Path === file.path);
-    expect(item, file.path).toBeDefined();
-    expect([item!.ParentIndexNumber, item!.IndexNumber], file.path).toEqual([unit.tmdbSeason, unit.tmdbEpisode]);
-    expect(item!.SeriesId, file.path).toBe(series.find((s) => s.Path === `${ROOT}/${work.folder}`)!.Id);
+    expect(['ready', 'notInTargetFormat']).toContain(unit.derivedState);
+    expect(unit.firstPlayableAt).toBeTypeOf('number');
   }
   expect(openIssues()).toEqual([]);
-
-  // Jellyfin plays the clip with its subtitle: an external stream at the sidecar's path.
-  const [server] = rows<{ apiKey?: string }>(d.env, 'jellyfinServer');
-  const clipItem = episodes.find((e) => e.Path === clip.path)!;
-  const withStreams = (await (
-    await fetch(`${d.jellyfinUrl}/Items?Ids=${clipItem.Id}&Fields=MediaStreams`, { headers: { authorization: `MediaBrowser Token="${server?.apiKey}"` } })
-  ).json()) as { Items: { MediaStreams?: { Type: string; IsExternal?: boolean; Path?: string }[] }[] };
-  expect(withStreams.Items[0]!.MediaStreams?.filter((s) => s.Type === 'Subtitle').map((s) => [s.IsExternal, s.Path])).toEqual([[true, subtitle]]);
 
   const detail = await query('api/library:detail', { workId: oldShow._id });
   expect(detail.units.filter((u: Any) => u.monitored)).toEqual([]);

@@ -52,18 +52,7 @@ describe('deriveUnitState: one test per rule', () => {
     expect(deriveUnitState(unit({ hasPendingRendition: true, versions: [visibleNotFitting] }))).toBe('preparing');
   });
 
-  test('6: a staged version with a pending Publication is "preparing", between the swap and the publish', () => {
-    const staged = { kind: 'staged', fits: true, visible: false, pendingPublication: true } as const;
-    expect(deriveUnitState(unit({ versions: [visibleNotFitting, staged] }))).toBe('preparing');
-    expect(deriveUnitState(unit({ versions: [staged] }))).toBe('preparing');
-  });
-
-  test('6: a pending Publication of a version that is not staged is not "preparing"', () => {
-    expect(deriveUnitState(unit({ versions: [{ kind: 'primary', fits: true, visible: false, pendingPublication: true }] }))).toBe('wanted');
-    expect(deriveUnitState(unit({ versions: [visibleNotFitting, { kind: 'staged', fits: true, visible: false }] }))).toBe('notInTargetFormat');
-  });
-
-  test('7: a fitting primary version with a visible Publication is "ready"', () => {
+  test('7: a fitting primary version in place and probed is "ready"', () => {
     expect(deriveUnitState(unit({ versions: [visibleFitting] }))).toBe('ready');
   });
 
@@ -175,10 +164,10 @@ describe('TRANSITIONS: SearchAttempt, Grab and Download', () => {
     expect(canTransition('searchAttempt', 'picked', 'offered')).toBe(false);
   });
 
-  test('a Grab follows submitting → downloading → importing → publishing → done, and any non-final state can fail or be cancelled', () => {
+  test('a Grab follows submitting → downloading → importing → done, and in-flight publishing → done; any non-final state can fail or be cancelled', () => {
     expect(canTransition('grab', 'submitting', 'downloading')).toBe(true);
     expect(canTransition('grab', 'downloading', 'importing')).toBe(true);
-    expect(canTransition('grab', 'importing', 'publishing')).toBe(true);
+    expect(canTransition('grab', 'importing', 'done')).toBe(true);
     expect(canTransition('grab', 'publishing', 'done')).toBe(true);
     expect(canTransition('grab', 'submitting', 'importing')).toBe(false);
     for (const from of ['submitting', 'downloading', 'importing', 'publishing'] as const) {
@@ -196,7 +185,7 @@ describe('TRANSITIONS: SearchAttempt, Grab and Download', () => {
   });
 });
 
-describe('TRANSITIONS: ImportJob, Rendition and Publication', () => {
+describe('TRANSITIONS: ImportJob and Rendition', () => {
   test('an ImportJob moves from pending to recorded, failed or cancelled, and never back', () => {
     for (const to of ['recorded', 'failed', 'cancelled'] as const) expect(canTransition('importJob', 'pending', to)).toBe(true);
     expect(canTransition('importJob', 'recorded', 'pending')).toBe(false);
@@ -206,14 +195,5 @@ describe('TRANSITIONS: ImportJob, Rendition and Publication', () => {
   test('a Rendition moves from pending to done, failed or cancelled, and never back', () => {
     for (const to of ['done', 'failed', 'cancelled'] as const) expect(canTransition('rendition', 'pending', to)).toBe(true);
     expect(canTransition('rendition', 'done', 'cancelled')).toBe(false);
-  });
-
-  test('a Publication moves from pending to visible or failed, and back to pending only for a re-publish', () => {
-    for (const to of ['visible', 'failed'] as const) expect(canTransition('publication', 'pending', to)).toBe(true);
-    // A rename or replacement re-publishes.
-    expect(canTransition('publication', 'visible', 'pending')).toBe(true);
-    // So does the move of a file Jellyfin misread.
-    expect(canTransition('publication', 'failed', 'pending')).toBe(true);
-    expect(canTransition('publication', 'failed', 'visible')).toBe(false);
   });
 });

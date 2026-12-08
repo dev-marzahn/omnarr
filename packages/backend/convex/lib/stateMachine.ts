@@ -14,7 +14,6 @@ const TABLE = {
   download: 'downloads',
   importJob: 'importJobs',
   rendition: 'renditions',
-  publication: 'publications',
 } as const satisfies Record<StateEntity, TableNames>;
 
 type IdOf<E extends StateEntity> = Id<(typeof TABLE)[E]>;
@@ -22,7 +21,7 @@ type IdOf<E extends StateEntity> = Id<(typeof TABLE)[E]>;
 /** What the timeline says about the move. Platform-written text only. */
 export type TransitionEvent = { kind: EventKind; message: string; failureCode?: FailureCode; detail?: string };
 
-const STAGE = { searchAttempt: 'search', grab: 'grab', download: 'download', importJob: 'import', rendition: 'prepare', publication: 'publish' } as const;
+const STAGE = { searchAttempt: 'search', grab: 'grab', download: 'download', importJob: 'import', rendition: 'prepare' } as const;
 
 export async function unitsOfGrab(ctx: MutationCtx, grabId: Id<'grabs'>): Promise<Id<'units'>[]> {
   const rows = await ctx.db
@@ -47,24 +46,15 @@ export async function transition<E extends StateEntity>(ctx: MutationCtx, entity
   if (entity === 'searchAttempt') {
     unitIds = row.unitIds as Id<'units'>[];
     for (const unitId of unitIds) await appendEvent(ctx, { unitId, stage, ...text, data });
-  } else if (entity === 'rendition' || (entity === 'publication' && !(await runOf(ctx, row)))) {
-    // Outside a run: preparation, and a publication its result enqueued.
-    unitIds = entity === 'publication' ? [row.unitId as Id<'units'>] : await unitsOfRendition(ctx, row);
+  } else if (entity === 'rendition') {
+    unitIds = await unitsOfRendition(ctx, row);
     for (const unitId of unitIds) await appendEvent(ctx, { unitId, stage, ...text, data });
   } else {
-    const grabId = entity === 'grab' ? (id as Id<'grabs'>) : ((row.grabId as Id<'grabs'> | undefined) ?? (await runOf(ctx, row))!);
+    const grabId = entity === 'grab' ? (id as Id<'grabs'>) : (row.grabId as Id<'grabs'>);
     await appendEvent(ctx, { grabId, stage, ...text, data });
     unitIds = await unitsOfGrab(ctx, grabId);
   }
   await recomputeUnits(ctx, unitIds);
-}
-
-/** The Grab whose run enqueued a Publication's job, if a run did. */
-async function runOf(ctx: MutationCtx, row: Record<string, unknown>): Promise<Id<'grabs'> | undefined> {
-  if (row.grabId) return row.grabId as Id<'grabs'>;
-  if (!row.jobId) return undefined;
-  const job = await ctx.db.get(row.jobId as Id<'jobs'>);
-  return job?.grabId;
 }
 
 async function unitsOfRendition(ctx: MutationCtx, row: Record<string, unknown>): Promise<Id<'units'>[]> {

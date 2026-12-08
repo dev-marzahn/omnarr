@@ -202,8 +202,8 @@ const DAY = 24 * HOUR;
 
 export const DEFAULT_LIMITS = {
   // A relayed indexer request isn't retried; its failure stays on the search attempt.
-  maxAttempts: { 'download.submit': 5, import: 5, publish: 5, prepare: 2, rung: 2, maintenance: 3, indexer: 1 } satisfies Record<JobClass, number>,
-  concurrency: { 'download.submit': 4, import: 2, prepare: 1, rung: 1, publish: 2, maintenance: 2, indexer: 4 } satisfies Record<JobClass, number>,
+  maxAttempts: { 'download.submit': 5, import: 5, prepare: 2, rung: 2, maintenance: 3, indexer: 1, watchImport: 1 } satisfies Record<JobClass, number>,
+  concurrency: { 'download.submit': 4, import: 2, prepare: 1, rung: 1, maintenance: 2, indexer: 4, watchImport: 1 } satisfies Record<JobClass, number>,
   badReleaseGrabs: 3,
   // A Grab run whose step or replay failed (a mutation out of conflict retries) restarts from that step this many times, then fails.
   runRestarts: 3,
@@ -224,13 +224,6 @@ export const DEFAULT_LIMITS = {
   jobRetentionMs: 30 * DAY,
   backoffBaseMs: 30 * SECOND,
   backoffCapMs: 30 * MINUTE,
-  // Jellyfin: a publish waiting for setup, the wait for a file to be listed, the setup's reachable step, and the plays poll.
-  jellyfinSetupRetryMs: 30 * MINUTE,
-  publishWaitMs: 120 * SECOND,
-  publishPollMs: 2 * SECOND,
-  jellyfinReachableMs: 3 * MINUTE,
-  playbackPollMs: 30 * SECOND,
-  playbackReportTtlMs: 90 * DAY,
   // Downloads: fetching releases, the VPN, seeding and the client's items.
   releaseFetchTimeoutMs: 30 * SECOND,
   nzbMaxBytes: 64 * 1024 * 1024,
@@ -304,8 +297,6 @@ export const TEST_LIMIT_KEYS = [
   'leaseMs',
   'heartbeatMs',
   'handshakeRetryMs',
-  'jellyfinReachableMs',
-  'playbackPollMs',
   'backoffBaseMs',
   'setupLockMs',
   'nyaaIntervalMs',
@@ -340,23 +331,11 @@ export function limitsFrom(raw: string | undefined): Limits {
   return { ...DEFAULT_LIMITS, ...(parsed as Partial<Record<TestLimitKey, number>>) };
 }
 
-/** Why Jellyfin can't be used, in a `jellyfinSetupNeeded` failure's `data.reason`. */
-export const JellyfinSetupReason = z.enum(['setupFailed', 'credentialsNeeded', 'keyRejected', 'libraryMissing']);
-export type JellyfinSetupReason = z.infer<typeof JellyfinSetupReason>;
+export type RetryPolicy = 'backoff' | 'diskWait' | 'vpnWait' | 'terminal';
 
-export type RetryPolicy = 'backoff' | 'diskWait' | 'vpnWait' | 'jellyfinSetupWait' | 'terminal';
-
-/**
- * What a failed job attempt does next: transient and preparation
- * codes back off and count an attempt, `diskFull` and `vpnDown` wait without
- * counting one, a `publish` job waits for Jellyfin's setup without counting
- * one, and every other code fails the job.
- */
-export function retryPolicy(code: FailureCode, jobClass?: JobClass): RetryPolicy {
+export function retryPolicy(code: FailureCode): RetryPolicy {
   if (code === 'diskFull') return 'diskWait';
   if (code === 'vpnDown') return 'vpnWait';
-  // Before the rule that a system code is terminal.
-  if (code === 'jellyfinSetupNeeded' && jobClass === 'publish') return 'jellyfinSetupWait';
   const cls = FAILURE_CLASS[code];
   return cls === 'transient' || cls === 'preparation' ? 'backoff' : 'terminal';
 }

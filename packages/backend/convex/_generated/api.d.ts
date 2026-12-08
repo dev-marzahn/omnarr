@@ -11,7 +11,6 @@
 import type * as api_downloadClients from "../api/downloadClients.js";
 import type * as api_indexers from "../api/indexers.js";
 import type * as api_issues from "../api/issues.js";
-import type * as api_jellyfin from "../api/jellyfin.js";
 import type * as api_library from "../api/library.js";
 import type * as api_metadata from "../api/metadata.js";
 import type * as api_playback from "../api/playback.js";
@@ -24,6 +23,7 @@ import type * as api_setup from "../api/setup.js";
 import type * as api_system from "../api/system.js";
 import type * as api_units from "../api/units.js";
 import type * as api_viewers from "../api/viewers.js";
+import type * as api_watchImport from "../api/watchImport.js";
 import type * as auth from "../auth.js";
 import type * as authOptions from "../authOptions.js";
 import type * as crons from "../crons.js";
@@ -58,14 +58,10 @@ import type * as indexers_torznab from "../indexers/torznab.js";
 import type * as indexers_usage from "../indexers/usage.js";
 import type * as issues_fixes from "../issues/fixes.js";
 import type * as issues_rows from "../issues/rows.js";
-import type * as jellyfin_links from "../jellyfin/links.js";
-import type * as jellyfin_playback from "../jellyfin/playback.js";
-import type * as jellyfin_setup from "../jellyfin/setup.js";
 import type * as jobs_artifacts from "../jobs/artifacts.js";
 import type * as jobs_clients from "../jobs/clients.js";
 import type * as jobs_downloads from "../jobs/downloads.js";
 import type * as jobs_imports from "../jobs/imports.js";
-import type * as jobs_passwordPushes from "../jobs/passwordPushes.js";
 import type * as jobs_queue from "../jobs/queue.js";
 import type * as jobs_results from "../jobs/results.js";
 import type * as jobs_worker from "../jobs/worker.js";
@@ -119,6 +115,15 @@ import type * as migrations_0006_scene_mapping_seasons_and_filters from "../migr
 import type * as migrations_0007_work_alias_part_season from "../migrations/0007_work_alias_part_season.js";
 import type * as migrations_0008_unit_first_playable from "../migrations/0008_unit_first_playable.js";
 import type * as migrations_0009_platform_devices from "../migrations/0009_platform_devices.js";
+import type * as migrations_0010_clear_publications from "../migrations/0010_clear_publications.js";
+import type * as migrations_0011_clear_work_jellyfin_ref from "../migrations/0011_clear_work_jellyfin_ref.js";
+import type * as migrations_0012_cancel_publish_jobs from "../migrations/0012_cancel_publish_jobs.js";
+import type * as migrations_0013_resolve_jellyfin_publish_issues from "../migrations/0013_resolve_jellyfin_publish_issues.js";
+import type * as migrations_0014_recompute_unit_playable_state from "../migrations/0014_recompute_unit_playable_state.js";
+import type * as migrations_0015_clear_jellyfin_server from "../migrations/0015_clear_jellyfin_server.js";
+import type * as migrations_0016_clear_playback_reports from "../migrations/0016_clear_playback_reports.js";
+import type * as migrations_0017_cancel_jellyfin_jobs from "../migrations/0017_cancel_jellyfin_jobs.js";
+import type * as migrations_0018_resolve_jellyfin_issues from "../migrations/0018_resolve_jellyfin_issues.js";
 import type * as migrations__generated from "../migrations/_generated.js";
 import type * as pipeline_backfill from "../pipeline/backfill.js";
 import type * as pipeline_blocklist from "../pipeline/blocklist.js";
@@ -168,6 +173,9 @@ import type * as sites_siteInput from "../sites/siteInput.js";
 import type * as stream_sign from "../stream/sign.js";
 import type * as updates from "../updates.js";
 import type * as viewers_accounts from "../viewers/accounts.js";
+import type * as watchImport_apply from "../watchImport/apply.js";
+import type * as watchImport_state from "../watchImport/state.js";
+import type * as watchImport_store from "../watchImport/store.js";
 
 import type {
   ApiFromModules,
@@ -179,7 +187,6 @@ declare const fullApi: ApiFromModules<{
   "api/downloadClients": typeof api_downloadClients;
   "api/indexers": typeof api_indexers;
   "api/issues": typeof api_issues;
-  "api/jellyfin": typeof api_jellyfin;
   "api/library": typeof api_library;
   "api/metadata": typeof api_metadata;
   "api/playback": typeof api_playback;
@@ -192,6 +199,7 @@ declare const fullApi: ApiFromModules<{
   "api/system": typeof api_system;
   "api/units": typeof api_units;
   "api/viewers": typeof api_viewers;
+  "api/watchImport": typeof api_watchImport;
   auth: typeof auth;
   authOptions: typeof authOptions;
   crons: typeof crons;
@@ -226,14 +234,10 @@ declare const fullApi: ApiFromModules<{
   "indexers/usage": typeof indexers_usage;
   "issues/fixes": typeof issues_fixes;
   "issues/rows": typeof issues_rows;
-  "jellyfin/links": typeof jellyfin_links;
-  "jellyfin/playback": typeof jellyfin_playback;
-  "jellyfin/setup": typeof jellyfin_setup;
   "jobs/artifacts": typeof jobs_artifacts;
   "jobs/clients": typeof jobs_clients;
   "jobs/downloads": typeof jobs_downloads;
   "jobs/imports": typeof jobs_imports;
-  "jobs/passwordPushes": typeof jobs_passwordPushes;
   "jobs/queue": typeof jobs_queue;
   "jobs/results": typeof jobs_results;
   "jobs/worker": typeof jobs_worker;
@@ -287,6 +291,15 @@ declare const fullApi: ApiFromModules<{
   "migrations/0007_work_alias_part_season": typeof migrations_0007_work_alias_part_season;
   "migrations/0008_unit_first_playable": typeof migrations_0008_unit_first_playable;
   "migrations/0009_platform_devices": typeof migrations_0009_platform_devices;
+  "migrations/0010_clear_publications": typeof migrations_0010_clear_publications;
+  "migrations/0011_clear_work_jellyfin_ref": typeof migrations_0011_clear_work_jellyfin_ref;
+  "migrations/0012_cancel_publish_jobs": typeof migrations_0012_cancel_publish_jobs;
+  "migrations/0013_resolve_jellyfin_publish_issues": typeof migrations_0013_resolve_jellyfin_publish_issues;
+  "migrations/0014_recompute_unit_playable_state": typeof migrations_0014_recompute_unit_playable_state;
+  "migrations/0015_clear_jellyfin_server": typeof migrations_0015_clear_jellyfin_server;
+  "migrations/0016_clear_playback_reports": typeof migrations_0016_clear_playback_reports;
+  "migrations/0017_cancel_jellyfin_jobs": typeof migrations_0017_cancel_jellyfin_jobs;
+  "migrations/0018_resolve_jellyfin_issues": typeof migrations_0018_resolve_jellyfin_issues;
   "migrations/_generated": typeof migrations__generated;
   "pipeline/backfill": typeof pipeline_backfill;
   "pipeline/blocklist": typeof pipeline_blocklist;
@@ -336,6 +349,9 @@ declare const fullApi: ApiFromModules<{
   "stream/sign": typeof stream_sign;
   updates: typeof updates;
   "viewers/accounts": typeof viewers_accounts;
+  "watchImport/apply": typeof watchImport_apply;
+  "watchImport/state": typeof watchImport_state;
+  "watchImport/store": typeof watchImport_store;
 }>;
 
 /**

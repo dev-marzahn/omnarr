@@ -209,7 +209,7 @@ export function changeLine(draft: PlaybackDraft, detail: PlaybackProfileDetail):
 /** The switch: the original goes outside the library, not beside the prepared file. */
 export const KEEP_ORIGINAL = {
   label: 'Keep the original',
-  description: 'The original is kept outside the library for re-preparation. Jellyfin only sees the prepared file. Applies to later preparations.',
+  description: 'The original is kept outside the library for re-preparation. Applies to later preparations.',
 };
 
 export const UNIVERSAL_LADDER = {

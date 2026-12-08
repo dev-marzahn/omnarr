@@ -5,7 +5,7 @@ import type { Sidecar } from '@omnarr/contracts';
 import { beforeEach, describe, expect, test } from 'vite-plus/test';
 
 import { api } from '../convex/_generated/api';
-import type { Doc, Id } from '../convex/_generated/dataModel';
+import type { Id } from '../convex/_generated/dataModel';
 import { recomputeUnits } from '../convex/lib/derivedState';
 import { unitsRetitled } from '../convex/library/naming';
 import { start } from '../convex/pipeline/preparation';
@@ -142,7 +142,7 @@ describe('a queued rename whose file is replaced or gone', () => {
 
 describe('the rename’s result (results.maintenance)', () => {
   test('patches the path and sidecars, resets the Publication to pending with the next generation and its item, and enqueues its publish; the Unit keeps its state', async () => {
-    const { fileId, versionIds } = await seedFile(t, { unitIds: [unitId], path: UNTITLED, sidecars: [sidecar(UNTITLED_BASE, 'en')], fits: false });
+    const { fileId } = await seedFile(t, { unitIds: [unitId], path: UNTITLED, sidecars: [sidecar(UNTITLED_BASE, 'en')], fits: false });
     await t.run((ctx) => recomputeUnits(ctx, [unitId]));
     const before = (await t.run((ctx) => ctx.db.get(unitId)))!.derivedState;
     expect(before).toBe('notInTargetFormat');
@@ -160,18 +160,6 @@ describe('the rename’s result (results.maintenance)', () => {
     const file = (await t.run((ctx) => ctx.db.get(fileId)))!;
     expect(file.path).toBe(WEBDL_PATH);
     expect(file.sidecars).toEqual([sidecar(PILOT_BASE, 'en')]);
-    const [publication] = (await t.run((ctx) => ctx.db.query('publications').collect())) as Doc<'publications'>[];
-    expect(publication).toMatchObject({ fileVersionId: versionIds[0], state: 'pending', generation: 1, targetItemRef: `jf-${unitId}` });
-    const publish = (await jobs()).find((row) => row.class === 'publish')!;
-    expect(publish).toMatchObject({ idempotencyKey: `${publication!._id}:publish:1`, status: 'queued' });
-    expect(publication!.jobId).toBe(publish._id);
-    expect(publish.payload).toEqual({
-      class: 'publish',
-      publicationIds: [publication!._id],
-      workFolderPath: '/data/library/series/Show (2019) [tmdbid-123]',
-      items: [{ publicationId: publication!._id, path: WEBDL_PATH }],
-      library: { libraryId: libraries.series, root: '/data/library/series', kind: 'series' },
-    });
     expect((await t.run((ctx) => ctx.db.get(unitId)))!.derivedState).toBe(before);
   });
 });

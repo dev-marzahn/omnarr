@@ -11,10 +11,10 @@
 </p>
 
 <p align="center">
-  One self-hosted app for series, movies and anime: it finds them, downloads them, makes them play on your devices and hands them to Jellyfin.
+  One self-hosted app for series, movies and anime: it finds them, downloads them, prepares them to direct-play and plays them.
 </p>
 
-omnarr replaces Prowlarr, Sonarr and Radarr, and the wiring between them and your download clients. It runs NZBGet, qBittorrent and Jellyfin for you and configures them itself. When a download fails, it tells you why and what to do in one place.
+omnarr replaces Prowlarr, Sonarr, Radarr and Jellyfin, and the wiring between them and your download clients. It runs NZBGet and qBittorrent for you and configures them itself. When a download fails, it tells you why and what to do in one place.
 
 Status: 100.0.0, the first release. Everything below works today.
 
@@ -26,8 +26,8 @@ Status: 100.0.0, the first release. Everything below works today.
 - **Explains every pick.** Release profiles decide what to grab. Every candidate keeps its score and the reasons it was picked or rejected, and you can search yourself and pick by hand.
 - **Recovers by itself.** A broken release (missing articles, a stalled torrent, the wrong episode) is blocklisted and the next-best one is grabbed, up to three times before it raises an Issue. A release you picked by hand is blocklisted but not replaced.
 - **Quality upgrades.** RSS and a weekly search replace a file when a better release turns up.
-- **Files that direct-play.** Tick your devices (Chrome, the Jellyfin Android app, Jellyfin on Fire TV) and omnarr prepares files with ffmpeg so Jellyfin can direct-play them. If preparation fails, the original stays playable.
-- **Jellyfin, set up for you.** omnarr sets up Jellyfin, publishes each file and checks that Jellyfin reads it as the right episode or movie.
+- **Files that direct-play.** Tick your platforms (desktop browser, Android phone, Android TV, Fire TV) and omnarr prepares files with ffmpeg so the Player can direct-play them, with optional lower-resolution rungs for slow connections. If preparation fails, the original stays playable.
+- **Built-in Player.** Watch in a browser or on Fire TV and Android TV with per-Viewer accounts, resume positions and watched marks. Library folders keep Jellyfin-safe names so your media stays portable.
 - **Brings your existing media.** A scan finds the files already in your library folders, matches them to titles and lets you review what it couldn't match.
 - **Problems in one place.** The Issues page lists what needs you, most with a fix action. Each episode has a timeline of every search, download and import, and a support bundle collects what a bug report needs.
 - **Scene and anime numbering.** TheXEM and Anime-Lists map releases numbered differently from TMDB onto the right episode.

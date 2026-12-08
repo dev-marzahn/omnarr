@@ -93,8 +93,6 @@ describe('job and run retention (daily)', () => {
     // A file that fits: no `prepare` job, which runs outside the run, is left queued.
     await w.importAll({ probe: FITTING_PROBE });
     await h.settle();
-    await w.publishAll();
-    await h.settle();
     for (const job of await w.claim('maintenance')) await w.complete(job, { class: 'maintenance', action: 'removeDownload', removed: true });
   }
 

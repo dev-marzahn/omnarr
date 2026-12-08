@@ -7,7 +7,6 @@ import {
   AliasSource,
   ApiLimit,
   BlocklistReason,
-  OmnarrBrandingClaim,
   BuildState,
   CandidateReason,
   CandidateTorrent,
@@ -45,11 +44,9 @@ import {
   DownloadState,
   FileVersionKind,
   RungHeight,
-  StoredPlayMethod,
   RenditionReason,
   Sidecar,
   TargetFormat,
-  TranscodeReason,
   EventData,
   EventKind,
   EventStage,
@@ -62,12 +59,8 @@ import {
   ImportJobState,
   IndexerCallStatus,
   IndexerHealth,
-  JellyfinLibraryItem,
-  JellyfinLocale,
-  JellyfinState,
-  JobClass,
-  JobPayload,
-  SetupStepState,
+  StoredJobClass,
+  StoredJobPayload,
   LibraryKind,
   MappingSource,
   MappingSourceName,
@@ -92,7 +85,7 @@ import {
   WorkKind,
 } from '@omnarr/contracts';
 import { ScanCounts, ScanItemStatus, ScanMatch, ScanRunState, ScanSchedule, ScanSuggestion, ScanTrigger, UnmatchedReason } from '@omnarr/contracts';
-import { SeasonName } from '@omnarr/contracts';
+import { SeasonName, WatchImportMapping, WatchImportRun, WatchImportSource, WatchImportStagedEntry } from '@omnarr/contracts';
 import { zodToConvex, zodToConvexFields } from 'convex-helpers/server/zod4';
 import { defineSchema, defineTable } from 'convex/server';
 import { v } from 'convex/values';
@@ -413,9 +406,8 @@ export default defineSchema({
   // Worker and observability
 
   jobs: defineTable({
-    class: zodToConvex(JobClass),
-    // Internal only. Cleared on terminal completion or terminal failure.
-    payload: v.optional(zodToConvex(JobPayload)),
+    class: zodToConvex(StoredJobClass),
+    payload: v.optional(zodToConvex(StoredJobPayload)),
     status: v.union(v.literal('queued'), v.literal('waiting'), v.literal('leased'), v.literal('done'), v.literal('failed'), v.literal('cancelled')),
     attempt: v.number(),
     maxAttempts: v.number(),
@@ -703,42 +695,9 @@ export default defineSchema({
     .index('by_tvdb', ['tvdbId'])
     .index('by_seen_version', ['seenVersion']),
 
-  // Jellyfin: one row, inserted by `jellyfin.setup.startSetup`.
-  jellyfinServer: defineTable({
-    state: zodToConvex(JellyfinState),
-    /** In checklist order; written from the setup job's result or its terminal failure. */
-    steps: v.array(zodToConvex(SetupStepState)),
-    locale: zodToConvex(JellyfinLocale),
-    serverId: v.optional(v.string()),
-    version: v.optional(v.string()),
-    adminUserId: v.optional(v.string()),
-    /** Never in a DTO; only `jellyfin.setup.connection` returns it. */
-    apiKey: v.optional(v.string()),
-    libraries: v.array(zodToConvex(JellyfinLibraryItem)),
-    brandingClaim: v.optional(zodToConvex(OmnarrBrandingClaim)),
-    /** The platform admin's user ID, the owner of plays. */
-    ownerUserId: v.string(),
-    lastSetupAt: v.optional(v.number()),
-  }),
+  jellyfinServer: defineTable(v.any()),
 
-  // One row per play the session poller saw; kept 90 days.
-  playbackReports: defineTable({
-    owner: v.string(),
-    deviceId: v.string(),
-    deviceName: v.string(),
-    client: v.string(),
-    itemRef: v.string(),
-    unitId: v.optional(v.id('units')),
-    method: zodToConvex(StoredPlayMethod),
-    reasons: v.array(zodToConvex(TranscodeReason)),
-    rawReasons: v.array(v.string()),
-    open: v.boolean(),
-    startedAt: v.number(),
-    endedAt: v.optional(v.number()),
-  })
-    .index('by_open', ['open', 'deviceId', 'itemRef'])
-    .index('by_unit_started', ['unitId', 'startedAt'])
-    .index('by_started', ['startedAt']),
+  playbackReports: defineTable(v.any()),
 
   // The untracked-media scan. Only the latest run's items are kept.
   scanRuns: defineTable({
@@ -786,6 +745,17 @@ export default defineSchema({
   })
     .index('by_viewer_unit', ['viewerId', 'unitId'])
     .index('by_unit', ['unitId']),
+
+  watchImports: defineTable({
+    dismissedAt: v.optional(v.number()),
+    source: zodToConvex(WatchImportSource),
+    mapping: zodToConvex(WatchImportMapping),
+    run: v.optional(zodToConvex(WatchImportRun)),
+  }),
+
+  watchImportStaged: defineTable(zodToConvexFields(WatchImportStagedEntry.shape))
+    .index('by_job', ['jobId'])
+    .index('by_job_viewer_unit', ['jobId', 'viewerId', 'unitId']),
 
   viewerPreferences: defineTable({
     viewerId: v.string(),

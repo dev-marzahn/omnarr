@@ -45,11 +45,8 @@ async function downloaded(options: { private: boolean } = { private: true }): Pr
   return downloadId;
 }
 
-/** Imports and publishes the first Grab: it ends done. */
 async function done(): Promise<void> {
   await w.importAll();
-  await h.settle();
-  await w.publishAll();
   await h.settle();
 }
 

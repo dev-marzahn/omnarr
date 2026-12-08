@@ -132,49 +132,6 @@ describe('deleteWork', () => {
     expect(await h.all('searchAttempts')).toEqual([]);
   });
 
-  test("a prepared file's publish job outlives its deleted Work and ends cleanly, done or failed, with no Issue", async () => {
-    const workId = await seedShow(h.t, h.libraries);
-    const e1 = await seedUnit(h.t, workId, 1);
-    const e2 = await seedUnit(h.t, workId, 2);
-    await seedFile(h.t, { unitIds: [e1], inode: '2049:1' });
-    await seedFile(h.t, { unitIds: [e2], path: `${SEASON_1}/Show - S01E02.mkv`, inode: '2049:2' });
-    const w = await prepareWorker(h.t);
-    for (const unitId of [e1, e2]) {
-      await h.admin.mutation(api.api.units.prepareNow, { unitId });
-      await w.prepareNext();
-    }
-    // Each prepared file waits for its publish job, which no Grab owns.
-    const publish = () => h.t.mutation(api.jobs.queue.claim, { ...worker, sessionId: w.sessionId, class: 'publish', max: 1 });
-    expect((await h.all('jobs')).filter((job) => job.class === 'publish' && job.status === 'queued')).toHaveLength(2);
-
-    await h.admin.mutation(api.api.library.deleteWork, { workId, deleteFiles: false });
-    await h.settle();
-    expect(await h.all('works')).toEqual([]);
-    expect(await h.all('publications')).toEqual([]);
-
-    // The worker publishes one anyway and fails the other on its last attempt.
-    const [done] = await publish();
-    await h.t.mutation(api.jobs.queue.complete, {
-      ...worker,
-      jobId: done!.jobId,
-      leaseEpoch: done!.leaseEpoch,
-      result: { class: 'publish', targetItemRefs: {} },
-    });
-    for (;;) {
-      const [job] = await publish();
-      if (!job) break;
-      await w.fail(job, 'jellyfinUnavailable', 'Jellyfin did not answer.');
-      await h.settle();
-    }
-
-    // Once both have ended, the sweep deletes them too.
-    vi.advanceTimersByTime(SWEEP_RETRY_MS);
-    await h.settle();
-    expect((await h.all('jobs')).filter((job) => job.class === 'publish')).toEqual([]);
-    expect(await h.all('issues')).toEqual([]);
-    expect(await h.all('publications')).toEqual([]);
-  });
-
   test('leaves no orphan row: every search attempt of a Unit, the jobs of its run and its clean-up, and the run’s workflow records', async () => {
     await h.indexer(E1_RELEASES);
     const workId = await h.subscribe();
@@ -184,8 +141,6 @@ describe('deleteWork', () => {
     await w.completed(await h.activeDownload());
     await h.settle();
     await w.importAll();
-    await h.settle();
-    await w.publishAll();
     await h.settle();
     const [grab] = await h.all('grabs');
     expect(grab!.state).toBe('done');
@@ -225,8 +180,6 @@ describe('deleteWork', () => {
     await w.torrentCompleted(downloadId, { private: true });
     await h.settle();
     await w.importAll();
-    await h.settle();
-    await w.publishAll();
     await h.settle();
 
     await h.admin.mutation(api.api.library.deleteWork, { workId, deleteFiles: false });
@@ -463,8 +416,6 @@ describe('deleteWork leaves no orphan row', () => {
     await w.torrentCompleted(downloadId, { private: true });
     await h.settle();
     await w.importAll();
-    await h.settle();
-    await w.publishAll();
     await h.settle();
     await h.admin.mutation(api.api.library.deleteWork, { workId, deleteFiles: false });
     await h.settle();

@@ -5,14 +5,12 @@
 export type UrlConfig = {
   convexUrl: string;
   convexSiteUrl: string;
-  jellyfinPublicUrl: string;
   streamUrl: string;
   convexPort: string;
   convexSitePort: string;
-  jellyfinPort: string;
   streamPort: string;
 };
-export type Urls = { convex: string; convexSite: string; jellyfin: string; stream: string };
+export type Urls = { convex: string; convexSite: string; stream: string };
 
 const trim = (url: string) => url.replace(/\/+$/, '');
 
@@ -23,7 +21,6 @@ export function resolveUrls(config: UrlConfig, location: { protocol: string; hos
   return {
     convex: config.convexUrl ? trim(config.convexUrl) : built(config.convexPort),
     convexSite: config.convexSiteUrl ? trim(config.convexSiteUrl) : built(config.convexSitePort),
-    jellyfin: config.jellyfinPublicUrl ? trim(config.jellyfinPublicUrl) : built(config.jellyfinPort),
     stream: config.streamUrl ? trim(config.streamUrl) : built(config.streamPort),
   };
 }

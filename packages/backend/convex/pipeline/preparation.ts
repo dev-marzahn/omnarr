@@ -26,12 +26,12 @@ import { appendEvent } from '../lib/events';
 import { raiseIssue, resolveIssuesForUnit } from '../lib/issues';
 import { cancelRendition, live, pendingPreparationsOf, pendingRenditionsOf, withJobs } from '../lib/renditions';
 import { transition } from '../lib/stateMachine';
-import { baseNameOf, folderOf, namedUnits, namingContextOf, unitsOfFile, unitsRetitled, workFolderPathOf } from '../library/naming';
+import { resolveFileMissingOnceAFileOfItPlays } from '../library/missingFiles';
+import { baseNameOf, folderOf, namedUnits, namingContextOf, unitsOfFile, unitsRetitled } from '../library/naming';
 import { sameTarget } from '../playback/profiles';
 import { targetOf } from '../playback/target';
 import { contextOf, twinIn } from './fileContext';
 import { releaseRungsOfOtherPrimaries, syncRungs, syncRungsOfUnits } from './ladder';
-import { publishKey } from './steps';
 
 /** Pages of `recomputeFits` and `prepareAll`. */
 const PAGE = 100;
@@ -324,22 +324,13 @@ export function droppedNote(dropped: Dropped): string | undefined {
   return `Dropped ${dropped.length} image subtitle track${dropped.length === 1 ? '' : 's'} (${names.join(', ')}): OCR comes later`;
 }
 
-/** Deletes a file's versions and their Publications; with `withFile`, its links and row too. */
 async function removeVersions(ctx: MutationCtx, fileId: Id<'files'>, withFile: boolean): Promise<void> {
+  if (!withFile) return;
   const versions = await ctx.db
     .query('fileVersions')
     .withIndex('by_file', (q) => q.eq('fileId', fileId))
     .collect();
-  for (const version of versions) {
-    for (const publication of await ctx.db
-      .query('publications')
-      .withIndex('by_unit', (q) => q.eq('unitId', version.unitId))
-      .filter((q) => q.eq(q.field('fileVersionId'), version._id))
-      .collect())
-      await ctx.db.delete(publication._id);
-    if (withFile) await ctx.db.delete(version._id);
-  }
-  if (!withFile) return;
+  for (const version of versions) await ctx.db.delete(version._id);
   for (const link of await ctx.db
     .query('fileUnits')
     .withIndex('by_file', (q) => q.eq('fileId', fileId))
@@ -348,14 +339,6 @@ async function removeVersions(ctx: MutationCtx, fileId: Id<'files'>, withFile: b
   await ctx.db.delete(fileId);
 }
 
-/**
- * After a file becomes a Unit's primary (`results.published`): an earlier
- * release's files leave the Unit, whatever the disposition. Those are its
- * other primaries and the originals of another release than the new file's;
- * the new file's own kept original stays. A
- * file no Unit links any more is deleted from disk by a `deleteLibraryFiles`
- * job, its sidecars with it, and its pending Renditions are cancelled.
- */
 export async function retireOldVersions(ctx: MutationCtx, unitId: Id<'units'>, fileId: Id<'files'>): Promise<void> {
   const current = await ctx.db.get(fileId);
   const unit = await ctx.db.get(unitId);
@@ -367,12 +350,6 @@ export async function retireOldVersions(ctx: MutationCtx, unitId: Id<'units'>, f
     if (!old || (version.kind === 'original' && old.candidateId === current?.candidateId)) continue;
     const goneFromDiskSoItsShareMayOnlyBeDown = old.missingSince !== undefined;
     if (goneFromDiskSoItsShareMayOnlyBeDown) continue;
-    for (const publication of await ctx.db
-      .query('publications')
-      .withIndex('by_unit', (q) => q.eq('unitId', unitId))
-      .filter((q) => q.eq(q.field('fileVersionId'), version._id))
-      .collect())
-      await ctx.db.delete(publication._id);
     await ctx.db.delete(version._id);
     const links = await ctx.db
       .query('fileUnits')
@@ -381,8 +358,6 @@ export async function retireOldVersions(ctx: MutationCtx, unitId: Id<'units'>, f
     for (const link of links) if (link.unitId === unitId) await ctx.db.delete(link._id);
     const others = links.filter((link) => link.unitId !== unitId).map((link) => link.unitId);
     if (others.length > 0) {
-      // A multi-episode file the user's pick upgraded in part stays for its other Units, renamed to them
-      // alone, so Jellyfin doesn't list it as a second file of this one.
       await unitsRetitled(ctx, others);
       continue;
     }
@@ -402,18 +377,19 @@ export async function retireOldVersions(ctx: MutationCtx, unitId: Id<'units'>, f
   await releaseRungsOfOtherPrimaries(ctx, unitId, fileId, work.libraryId);
 }
 
-/**
- * `results.prepared`: the disk facts at once. The
- * Rendition is `done`; with `noChange` the source's versions fit and nothing
- * else changes. Otherwise the output is a `files` row with a `staged`
- * version per Unit and a `pending` Publication, inserted just before one
- * publish job; the source's rows are deleted (`replace`) or become the
- * `original` under `originals/` (`keep`). A restored original is
- * its own output: its row moves back to the library and its versions become
- * `staged`, with the same Publications and publish. An earlier primary a
- * kept original's job replaced loses its rows; the worker removed its file.
- * The Units' `transcodeFailed` Issues resolve.
- */
+export async function promoteToPrimary(
+  ctx: MutationCtx,
+  fileId: Id<'files'>,
+  unitIds: readonly Id<'units'>[],
+  options: { retireOld: boolean; rungReason?: RenditionReason },
+): Promise<void> {
+  for (const unitId of unitIds) {
+    if (options.retireOld) await retireOldVersions(ctx, unitId, fileId);
+    await resolveFileMissingOnceAFileOfItPlays(ctx, unitId, fileId);
+  }
+  if (options.rungReason) await syncRungs(ctx, fileId, options.rungReason);
+}
+
 export async function prepared(ctx: MutationCtx, job: Doc<'jobs'>, result: Extract<JobResult, { class: 'prepare' }>): Promise<void> {
   if (job.payload?.class !== 'prepare') return;
   const payload = job.payload;
@@ -433,7 +409,7 @@ export async function prepared(ctx: MutationCtx, job: Doc<'jobs'>, result: Extra
     return;
   }
   if (!context) return await done('Prepared.');
-  const { file: source, units, work, library } = context;
+  const { file: source, units, library } = context;
 
   let outputFileId: Id<'files'>;
   if (result.restored) {
@@ -495,62 +471,37 @@ export async function prepared(ctx: MutationCtx, job: Doc<'jobs'>, result: Extra
     await removeVersions(ctx, fileId, true);
   }
 
-  /** Each Unit's `staged` version of the output, waiting for its publish. */
-  const staged: Id<'fileVersions'>[] = [];
   if (result.restored) {
-    // The original's versions are the output's: `original` becomes `staged`.
-    await removeVersions(ctx, source._id, false);
     for (const version of await ctx.db
       .query('fileVersions')
       .withIndex('by_file', (q) => q.eq('fileId', source._id))
       .collect()) {
-      await ctx.db.patch(version._id, { kind: 'staged', fits: true, playbackProfileId: payload.targetProfileId });
-      staged.push(version._id);
+      await ctx.db.patch(version._id, { kind: 'primary', fits: true, playbackProfileId: payload.targetProfileId });
     }
   } else if (result.originalPath) {
-    // `keep`: the source moved to originals/; Jellyfin no longer sees it.
     await ctx.db.patch(source._id, { path: result.originalPath, sidecars: result.originalSidecars ?? [] });
-    await removeVersions(ctx, source._id, false);
     for (const version of await ctx.db
       .query('fileVersions')
       .withIndex('by_file', (q) => q.eq('fileId', source._id))
       .collect())
       await ctx.db.patch(version._id, { kind: 'original' });
   } else if (result.sourceRemoved) {
-    // `replace`: only the library's path went; a torrent's seeding copy belongs to the download client.
     await removeVersions(ctx, source._id, true);
     for (const other of await pendingRenditionsOf(ctx, source._id).collect()) await cancelRendition(ctx, other);
   }
 
-  if (!result.restored)
-    for (const unit of units)
-      staged.push(
-        await ctx.db.insert('fileVersions', {
-          unitId: unit._id,
-          fileId: outputFileId,
-          kind: 'staged',
-          playbackProfileId: payload.targetProfileId,
-          fits: true,
-        }),
-      );
-  const publications: Doc<'publications'>[] = [];
-  for (const fileVersionId of staged) {
-    const { unitId } = (await ctx.db.get(fileVersionId))!;
-    const publicationId = await ctx.db.insert('publications', { unitId, fileVersionId, generation: 0, target: 'jellyfin', state: 'pending' });
-    publications.push((await ctx.db.get(publicationId))!);
+  if (!result.restored) {
+    for (const unit of units) {
+      await ctx.db.insert('fileVersions', {
+        unitId: unit._id,
+        fileId: outputFileId,
+        kind: 'primary',
+        playbackProfileId: payload.targetProfileId,
+        fits: true,
+      });
+    }
   }
-  // The Publications come first: the job's payload and key name them.
-  const jobId = await enqueueJob(ctx, {
-    payload: {
-      class: 'publish',
-      publicationIds: publications.map((publication) => publication._id),
-      workFolderPath: await workFolderPathOf(ctx, library, work),
-      items: publications.map((publication) => ({ publicationId: publication._id, path: result.outputPath })),
-      library: { libraryId: library._id, root: library.rootPath, kind: library.kind },
-    },
-    idempotencyKey: publishKey(publications)!,
-  });
-  for (const publication of publications) await ctx.db.patch(publication._id, { jobId });
+  await promoteToPrimary(ctx, outputFileId, ids(units), { retireOld: true, rungReason: rendition?.reason ?? 'import' });
   for (const unit of units) await resolveIssuesForUnit(ctx, unit._id, ['transcodeFailed']);
   await recomputeUnits(ctx, ids(units));
 }

@@ -27,41 +27,29 @@ export type RenditionState = z.infer<typeof RenditionState>;
 export const PublicationState = z.enum(['pending', 'visible', 'failed']);
 export type PublicationState = z.infer<typeof PublicationState>;
 
-/**
- * A file version's role: `primary` is what Jellyfin plays; `staged`
- * waits for its publish or an upgrade decision; `original` is a source kept
- * under /data/originals; `alternate` is reserved for v2.
- */
 export const FileVersionKind = z.enum(['primary', 'staged', 'original', 'alternate']);
 export type FileVersionKind = z.infer<typeof FileVersionKind>;
 
-/** The entities `transition()` moves. */
-export type StateEntity = 'searchAttempt' | 'grab' | 'download' | 'importJob' | 'rendition' | 'publication';
+export type StateEntity = 'searchAttempt' | 'grab' | 'download' | 'importJob' | 'rendition';
 export type StatesOf = {
   searchAttempt: SearchAttemptState;
   grab: GrabState;
   download: DownloadState;
   importJob: ImportJobState;
   rendition: RenditionState;
-  publication: PublicationState;
 };
 
-/** The allowed moves, by entity and from-state. */
 export const TRANSITIONS: { [E in StateEntity]: Partial<Record<StatesOf[E], readonly StatesOf[E][]>> } = {
-  // `offered`: an interactive attempt isn't picked; the user's grab picks it.
   searchAttempt: { running: ['picked', 'offered', 'noAcceptable', 'failed'], offered: ['picked'] },
   grab: {
     submitting: ['downloading', 'failed', 'cancelled'],
     downloading: ['importing', 'failed', 'cancelled'],
-    importing: ['publishing', 'failed', 'cancelled'],
+    importing: ['done', 'failed', 'cancelled'],
     publishing: ['done', 'failed', 'cancelled'],
   },
   download: { active: ['completed', 'failed', 'stalled', 'removed'], completed: ['removed'], failed: ['removed'], stalled: ['removed'] },
   importJob: { pending: ['recorded', 'failed', 'cancelled'] },
   rendition: { pending: ['done', 'failed', 'cancelled'] },
-  // `visible → pending`: a re-publish after a rename or replacement.
-  // `failed → pending`: a re-publish after a file Jellyfin misread was moved to library naming.
-  publication: { pending: ['visible', 'failed'], visible: ['pending'], failed: ['pending'] },
 };
 
 export function canTransition<E extends StateEntity>(entity: E, from: StatesOf[E], to: StatesOf[E]): boolean {
@@ -102,17 +90,11 @@ export type UnitSnapshot = {
   hasOpenIssue: boolean;
   /** A Rendition of one of the Unit's files is `pending`. */
   hasPendingRendition: boolean;
-  /**
-   * The Unit's file versions; `visible` when one of its Publications is
-   * `visible` (or a re-publish), `pendingPublication` when one is `pending`.
-   */
-  versions: { kind: FileVersionKind; fits: boolean; visible: boolean; pendingPublication?: boolean }[];
-  /** The state of `units.lastSearchAttemptId`. */
+  versions: { kind: FileVersionKind; fits: boolean; visible: boolean }[];
   lastSearchState?: SearchAttemptState;
 };
 
-export const filesArePreparing = (unit: Pick<UnitSnapshot, 'hasPendingRendition' | 'versions'>): boolean =>
-  unit.hasPendingRendition || unit.versions.some((version) => version.kind === 'staged' && version.pendingPublication);
+export const filesArePreparing = (unit: Pick<UnitSnapshot, 'hasPendingRendition'>): boolean => unit.hasPendingRendition;
 
 export const playsNow = (unit: Pick<UnitSnapshot, 'versions'>): boolean => unit.versions.some((version) => version.visible);
 

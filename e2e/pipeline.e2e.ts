@@ -1,11 +1,4 @@
-// The pipeline on the real stack: backend image,
-// worker image, NZBGet downloading from the NNTP fake, and Jellyfin 12.4,
-// which the product sets up.
-//
 //   - an old worker is refused, keeps retrying, and no job moves;
-//   - Harbour Lights S01E01 is searched through the real search path,
-//     downloaded, imported, prepared to an MP4 with two sidecar subtitles
-//     at its TRaSH path, and visible in Jellyfin;
 //   - S01E02's best release is damaged: it fails repair, is blocklisted,
 //     and the next-best release is grabbed in a new run, with no Issue;
 //   - a second indexer answers with its API limit: the search still
@@ -34,12 +27,11 @@ import { afterAll, beforeAll, describe, expect, test } from 'vite-plus/test';
 import { GENERATED_MEDIA } from './fakes/usenet/catalogue.ts';
 import {
   after,
+  connectWorker,
   dataFiles,
   dataFolders,
   down,
   exec,
-  jellyfinItems,
-  jellyfinSeriesItems,
   killWorker,
   limitSecondIndexer,
   logs,
@@ -53,7 +45,6 @@ import {
   rows,
   runInternal,
   sceneMappingRequests,
-  setUpJellyfinThroughProduct,
   startWorker,
   stopWorker,
   supervise,
@@ -80,7 +71,7 @@ type UnitRow = { unitId: string; tmdbSeason?: number; tmdbEpisode?: number; stat
 type FileRow = { _id: string; path: string; origin: string; role: string; sidecars?: { path: string; language?: string }[] };
 type RenditionRow = { _id: string; sourceFileId: string; jobId: string; state: string; steps: string[]; outputFileId?: string; encoder?: string };
 type JobRow = { _id: string; class: string; status: string; attempt: number; failureCode?: string; lastError?: string; artifactStorageId?: string };
-type PublicationRow = { _id: string; unitId: string; fileVersionId: string; state: string; targetItemRef?: string };
+type FileVersionRow = { _id: string; unitId: string; fileId: string; kind: string };
 
 /** The Work folder's name, `{Title} ({Year}) [tmdbid-{tmdbId}]`, Harbour Lights being TMDB 900001, first aired 2021. */
 const WORK_FOLDER = '/data/library/series/Harbour Lights (2021) [tmdbid-900001]';
@@ -132,7 +123,6 @@ const stuckAt = async (episode: number) =>
       .filter((job) => job.status !== 'done')
       .map(({ class: cls, status, attempt, failureCode, lastError, idempotencyKey }) => ({ cls, status, attempt, failureCode, lastError, idempotencyKey })),
     renditions: rows<RenditionRow>(d.env, 'renditions').map(({ state, steps }) => ({ state, steps })),
-    publications: rows<PublicationRow>(d.env, 'publications').map(({ unitId, state }) => ({ unitId, state })),
   });
 
 // Timeouts are about twice the slowest passing time on CI, so a failure ends the scenario in minutes; a test
@@ -188,13 +178,12 @@ describe('the pipeline on the real stack', () => {
     stopWorker('worker-old');
   });
 
-  test('a matching worker connects: the mismatch banner goes, and it sets Jellyfin 12.4 up through the product', async () => {
-    const jellyfin = await setUpJellyfinThroughProduct(d);
-    expect(jellyfin.version).toBe('12.4.0');
+  test('a matching worker connects and the mismatch banner goes', async () => {
+    await connectWorker(d);
     await waitFor('the banner to clear', async () => ((await status()).banner === undefined && (await status()).worker?.connected ? true : undefined));
   });
 
-  test('S01E01 is downloaded, imported, prepared to an MP4 with two sidecars at its TRaSH path, and ready in Jellyfin', async (ctx) => {
+  test('S01E01 is downloaded, imported, prepared to an MP4 with two sidecars at its TRaSH path, and ready', async (ctx) => {
     after(ctx, 'setup:', 'a matching worker connects');
     const e1 = await waitFor(
       'S01E01 to be ready',
@@ -209,7 +198,7 @@ describe('the pipeline on the real stack', () => {
     );
     const timeline = await query('api/units:timeline', { unitId: e1.unitId });
     expect(timeline.runs.map((run: { state: string }) => run.state)).toEqual(['done']);
-    expect(timeline.runs[0].stages.map((s: { stage: string }) => s.stage)).toEqual(expect.arrayContaining(['grab', 'download', 'import', 'publish']));
+    expect(timeline.runs[0].stages.map((s: { stage: string }) => s.stage)).toEqual(expect.arrayContaining(['grab', 'download', 'import']));
 
     // The library name for the prepared file: the placeholder title "Episode 1" left out, the quality and group
     // from the release, AAC 2.0 and h264 from the MP4's own probe. The MKV is gone (Keep the original is off).
@@ -226,17 +215,6 @@ describe('the pipeline on the real stack', () => {
     expect(rendition!.steps).toEqual(expect.arrayContaining(['audio', 'subtitle', 'remux']));
     const [run] = jobRuns(rendition!.jobId);
     measured(`the remux and audio prepare job took ${(run!.endedAt! - run!.startedAt) / 1000} s (worker log)`);
-
-    // The Publication's targetItemRef is Jellyfin's item for the prepared file's path.
-    const item = (await jellyfinItems(d)).find((row) => row.Path === file!.path);
-    expect(item).toBeDefined();
-    const publications = rows<PublicationRow>(d.env, 'publications').filter((p) => p.unitId === e1.unitId);
-    expect(publications).toEqual([expect.objectContaining({ state: 'visible', targetItemRef: item!.Id })]);
-    // The Work page's "Open in Jellyfin" opens the series' own item.
-    const seriesId = (await jellyfinSeriesItems(d)).episodes.find((row) => row.Id === item!.Id)?.SeriesId;
-    expect(seriesId).toBeDefined();
-    expect((await query('api/library:detail', { workId })).work.jellyfinItemPath).toMatch(new RegExp(`^/web/#/details\\?id=${seriesId}&serverId=`));
-    // NZBGet names the item after the release, so its deobfuscation runs.
     expect(logs('nzbget')).toContain('Harbour.Lights.S01E01.1080p.WEB-DL.DDP5.1.H.264-GRPB');
   });
 
@@ -309,14 +287,14 @@ describe('the pipeline on the real stack', () => {
     return row;
   }
 
-  /** The Unit's imported source file and its published Publication, once both exist. */
-  const published = (unitId: string) =>
+  const importedPrimary = (unitId: string) =>
     waitFor(
-      'the episode to be imported and published',
+      'the episode to be imported and playable',
       async () => {
-        const publication = rows<PublicationRow>(d.env, 'publications').find((p) => p.unitId === unitId && p.state === 'visible');
         const source = filesOf(unitId).find((file) => file.origin === 'download');
-        return publication && source ? { publication, source } : undefined;
+        const version =
+          source && rows<FileVersionRow>(d.env, 'fileVersions').find((v) => v.unitId === unitId && v.fileId === source._id && v.kind === 'primary');
+        return source && version ? { source, version } : undefined;
       },
       120_000,
       2_000,
@@ -330,7 +308,7 @@ describe('the pipeline on the real stack', () => {
     // The test kills the worker: a failure before it starts one again leaves the later tests none.
     ctx.onTestFailed(() => void startWorker('worker'));
     const e = await grab(1);
-    const { publication, source } = await published(e.unitId);
+    const { source, version } = await importedPrimary(e.unitId);
     expect(source.path).toBe(`${WORK_FOLDER}/Season 02/Harbour Lights (2021) - S02E01 [WEBDL-1080p][EAC3 5.1][h265]-GRPB.mkv`);
     const rendition = await waitFor('the Rendition', async () => renditionsOf(source._id)[0], 60_000);
     expect(rendition.steps).toContain('video');
@@ -352,16 +330,13 @@ describe('the pipeline on the real stack', () => {
     const leased = rows<JobRow & { leaseExpiresAt?: number }>(d.env, 'jobs').find((job) => job._id === rendition.jobId);
     expect(leased).toMatchObject({ status: 'leased' });
 
-    // Until the Rendition is done, the original stays published and Jellyfin lists it. The Publications
-    // are read before the Rendition, so a pending Rendition means the Publication read saw it pending too.
-    let unpublished = 0;
+    let unplayable = 0;
     let listed = 0;
     const check = async () => {
-      const visible = rows<PublicationRow>(d.env, 'publications').some((p) => p._id === publication._id && p.state === 'visible');
-      const inJellyfin = (await jellyfinItems(d)).some((item) => item.Path === source.path);
+      const stillPrimary = rows<FileVersionRow>(d.env, 'fileVersions').some((v) => v._id === version._id && v.kind === 'primary');
       const [current] = renditionsOf(source._id);
       if (current?.state !== 'pending') return current;
-      if (!visible || !inJellyfin) unpublished++;
+      if (!stillPrimary) unplayable++;
       else listed++;
       return undefined;
     };
@@ -376,7 +351,7 @@ describe('the pipeline on the real stack', () => {
     supervise(d);
     // The second run took up to 172 s on CI.
     const done = await waitFor('the transcode to run again and finish', check, 360_000, 2_000);
-    expect(unpublished).toBe(0);
+    expect(unplayable).toBe(0);
     expect(listed).toBeGreaterThan(0);
     expect(done.state).toBe('done');
     expect(renditionsOf(source._id)).toHaveLength(1);
@@ -403,7 +378,7 @@ describe('the pipeline on the real stack', () => {
   test('a transcode whose output fails the check fails its Rendition, raises transcodeFailed with its log, and leaves the library unchanged', async (ctx) => {
     after(ctx, 'S01E01 is downloaded');
     const e = await grab(2);
-    const { publication, source } = await published(e.unitId);
+    const { source, version } = await importedPrimary(e.unitId);
     const name = 'Harbour Lights (2021) - S02E02 [WEBDL-1080p][AAC 2.0][h265]-GRPB.mkv';
     expect(source.path).toBe(`${WORK_FOLDER}/Season 02/${name}`);
 
@@ -432,11 +407,9 @@ describe('the pipeline on the real stack', () => {
     expect(issue).toMatchObject({ failureCode: 'transcodeFailed' });
     expect(issue!.detail).toMatch(/Output check failed: its duration is [\d.]+ s, the source's 8 s\./);
 
-    // Nothing in the library changed: the original is there and published, and the Unit is playable with the Issue.
     expect(dataFiles(`${WORK_FOLDER}/Season 02`)).toContain(name);
     expect(dataFiles(`${WORK_FOLDER}/Season 02`).filter((file) => file.includes('S02E02'))).toEqual([name]);
-    expect(rows<PublicationRow>(d.env, 'publications').find((p) => p._id === publication._id)).toMatchObject({ state: 'visible' });
-    expect((await jellyfinItems(d)).some((item) => item.Path === source.path)).toBe(true);
+    expect(rows<FileVersionRow>(d.env, 'fileVersions').find((v) => v._id === version._id)).toMatchObject({ kind: 'primary' });
     expect(await unitAt(2, 2)).toMatchObject({ state: 'notInTargetFormat', openIssue: { failureCode: 'transcodeFailed' } });
     expect(dataFolders('/data/staging')).not.toContain(failed.jobId);
     // The slowest passing run: 26 s.
@@ -485,7 +458,6 @@ describe('the pipeline on the real stack', () => {
     const { runs } = await query('api/units:timeline', { unitId: e3.unitId });
     expect(runs[0]).toMatchObject({ pickedBy: 'user', state: 'done', search: { trigger: 'interactive' } });
     expect(runs[0].stages.map((stage: { message: string }) => stage.message)).toContain('Imported as S01E03, as you chose.');
-    // Jellyfin reads the file as S01E03 (the check at publish): no Issue.
     expect(rows<{ unitId?: string; state: string }>(d.env, 'issues').filter((issue) => issue.unitId === e3.unitId && issue.state === 'open')).toEqual([]);
     // The slowest passing run: 18 s.
   }, 240_000);
@@ -643,11 +615,8 @@ describe('the pipeline on the real stack', () => {
       .split('\n')
       .map((line) => line.trim())
       .filter((line) => line.length >= 8);
-    const jellyfinKey = rows<{ apiKey?: string }>(d.env, 'jellyfinServer')[0]?.apiKey;
-    expect(jellyfinKey).toBeDefined();
-    // The one list, which the failure dump scrubs too (stack.ts).
-    const planted = plantedSecrets(d.env);
-    expect(planted).toEqual(expect.arrayContaining([jellyfinKey!, ...controlSecrets]));
+    const planted = plantedSecrets();
+    expect(planted).toEqual(expect.arrayContaining(controlSecrets));
     expect(controlSecrets.length).toBeGreaterThanOrEqual(2);
 
     const places: [string, string][] = [

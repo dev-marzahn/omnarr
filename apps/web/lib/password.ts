@@ -1,7 +1,3 @@
-// The password page: its field checks, Better Auth's errors in words, and
-// the copy about Jellyfin and the other omnarr sessions, which
-// `revokeOtherSessions: true` signs out.
-
 /** Better Auth's defaults, which omnarr keeps (authOptions.ts sets neither). */
 export const MIN_PASSWORD = 8;
 export const MAX_PASSWORD = 128;
@@ -30,14 +26,12 @@ export function changeErrorText(error: { code?: string; status?: number }): { fi
   return { text: "The password couldn't be changed. Try again." };
 }
 
-/** Before the button. */
 export const BEFORE_CHANGE = {
-  title: 'Jellyfin will sign you out on your devices.',
-  description: 'Sign in again with your new password. omnarr signs you out in your other browsers too; this one stays signed in.',
+  title: 'Your other browsers will be signed out.',
+  description: 'This browser stays signed in; sign in again elsewhere with your new password.',
 };
 
-/** After a change. */
 export const CHANGED = {
   title: 'Password changed.',
-  description: 'Jellyfin has signed you out on your devices, and omnarr in your other browsers. Sign in there with your new password.',
+  description: 'Your other browsers have been signed out. Sign in there with your new password.',
 };

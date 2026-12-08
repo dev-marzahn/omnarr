@@ -1,7 +1,7 @@
 <!--
   The first run's admin account step: the setup password, then the admin
-  that signs in to omnarr and to Jellyfin. `setup.createAdmin` creates it,
-  the libraries and Jellyfin's setup in one go; then the browser signs in.
+  that signs in to omnarr. `setup.createAdmin` creates it and the libraries
+  in one go; then the browser signs in.
 -->
 <script setup lang="ts">
 import { api } from '@omnarr/backend/api';
@@ -68,7 +68,7 @@ async function submit() {
         </UFormField>
         <USeparator />
         <div class="grid gap-4 sm:grid-cols-2">
-          <UFormField label="Username" name="username" required help="Used to sign in here and in Jellyfin.">
+          <UFormField label="Username" name="username" required help="Used to sign in here.">
             <UInput v-model="state.username" autocomplete="username" class="w-full" />
           </UFormField>
           <UFormField label="Email" name="email" hint="optional">

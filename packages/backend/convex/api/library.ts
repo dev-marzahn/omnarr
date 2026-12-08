@@ -21,7 +21,6 @@ import { z } from 'zod';
 import { internal } from '../_generated/api';
 import type { Doc } from '../_generated/dataModel';
 import type { ActionCtx, QueryCtx } from '../_generated/server';
-import { jellyfinServerId, jellyfinWorkPath } from '../jellyfin/links';
 import { adminAction, adminMutation, adminQuery } from '../lib/functions';
 import { start as startDelete } from '../library/deleteWork';
 import {
@@ -138,13 +137,11 @@ export const detail = adminQuery({
     if (!work) return null;
     const units = await unitsOfWork(ctx, workId);
     const openIssues = await openIssuesByUnit(ctx);
-    const itemPath = await jellyfinWorkPath(ctx, workId, await jellyfinServerId(ctx));
     return {
       work: {
         ...summarize(work, units, openIssues),
         notInTargetCount: await notInTargetCountOf(ctx, units),
         ...(await extrasOf(ctx, work, units, 'detail')),
-        ...(itemPath ? { jellyfinItemPath: itemPath } : {}),
       },
       units: await unitRows(ctx, units, openIssues),
     };

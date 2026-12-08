@@ -4,9 +4,9 @@ import { zid } from 'convex-helpers/server/zod4';
 import { z } from 'zod';
 
 import { LibraryKind } from './dto/library.ts';
+import { JellyfinUserSummary } from './dto/watchImport.ts';
 import { FailureCode } from './failures.ts';
 import { IndexerFailure, IndexerPage, IndexerRequest, IndexerTestResult } from './indexer.ts';
-import { OmnarrBrandingClaim, JellyfinLibraryItem, JellyfinLocale, SetupMode, SetupStepState } from './jellyfin.ts';
 import { ClientKind } from './kinds.ts';
 import { RungHeight } from './ladder.ts';
 import { NamedUnit, NamingContext, Sidecar } from './naming.ts';
@@ -15,7 +15,7 @@ import { LanguageCode } from './release.ts';
 import { SeedGoal } from './seedGoal.ts';
 import { SiteSettings } from './sites.ts';
 
-export { ClientKind, JOB_CLASSES, JobClass } from './kinds.ts';
+export { ClientKind, JOB_CLASSES, JobClass, StoredJobClass } from './kinds.ts';
 
 /** A Unit a Grab expects to find in its download. */
 export const UnitRef = z.object({
@@ -155,17 +155,13 @@ export const RungResult = z
   .strict();
 export type RungResult = z.infer<typeof RungResult>;
 
-export const PublishPayload = z.object({
+export const LegacyPublishPayload = z.object({
   class: z.literal('publish'),
   publicationIds: z.array(zid('publications')),
-  /** The Work's folder under its library root, as in `ImportPayload`. */
   workFolderPath: z.string(),
-  /** The file each Publication makes visible, so the worker can look up the target's item for it. */
   items: z.array(z.object({ publicationId: zid('publications'), path: z.string() })),
-  /** The library the Work is in; the adapter finds the target's library item by `libraryId`. */
   library: z.object({ libraryId: zid('libraries'), root: z.string(), kind: LibraryKind }),
 });
-export type PublishPayload = z.infer<typeof PublishPayload>;
 
 export const LibraryRootState = z.enum(['available', 'missing', 'empty', 'otherDevice', 'unreadable', 'mostMissing']);
 export type LibraryRootState = z.infer<typeof LibraryRootState>;
@@ -249,26 +245,36 @@ export const MaintenancePayload = z.discriminatedUnion('action', [
     action: z.literal('checkLibraryFiles'),
     roots: z.array(z.object({ libraryId: zid('libraries'), path: z.string() })),
   }),
-  // Holds a plaintext password until the job ends. Never log it.
-  z.object({ class: z.literal('maintenance'), action: z.literal('pushJellyfinPassword'), username: z.string(), newPassword: z.string() }),
-  // Jellyfin's first-run setup or a re-run. Holds the admin's plaintext password until the job ends. Never log it.
-  z.object({
-    class: z.literal('maintenance'),
-    action: z.literal('setupJellyfin'),
-    mode: SetupMode,
-    admin: z.object({ username: z.string(), password: z.string() }),
-    locale: JellyfinLocale,
-    libraries: z.array(z.object({ libraryId: zid('libraries'), name: z.string(), kind: LibraryKind, rootPath: z.string() })),
-    /** Jellyfin's remote access setting; its default (true) for now. */
-    remoteAccess: z.boolean(),
-    /** Libraries without metadata or image fetchers: tests only. */
-    offline: z.literal(true).optional(),
-    webUrl: z.string().optional(),
-    brandingClaim: OmnarrBrandingClaim.optional(),
-  }),
 ]);
 export type MaintenancePayload = z.infer<typeof MaintenancePayload>;
 export type MaintenanceAction = MaintenancePayload['action'];
+
+const LegacyPushPasswordPayload = z.object({
+  class: z.literal('maintenance'),
+  action: z.literal('pushJellyfinPassword'),
+  username: z.string(),
+  newPassword: z.string(),
+});
+
+const LegacySetupPayload = z.object({
+  class: z.literal('maintenance'),
+  action: z.literal('setupJellyfin'),
+  mode: z.enum(['firstRun', 'rerun']),
+  admin: z.object({ username: z.string(), password: z.string() }),
+  locale: z.object({ uiCulture: z.string(), metadataCountry: z.string(), metadataLanguage: z.string() }),
+  libraries: z.array(z.object({ libraryId: zid('libraries'), name: z.string(), kind: LibraryKind, rootPath: z.string() })),
+  remoteAccess: z.boolean(),
+  offline: z.literal(true).optional(),
+  webUrl: z.string().optional(),
+  brandingClaim: z.object({ serverName: z.string().optional(), loginDisclaimer: z.string().optional(), customCss: z.string().optional() }).optional(),
+});
+
+const StoredMaintenancePayload = z.discriminatedUnion('action', [...MaintenancePayload.options, LegacyPushPasswordPayload, LegacySetupPayload]);
+
+export type LegacyJellyfinPayload = z.infer<typeof LegacyPushPasswordPayload> | z.infer<typeof LegacySetupPayload>;
+
+export const isLegacyJellyfinPayload = (payload: StoredJobPayload | undefined): payload is LegacyJellyfinPayload =>
+  payload?.class === 'maintenance' && (payload.action === 'setupJellyfin' || payload.action === 'pushJellyfinPassword');
 
 /**
  * One request of a definition indexer, relayed to the worker's
@@ -297,16 +303,58 @@ export const IndexerPageResult = z.union([
   z.object({ ok: z.literal(false), skipped: z.literal('paced') }).strict(),
 ]);
 
+export const WatchImportPayload = z.discriminatedUnion('action', [
+  z.object({ class: z.literal('watchImport'), action: z.literal('inspect') }).strict(),
+  z
+    .object({
+      class: z.literal('watchImport'),
+      action: z.literal('import'),
+      mapping: z.record(z.string(), z.string()),
+    })
+    .strict(),
+]);
+export type WatchImportPayload = z.infer<typeof WatchImportPayload>;
+
+const WatchImportInspectOutcome = z.discriminatedUnion('outcome', [
+  z.object({ outcome: z.literal('noData') }).strict(),
+  z.object({ outcome: z.literal('unreadable'), reason: z.string() }).strict(),
+  z.object({ outcome: z.literal('ready'), lastModifiedAt: z.number(), users: z.array(JellyfinUserSummary) }).strict(),
+]);
+
+const WatchImportRunOutcome = z.discriminatedUnion('outcome', [
+  z.object({ outcome: z.literal('done'), total: z.number().int().nonnegative() }).strict(),
+  z.object({ outcome: z.literal('noData') }).strict(),
+  z.object({ outcome: z.literal('unreadable'), reason: z.string() }).strict(),
+]);
+
+export const WatchImportResult = z.discriminatedUnion('action', [
+  z.object({ class: z.literal('watchImport'), action: z.literal('inspect'), result: WatchImportInspectOutcome }).strict(),
+  z.object({ class: z.literal('watchImport'), action: z.literal('import'), result: WatchImportRunOutcome }).strict(),
+]);
+export type WatchImportResult = z.infer<typeof WatchImportResult>;
+
 export const JobPayload = z.discriminatedUnion('class', [
   DownloadSubmitPayload,
   ImportPayload,
   PreparePayload,
   RungPayload,
-  PublishPayload,
   MaintenancePayload,
   IndexerJobPayload,
+  WatchImportPayload,
 ]);
 export type JobPayload = z.infer<typeof JobPayload>;
+
+export const StoredJobPayload = z.discriminatedUnion('class', [
+  DownloadSubmitPayload,
+  ImportPayload,
+  PreparePayload,
+  RungPayload,
+  LegacyPublishPayload,
+  StoredMaintenancePayload,
+  IndexerJobPayload,
+  WatchImportPayload,
+]);
+export type StoredJobPayload = z.infer<typeof StoredJobPayload>;
 
 export const ImportedFile = z.object({
   path: z.string(),
@@ -351,53 +399,16 @@ export const MaintenanceResult = z.discriminatedUnion('action', [
     unsupported: z.number(),
     pending: z.number(),
   }),
-  z.object({ class: z.literal('maintenance'), action: z.literal('pushJellyfinPassword'), pushed: z.boolean() }),
-  z.object({
-    class: z.literal('maintenance'),
-    action: z.literal('setupJellyfin'),
-    serverId: z.string(),
-    version: z.string(),
-    adminUserId: z.string(),
-    /** Only when the run made a new key. */
-    apiKey: z.string().optional(),
-    libraries: z.array(JellyfinLibraryItem),
-    brandingClaim: OmnarrBrandingClaim,
-    steps: z.array(SetupStepState),
-  }),
 ]);
-
-/**
- * What the playback target made of a published file, which
- * `results.published` compares with the Unit: an episode with the season and
- * episode it read, a movie, or something else.
- */
-export const TargetReading = z.object({
-  kind: z.enum(['episode', 'movie', 'other']),
-  season: z.number().optional(),
-  episode: z.number().optional(),
-  /** A multi-episode file's last episode. */
-  episodeEnd: z.number().optional(),
-  /** An episode filed under the series of another folder than the Work's. */
-  otherSeries: z.literal(true).optional(),
-});
-export type TargetReading = z.infer<typeof TargetReading>;
 
 export const JobResult = z.discriminatedUnion('class', [
   z.object({ class: z.literal('download.submit'), clientRef: z.string() }),
   z.object({ class: z.literal('import'), files: z.array(ImportedFile) }),
   PrepareResult,
   RungResult,
-  z.object({
-    class: z.literal('publish'),
-    targetItemRefs: z.record(zid('publications'), z.string()),
-    /** Absent from a worker that predates the check: the files are taken as read right. */
-    readings: z.record(zid('publications'), TargetReading).optional(),
-    /** Each file's series item, or the movie's own item: the Work's "Open in Jellyfin". Absent from an older worker. */
-    seriesItemRefs: z.record(zid('publications'), z.string()).optional(),
-  }),
   MaintenanceResult,
-  // A search or RSS answer is `outcome`; a connection test's is `test`.
   z.object({ class: z.literal('indexer'), outcome: IndexerPageResult.optional(), test: z.lazy(() => IndexerTestResult).optional() }).strict(),
+  WatchImportResult,
 ]);
 export type JobResult = z.infer<typeof JobResult>;
 

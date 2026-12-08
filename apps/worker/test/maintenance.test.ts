@@ -10,10 +10,8 @@ import { afterEach, beforeEach, describe, expect, test } from 'vite-plus/test';
 import type { NzbgetClient, UsenetLogin } from '../src/clients/nzbget.ts';
 import { dataLayout, type DataLayout } from '../src/fs/layout.ts';
 import { inodeOf } from '../src/fs/space.ts';
-import type { JellyfinClient } from '../src/jellyfin/client.ts';
 import { maintenanceHandler, type MaintenanceDeps } from '../src/jobs/maintenance.ts';
 import { ClientRuntimeStore } from '../src/runtime/clientRuntime.ts';
-import { JobFailure } from '../src/runtime/lease.ts';
 import { FakeBackend } from './fakeBackend.ts';
 import { FakeDownloadClient } from './fakeDownloadClient.ts';
 
@@ -223,45 +221,7 @@ test("a support bundle in a worker set up without the bundle's part fails the jo
   await expect(run({ class: 'maintenance', action: 'buildSupportBundle' })).rejects.toMatchObject({ code: 'pipelineError' });
 });
 
-describe("the playback target's actions", () => {
-  const setupPayload: MaintenancePayload = {
-    class: 'maintenance',
-    action: 'setupJellyfin',
-    mode: 'firstRun',
-    admin: { username: 'leon', password: 'pl4nted' },
-    locale: { uiCulture: 'en-US', metadataCountry: 'US', metadataLanguage: 'en' },
-    libraries: [],
-    remoteAccess: true,
-  };
-  const setupResult = {
-    class: 'maintenance' as const,
-    action: 'setupJellyfin' as const,
-    serverId: 's',
-    version: '12.4.0',
-    adminUserId: 'u',
-    libraries: [],
-    brandingClaim: {},
-    steps: [{ step: 'reachable' as const, state: 'done' as const, at: 1 }],
-  };
-
-  function jellyfin(overrides: Partial<JellyfinClient> = {}) {
-    const calls: string[] = [];
-    const jellyfinClient: JellyfinClient = {
-      setup: async (_payload, onStep) => {
-        onStep('reachable', 'done');
-        onStep('wizard', 'done');
-        return setupResult;
-      },
-      pushPassword: async (username, newPassword) => void calls.push(`push ${username} ${newPassword}`),
-      publish: async () => ({ refs: {}, readings: {} }),
-      forget: async (libraryId, folders) => void calls.push(`forget ${libraryId} ${folders.join(',')}`),
-      observe: async () => [],
-      readWatchState: async () => [],
-      ...overrides,
-    };
-    return { client: jellyfinClient, calls };
-  }
-
+describe('deleteLibraryFiles', () => {
   const runWith = (deps: Partial<MaintenanceDeps>, payload: MaintenancePayload, progress: (f: number, d?: string) => void = () => {}) =>
     maintenanceHandler({ layout, clients: {}, runtime, ...scanDeps(), ...deps })(
       { jobId: 'j' as never, class: 'maintenance', leaseEpoch: 1, payload } as LeasedJob,
@@ -271,36 +231,12 @@ describe("the playback target's actions", () => {
       },
     );
 
-  test('setupJellyfin runs the setup and reports each step through job.progress as <step>:<state>', async () => {
-    const { client: jf } = jellyfin();
-    const progress: (string | undefined)[] = [];
-    expect(await runWith({ jellyfin: jf }, setupPayload, (_f, detail) => progress.push(detail))).toEqual(setupResult);
-    expect(progress).toEqual(['reachable:done', 'wizard:done']);
-  });
-
-  test("setupJellyfin passes the setup's failure on with its reason", async () => {
-    const { client: jf } = jellyfin({
-      setup: async () => {
-        throw new JobFailure('jellyfinSetupNeeded', 'refused', { reason: 'credentialsNeeded', step: 'apiKey' });
-      },
-    });
-    await expect(runWith({ jellyfin: jf }, setupPayload)).rejects.toMatchObject({ code: 'jellyfinSetupNeeded', data: { reason: 'credentialsNeeded' } });
-  });
-
-  test('pushJellyfinPassword pushes the new password', async () => {
-    const { client: jf, calls } = jellyfin();
-    const result = await runWith({ jellyfin: jf }, { class: 'maintenance', action: 'pushJellyfinPassword', username: 'leon', newPassword: 'p3' });
-    expect(result).toEqual({ class: 'maintenance', action: 'pushJellyfinPassword', pushed: true });
-    expect(calls).toEqual(['push leon p3']);
-  });
-
-  test('deleteLibraryFiles asks the target to forget the folders after deleting them', async () => {
-    const { client: jf, calls } = jellyfin();
+  test('deleteLibraryFiles removes the library folder and reports it removed', async () => {
     const movie = join(layout.library, 'movies', 'Quiet Harbour (2020)');
     await mkdir(movie, { recursive: true });
     await writeFile(join(movie, 'm.mkv'), 'x');
     const result = await runWith(
-      { target: jf },
+      {},
       {
         class: 'maintenance',
         action: 'deleteLibraryFiles',
@@ -310,11 +246,9 @@ describe("the playback target's actions", () => {
       },
     );
     expect(result).toEqual({ class: 'maintenance', action: 'deleteLibraryFiles', removedPaths: ['/data/library/movies/Quiet Harbour (2020)'] });
-    expect(calls).toEqual(['forget lib-movies /data/library/movies/Quiet Harbour (2020)']);
   });
 
   test("deleteLibraryFiles also removes an upgrade's old original under originals/ and a held upgrade file, but nothing else outside the library", async () => {
-    const { client: jf } = jellyfin();
     const original = join(layout.originals, 'series', 'Show', 'old.mkv');
     const held = join(layout.held, 'import1');
     const download = join(layout.usenetDownloads, 'keep.mkv');
@@ -323,7 +257,7 @@ describe("the playback target's actions", () => {
       await writeFile(path, 'x');
     }
     const result = await runWith(
-      { target: jf },
+      {},
       {
         class: 'maintenance',
         action: 'deleteLibraryFiles',
@@ -337,13 +271,12 @@ describe("the playback target's actions", () => {
   });
 
   test("deleteLibraryFiles removes a library's last Rung and the folders it emptied, keeping the ladder's library folder", async () => {
-    const { client: jf } = jellyfin();
     const rung = join(layout.ladder, 'series', 'Show (2019)', 'Season 01', 'E1 - 720p.mp4');
     await mkdir(join(rung, '..'), { recursive: true });
     await writeFile(rung, 'x');
     const path = '/data/ladder/series/Show (2019)/Season 01/E1 - 720p.mp4';
     const result = await runWith(
-      { target: jf },
+      {},
       {
         class: 'maintenance',
         action: 'deleteLibraryFiles',
@@ -358,7 +291,6 @@ describe("the playback target's actions", () => {
   });
 
   test('deleteLibraryFiles leaves a path that now holds another file than the one recorded: a new Rung under an old Rung name', async () => {
-    const { client: jf } = jellyfin();
     const rung = join(layout.ladder, 'series', 'Show (2019)', 'Season 01', 'E1 - 720p.mp4');
     await mkdir(join(rung, '..'), { recursive: true });
     await writeFile(rung, 'old');
@@ -367,7 +299,7 @@ describe("the playback target's actions", () => {
     await rename(`${rung}.new`, rung);
     const path = '/data/ladder/series/Show (2019)/Season 01/E1 - 720p.mp4';
     const result = await runWith(
-      { target: jf },
+      {},
       {
         class: 'maintenance',
         action: 'deleteLibraryFiles',
@@ -382,7 +314,6 @@ describe("the playback target's actions", () => {
   });
 
   test('deleteLibraryFiles for a deleted Work removes its kept originals and the folders it emptied, never a root or a folder still holding anything', async () => {
-    const { client: jf } = jellyfin();
     const work = join(layout.series, 'Show (2019)');
     const kept = join(layout.originals, 'series', 'Show (2019)', 'Season 01', 'E1.mkv');
     const other = join(layout.series, 'Other (2020)', 'E1.mkv');
@@ -390,10 +321,9 @@ describe("the playback target's actions", () => {
       await mkdir(join(path, '..'), { recursive: true });
       await writeFile(path, 'x');
     }
-    // A file the backend doesn't track keeps Season 02, and so the Work folder.
     await writeFile(join(work, 'Season 02', 'notes.txt'), 'x');
     const result = await runWith(
-      { target: jf },
+      {},
       {
         class: 'maintenance',
         action: 'deleteLibraryFiles',
@@ -416,7 +346,6 @@ describe("the playback target's actions", () => {
   });
 
   test('deleteLibraryFiles empties a Work folder up to its library root, and leaves an originalsFolder that names a root or lies outside originals/', async () => {
-    const { client: jf } = jellyfin();
     const movie = join(layout.movies, 'Quiet Harbour (2020)', 'm.mkv');
     const keptElsewhere = join(layout.originals, 'movies', 'Other (2021)', 'o.mkv');
     for (const path of [movie, keptElsewhere]) {
@@ -424,13 +353,10 @@ describe("the playback target's actions", () => {
       await writeFile(path, 'x');
     }
     for (const originalsFolder of ['/data/originals/movies', '/data/originals', '/data/library/movies'])
-      await runWith(
-        { target: jf },
-        { class: 'maintenance', action: 'deleteLibraryFiles', paths: [], libraryId: 'lib-movies' as never, folders: [], originalsFolder },
-      );
+      await runWith({}, { class: 'maintenance', action: 'deleteLibraryFiles', paths: [], libraryId: 'lib-movies' as never, folders: [], originalsFolder });
     expect(await exists(keptElsewhere)).toBe(true);
     await runWith(
-      { target: jf },
+      {},
       {
         class: 'maintenance',
         action: 'deleteLibraryFiles',
@@ -444,7 +370,6 @@ describe("the playback target's actions", () => {
   });
 
   test('deleteLibraryFiles removes nothing for an originalsFolder that climbs out with `..` or is empty', async () => {
-    const { client: jf } = jellyfin();
     const libraryFile = join(layout.movies, 'Quiet Harbour (2020)', 'm.mkv');
     const kept = join(layout.originals, 'series', 'Show (2019)', 'E1.mkv');
     for (const path of [libraryFile, kept]) {
@@ -452,31 +377,9 @@ describe("the playback target's actions", () => {
       await writeFile(path, 'x');
     }
     for (const originalsFolder of ['/data/originals/series/../../library/movies', '/data/originals/series/Show (2019)/../..', '/data/originals/series/..', ''])
-      await runWith(
-        { target: jf },
-        { class: 'maintenance', action: 'deleteLibraryFiles', paths: [], libraryId: 'lib-movies' as never, folders: [], originalsFolder },
-      );
+      await runWith({}, { class: 'maintenance', action: 'deleteLibraryFiles', paths: [], libraryId: 'lib-movies' as never, folders: [], originalsFolder });
     expect(await exists(libraryFile)).toBe(true);
     expect(await exists(kept)).toBe(true);
-  });
-
-  test('a forget that fails is logged, and the deletion still completes', async () => {
-    const logs: string[] = [];
-    const { client: jf } = jellyfin({
-      forget: async () => {
-        throw new JobFailure('jellyfinUnavailable', 'Jellyfin did not answer (POST /Items/<id>/Refresh).');
-      },
-    });
-    const result = await runWith(
-      { target: jf, log: (m) => logs.push(m) },
-      { class: 'maintenance', action: 'deleteLibraryFiles', paths: [], libraryId: 'lib-movies' as never, folders: ['/data/library/movies/X'] },
-    );
-    expect(result).toMatchObject({ action: 'deleteLibraryFiles' });
-    expect(logs).toEqual(['forget after deleteLibraryFiles failed: jellyfinUnavailable']);
-  });
-
-  test('without Jellyfin configured, its actions fail without touching anything', async () => {
-    await expect(runWith({}, setupPayload)).rejects.toMatchObject({ code: 'pipelineError' });
   });
 });
 

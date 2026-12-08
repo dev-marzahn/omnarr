@@ -13,7 +13,7 @@ describe('limitsFrom: the test-only overrides in OMNARR_TEST_LIMITS', () => {
     expect(limits.vpnDownAfterMs).toBe(3000);
     expect(limits.torrentStallMs).toBe(60_000);
     expect(limits.vpnStableMs).toBe(2 * 60_000);
-    expect(limits.maxAttempts).toEqual({ 'download.submit': 5, import: 5, publish: 5, prepare: 2, rung: 2, maintenance: 3, indexer: 1 });
+    expect(limits.maxAttempts).toEqual({ 'download.submit': 5, import: 5, prepare: 2, rung: 2, maintenance: 3, indexer: 1, watchImport: 1 });
   });
 
   test('a limit that tests may not lower is refused, by name', () => {
@@ -43,8 +43,6 @@ describe('limitsFrom: the test-only overrides in OMNARR_TEST_LIMITS', () => {
       leaseMs: 60 * SECOND,
       heartbeatMs: 20 * SECOND,
       handshakeRetryMs: 60 * SECOND,
-      jellyfinReachableMs: 3 * MINUTE,
-      playbackPollMs: 30 * SECOND,
       backoffBaseMs: 30 * SECOND,
       setupLockMs: 15 * MINUTE,
       nyaaIntervalMs: 5 * SECOND,

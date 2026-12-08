@@ -39,13 +39,13 @@ describe('changeErrorText', () => {
   });
 });
 
-test('the Jellyfin sign-out copy, with the line about other browsers', () => {
+test('the sign-out copy names other browsers', () => {
   expect(BEFORE_CHANGE).toEqual({
-    title: 'Jellyfin will sign you out on your devices.',
-    description: 'Sign in again with your new password. omnarr signs you out in your other browsers too; this one stays signed in.',
+    title: 'Your other browsers will be signed out.',
+    description: 'This browser stays signed in; sign in again elsewhere with your new password.',
   });
   expect(CHANGED).toEqual({
     title: 'Password changed.',
-    description: 'Jellyfin has signed you out on your devices, and omnarr in your other browsers. Sign in there with your new password.',
+    description: 'Your other browsers have been signed out. Sign in there with your new password.',
   });
 });

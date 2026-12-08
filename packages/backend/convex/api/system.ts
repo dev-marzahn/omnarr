@@ -23,7 +23,6 @@ import { adminAction, adminMutation, adminQuery } from '../lib/functions';
 import { librarySizeOf } from '../library/size';
 import { settingsRow } from '../setup/settings';
 import { updateCheckOf } from '../updates';
-import { jellyfinStatusOf } from './jellyfin';
 
 /** The System page's VPN line: the reading without its check time. */
 const vpnLine = ({ checkedAt: _checkedAt, ...line }: NonNullable<NonNullable<Doc<'downloadClients'>['status']>['vpn']>) => line;
@@ -205,7 +204,6 @@ export async function systemStatusOf(ctx: QueryCtx): Promise<SystemStatus> {
     indexers: indexers.map((row) => ({ indexerId: row._id, name: row.name, enabled: row.enabled, health: row.health })),
     clients,
     jobCounts: await jobCountsOf(ctx),
-    jellyfin: await jellyfinStatusOf(ctx),
     ...(supportBundle ? { supportBundle } : {}),
     release: { version, check: updateCheckOf(version, (await settingsRow(ctx))?.updateCheck) },
   };

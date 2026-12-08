@@ -95,8 +95,6 @@ describe('desiredVariables', () => {
       },
       'OMNARR_CONVEX_URL is not an http(s) URL without a path',
     ],
-    [{ OMNARR_JELLYFIN_URL: 'https://jf.example.net/jellyfin' }, 'OMNARR_JELLYFIN_URL is not an http(s) URL without a path'],
-    [{ OMNARR_JELLYFIN_URL: 'not a url' }, 'OMNARR_JELLYFIN_URL is not an http(s) URL without a path'],
     [{ OMNARR_STREAM_URL: 'https://stream.example.net/stream' }, 'OMNARR_STREAM_URL is not an http(s) URL without a path'],
     [
       { OMNARR_WEB_URL: 'https://a.example.net', OMNARR_STREAM_URL: 'https://s.example.net' },
@@ -113,12 +111,17 @@ describe('desiredVariables', () => {
     ],
     [{ OMNARR_WEB_PORT: '0' }, 'OMNARR_WEB_PORT is not a port from 1 to 65535'],
     [{ OMNARR_CONVEX_PORT: '70000' }, 'OMNARR_CONVEX_PORT is not a port from 1 to 65535'],
-    [{ OMNARR_JELLYFIN_PORT: '80a' }, 'OMNARR_JELLYFIN_PORT is not a port from 1 to 65535'],
     [{ OMNARR_UPDATE_CHECK: 'yes' }, 'OMNARR_UPDATE_CHECK is neither on nor off'],
   ])('%o is refused: %s', (env, error) => {
     const result = desiredVariables(env, files);
     expect(result.errors).toEqual([error]);
     expect(result.set).toEqual({});
+  });
+
+  test('leftover OMNARR_JELLYFIN_URL and OMNARR_JELLYFIN_PORT from an earlier install are ignored', () => {
+    const { set, errors } = desiredVariables({ OMNARR_JELLYFIN_URL: 'not a url', OMNARR_JELLYFIN_PORT: '80a' }, files);
+    expect(errors).toEqual([]);
+    expect(set).toEqual(desiredVariables({}, files).set);
   });
 
   test('a missing secrets file is named, and nothing is set', () => {

@@ -269,25 +269,6 @@ describe('maintenance payloads', () => {
   });
 });
 
-describe('publish', () => {
-  const payload = {
-    class: 'publish',
-    publicationIds: ['p1'],
-    workFolderPath: '/data/library/series/Harbour Lights (2021) [tmdbid-1001]',
-    items: [{ publicationId: 'p1', path: '/data/library/series/Harbour Lights (2021) [tmdbid-1001]/Season 01/E1.mkv' }],
-    library: { libraryId: 'l1', root: '/data/library/series', kind: 'series' },
-  };
-
-  test('names the Work folder and the library', () => {
-    expect(JobPayload.parse(payload)).toEqual(payload);
-  });
-
-  test('a payload without the library is rejected', () => {
-    const { library: _, ...rest } = payload;
-    expect(() => JobPayload.parse(rest)).toThrow();
-  });
-});
-
 describe('the download job contracts', () => {
   const submit = {
     class: 'download.submit',

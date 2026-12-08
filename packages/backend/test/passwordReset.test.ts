@@ -26,7 +26,7 @@ const all = (model: string) =>
       ).page,
   );
 
-test('the credential gets the new password, every session is deleted, and a push is enqueued', async () => {
+test('the credential gets the new password, every session is deleted, and no push job is enqueued', async () => {
   const [user] = await all('user');
   for (const token of ['a', 'b'])
     await t.run((ctx) =>
@@ -40,10 +40,6 @@ test('the credential gets the new password, every session is deleted, and a push
   const [account] = await all('account');
   expect(await verifyPassword({ hash: account!.password as string, password: 'the-new-password' })).toBe(true);
   expect(await all('session')).toEqual([]);
-  const pushes = await t.run(async (ctx) =>
-    (await ctx.db.query('jobs').collect()).filter((job) => job.payload?.class === 'maintenance' && job.payload.action === 'pushJellyfinPassword'),
-  );
-  expect(pushes.map((job) => job.payload)).toEqual([
-    { class: 'maintenance', action: 'pushJellyfinPassword', username: 'leon', newPassword: 'the-new-password' },
-  ]);
+  const jobs = await t.run((ctx) => ctx.db.query('jobs').collect());
+  expect(jobs).toEqual([]);
 });

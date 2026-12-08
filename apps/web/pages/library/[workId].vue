@@ -16,7 +16,6 @@ import type { SetMonitoredRequest, UnitRow } from '@omnarr/contracts';
 
 import { workCrumbs } from '~/lib/breadcrumbs';
 import { activeDownloadsLine } from '~/lib/downloads';
-import { jellyfinItemUrl, openInJellyfinItems } from '~/lib/jellyfin';
 import { alreadySearchingToast, seasonKey, workLine, workMenu } from '~/lib/library';
 import { prepareAllDialog, prepareAllLabel, prepareAllToast } from '~/lib/preparation';
 import { routeId } from '~/lib/routeId';
@@ -82,7 +81,6 @@ function toggleSeason(group: SeasonGroup, on: boolean) {
 const searchNow = useMutation(api.api.units.searchNow);
 const searchAndPick = useSearchAndPick();
 const cancelPreparation = useMutation(api.api.units.cancelPreparation);
-const jellyfinAddress = useJellyfinAddress();
 
 // Preparation: "Prepare now" on a Unit, Cancel on a Preparing one, "Prepare all (N)" for the Work.
 const { data: playback } = useQuery(api.api.playback.get, () => (work.value ? { libraryId: work.value.libraryId } : 'skip'));
@@ -120,7 +118,6 @@ function onRowAction(unit: UnitRow, kind: RowActionKind) {
   if (kind === 'cancelGrab' && unit.download) return (cancellingGrab.value = unit.download.grabId);
   if (kind === 'cancelPreparation') return run(`row:${unit.unitId}`, () => cancelPreparation({ unitId: unit.unitId }), "The preparation couldn't be cancelled");
   if (kind === 'prepareNow') return (preparing.value = unit);
-  if (kind === 'jellyfin' && unit.jellyfinItemPath) return window.open(jellyfinItemUrl(jellyfinAddress.value, unit.jellyfinItemPath), '_blank', 'noopener');
   if (kind === 'monitor' || kind === 'stopMonitoring') return change(unit.unitId, { kind: 'units', unitIds: [unit.unitId] }, kind === 'monitor');
   return navigateTo(`/items/${unit.unitId}`);
 }
@@ -167,8 +164,6 @@ const actions = computed(() => {
     list.push({ label: prepareAllLabel(notInTarget.value), icon: 'i-lucide-wand-sparkles', onClick: () => (confirmPrepareAll.value = true) });
   return list;
 });
-// A series' Files and Blocklist tabs, and its "…": Open in Jellyfin once a publish has recorded the series' item,
-// Edit monitoring and Delete series… A movie reads both for its delete confirm.
 const { data: files } = useQuery(api.api.library.files, () => (work.value ? { workId: work.value.workId } : 'skip'));
 const { data: blocklist } = useQuery(api.api.library.blocklist, () => (work.value ? { workId: work.value.workId } : 'skip'));
 const editingMonitoring = ref(false);
@@ -188,16 +183,15 @@ const deleteFacts = computed(() => {
   };
 });
 
-// A movie's "…" mirrors it: Open in Jellyfin, its item's Prepare now and Search and pick, Edit monitoring, Delete movie….
 const menu = computed(() => {
   const w = work.value;
   if (!w) return [];
   const editMonitoring = () => (editingMonitoring.value = true);
   const onDelete = () => (deleting.value = true);
-  if (!isMovie.value) return workMenu('series', openInJellyfinItems(jellyfinAddress.value, w.jellyfinItemPath), { editMonitoring, delete: onDelete });
+  if (!isMovie.value) return workMenu('series', { editMonitoring, delete: onDelete });
   const unit = movieUnit.value;
   if (!unit) return [];
-  return workMenu('movie', openInJellyfinItems(jellyfinAddress.value, w.jellyfinItemPath ?? unit.jellyfinItemPath), {
+  return workMenu('movie', {
     editMonitoring,
     delete: onDelete,
     ...(unit.state === 'notInTargetFormat' ? { prepareNow: () => (preparing.value = unit) } : {}),

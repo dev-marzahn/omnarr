@@ -24,7 +24,6 @@ import { fileRows, preparationEntries } from '~/lib/preparation';
 import { preparingProgress } from '~/lib/preparingProgress';
 import {
   pickedReleaseFailed,
-  playText,
   runHeader,
   runPercent,
   searchOfferState,
@@ -46,8 +45,6 @@ const others = computed(() => preparation.value.others.filter((event) => event.s
 const order = ref<'newest' | 'oldest'>('newest');
 const cards = computed(() => timelineCards(props.timeline.runs, preparation.value.entries, order.value));
 const files = computed(() => fileRows(props.timeline.files));
-const { data: plays } = useQuery(api.api.units.plays, () => ({ unitId: props.unitId }));
-const playTime = new Intl.DateTimeFormat(undefined, { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
 
 // The Candidates tab: which search, newest first; a new search (Search and pick) becomes the shown one.
 const newestRun = computed(() => [...props.timeline.runs].sort((a, b) => b.startedAt - a.startedAt)[0]);
@@ -116,7 +113,6 @@ const tabs = computed(() => [
   { value: 'timeline', label: 'Timeline', icon: 'i-lucide-history' },
   { value: 'candidates', label: 'Candidates', icon: 'i-lucide-list', count: search.value?.candidates.length ?? 0 },
   { value: 'files', label: 'Files', icon: 'i-lucide-file', count: files.value.length },
-  { value: 'plays', label: 'Plays', icon: 'i-lucide-play', count: plays.value?.length ?? 0 },
 ]);
 const tab = useQueryChoice('tab', () => tabs.value.map((item) => item.value), 'timeline');
 const summary = computed(() => {
@@ -299,18 +295,6 @@ const summary = computed(() => {
         <p class="font-mono text-xs text-muted break-all">{{ file.folder }}</p>
         <p v-if="file.sidecars.length" class="text-xs text-muted">Subtitle files: {{ file.sidecars.join(', ') }}</p>
       </li>
-    </ul>
-  </template>
-
-  <template v-else>
-    <UEmpty
-      v-if="!plays?.length"
-      icon="i-lucide-play"
-      title="Not played yet"
-      description="Plays in Jellyfin show here, with how each device played the file."
-    />
-    <ul v-else class="divide-y divide-default rounded-lg ring ring-default text-sm">
-      <li v-for="(play, i) in plays" :key="i" class="px-4 py-2.5">{{ playText(play, playTime.format) }}</li>
     </ul>
   </template>
 </template>

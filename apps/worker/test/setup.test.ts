@@ -21,8 +21,6 @@ beforeEach(() => {
     nzbgetConfig: join(root, 'nzbget-config'),
     qbittorrentConfig: join(root, 'qbittorrent-config'),
     gluetunAuth: join(root, 'gluetun-auth'),
-    jellyfinConfig: join(root, 'jellyfin-config'),
-    jellyfinCache: join(root, 'jellyfin-cache'),
     data: join(root, 'data'),
     vpn: join(root, 'vpn'),
     backups: join(root, 'backups'),
@@ -155,7 +153,7 @@ test("the clients' files and the secrets get PUID:PGID; backend-secrets and back
   expect(owners.get(join(mounts.backendSecrets, 'stream_signing_secret'))).toBe('0:0');
   expect(owners.get(join(mounts.nzbgetConfig, 'nzbget.conf'))).toBe('1000:1001');
   expect(owners.get(join(mounts.qbittorrentConfig, 'qBittorrent/config/qBittorrent.conf'))).toBe('1000:1001');
-  for (const dir of [mounts.jellyfinConfig, mounts.jellyfinCache, mounts.vpn]) expect(owners.get(dir)).toBe('1000:1001');
+  expect(owners.get(mounts.vpn)).toBe('1000:1001');
   expect(owners.get(mounts.backendSecrets)).toBe('0:0');
   expect(owners.get(join(mounts.backendSecrets, 'worker_token'))).toBe('0:0');
   expect(owners.get(mounts.backups)).toBe('0:0');
@@ -176,10 +174,10 @@ describe('checks', () => {
   });
 
   test('a missing mount fails with its path, before any write', () => {
-    rmSync(mounts.jellyfinCache, { recursive: true });
+    rmSync(mounts.vpn, { recursive: true });
     const { code, output } = run();
     expect(code).toBe(1);
-    expect(output).toContain(`[setup] checks failed: ${mounts.jellyfinCache} is not mounted`);
+    expect(output).toContain(`[setup] checks failed: ${mounts.vpn} is not mounted`);
     expect(() => statSync(join(mounts.backendSecrets, 'worker_token'))).toThrow();
   });
 });

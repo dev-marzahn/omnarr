@@ -31,7 +31,6 @@ const look = computed(() => {
   if (kind === 'openIssue' || kind === 'searchNow' || kind === 'searchAndPick') return { color: 'neutral' as const, variant: 'outline' as const };
   return { color: 'neutral' as const, variant: 'ghost' as const };
 });
-const iconOnly = computed(() => primary.value?.kind === 'jellyfin');
 </script>
 
 <template>
@@ -62,19 +61,16 @@ const iconOnly = computed(() => primary.value?.kind === 'jellyfin');
       <p v-else-if="unitDetail(unit)" class="text-xs text-muted">{{ unitDetail(unit) }}</p>
     </div>
     <div class="col-start-3 row-start-1 flex items-center justify-end gap-1 sm:col-start-4">
-      <UTooltip v-if="primary" :text="primary.label" :disabled="!iconOnly">
-        <UButton
-          size="xs"
-          :color="look.color"
-          :variant="look.variant"
-          :icon="iconOnly ? primary.icon : undefined"
-          :label="iconOnly ? undefined : primary.label"
-          :square="iconOnly"
-          :aria-label="primary.label"
-          :loading="busy"
-          @click="emit('action', primary.kind)"
-        />
-      </UTooltip>
+      <UButton
+        v-if="primary"
+        size="xs"
+        :color="look.color"
+        :variant="look.variant"
+        :label="primary.label"
+        :aria-label="primary.label"
+        :loading="busy"
+        @click="emit('action', primary.kind)"
+      />
       <UDropdownMenu :items="menu" :content="{ align: 'end' }">
         <UButton size="xs" color="neutral" variant="ghost" icon="i-lucide-ellipsis" square :aria-label="`More for ${title}`" />
       </UDropdownMenu>

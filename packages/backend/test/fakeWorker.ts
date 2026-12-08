@@ -10,7 +10,6 @@ import {
   type ClientStatus,
   type ClientStatusReport,
   type DownloadReport,
-  type FailureData,
   type ImportPayload,
   type JobClass,
   type JobResult,
@@ -162,12 +161,8 @@ export async function fakeWorker(t: Backend, workerId = 'w1') {
   /** Completes a leased job with this result, as the worker's `job.complete` does. */
   const complete = (job: LeasedJob, result: JobResult) =>
     t.mutation(api.jobs.queue.complete, { ...worker, jobId: job.jobId, leaseEpoch: job.leaseEpoch, result });
-  const fail = (
-    job: LeasedJob,
-    failureCode: Parameters<typeof t.mutation<typeof api.jobs.queue.fail>>[1]['failureCode'],
-    detail = 'Failed.',
-    data?: FailureData,
-  ) => t.mutation(api.jobs.queue.fail, { ...worker, jobId: job.jobId, leaseEpoch: job.leaseEpoch, failureCode, detail, ...(data ? { data } : {}) });
+  const fail = (job: LeasedJob, failureCode: Parameters<typeof t.mutation<typeof api.jobs.queue.fail>>[1]['failureCode'], detail = 'Failed.') =>
+    t.mutation(api.jobs.queue.fail, { ...worker, jobId: job.jobId, leaseEpoch: job.leaseEpoch, failureCode, detail });
   const report = (reports: DownloadReport) => t.mutation(api.jobs.downloads.report, { ...worker, sessionId, reports });
   /** `imports.resolveFiles` for a leased import. */
   const resolveFiles = (job: LeasedJob, files: { relPath: string; sizeBytes: number }[]) =>
@@ -258,20 +253,9 @@ export async function fakeWorker(t: Backend, workerId = 'w1') {
       report([{ downloadId, outcome: 'failed', ...(failureCode ? { failureCode } : {}), clientStatus: status(clientStage, 0.6) }]),
     /** The reconciler saw the item deleted in the client. */
     removed: (downloadId: Id<'downloads'>) => report([{ downloadId, outcome: 'removed', clientStatus: status('DELETED/MANUAL', 0.6) }]),
-    /** Claims every queued import and runs it: by default one release-named WEB-DL per expected Unit (the standard WEB-DL's probe). */
     async importAll(options: ImportOptions = {}): Promise<LeasedJob[]> {
       const jobs = await claim('import');
       for (const job of jobs) await runImport(job, options);
-      return jobs;
-    },
-    /** Claims every queued publish and completes it: Jellyfin sees every file. */
-    async publishAll(): Promise<LeasedJob[]> {
-      const jobs = await claim('publish');
-      for (const job of jobs) {
-        if (job.payload.class !== 'publish') continue;
-        const targetItemRefs = Object.fromEntries(job.payload.publicationIds.map((id) => [id, `jf-${id}`]));
-        await complete(job, { class: 'publish', targetItemRefs });
-      }
       return jobs;
     },
   };

@@ -12,7 +12,6 @@ import { enqueueJob } from '../jobs/queue';
 import { recomputeUnits } from '../lib/derivedState';
 import { dismissIssue } from '../lib/issues';
 import { removeOrphans } from '../library/deleteWork';
-import { moveUnitFiles, publishAt } from '../library/naming';
 import { enqueueSourceFetch } from '../metadata/pool';
 import { addToBlocklist, blocklistEntryFor, removeForCandidate } from '../pipeline/blocklist';
 import { cancelGrab, startGrab } from '../pipeline/grabs';
@@ -63,26 +62,6 @@ async function regrab(ctx: MutationCtx, grab: Doc<'grabs'>): Promise<void> {
   });
 }
 
-/** The Unit's file versions whose Publication failed: "Retry now" publishes them again (`jellyfinUnavailable`). */
-async function republishFailed(ctx: MutationCtx, unitId: Id<'units'>): Promise<boolean> {
-  const publications = await ctx.db
-    .query('publications')
-    .withIndex('by_unit', (q) => q.eq('unitId', unitId))
-    .filter((q) => q.eq(q.field('state'), 'failed'))
-    .collect();
-  const files = new Set<Id<'files'>>();
-  for (const publication of publications) {
-    const version = await ctx.db.get(publication.fileVersionId);
-    if (version) files.add(version.fileId);
-  }
-  for (const fileId of files) {
-    const file = (await ctx.db.get(fileId))!;
-    await publishAt(ctx, fileId, file.path, { failed: true }, 'Publishing again.');
-  }
-  return files.size > 0;
-}
-
-/** `diskFull`'s "Retry now": the jobs waiting for space are queued at once; their space check runs again. */
 async function wakeDiskWaits(ctx: MutationCtx): Promise<void> {
   for (const cls of JOB_CLASSES) {
     const waiting = await ctx.db
@@ -100,8 +79,6 @@ async function retryNow(ctx: MutationCtx, issue: Doc<'issues'>): Promise<void> {
     await ctx.scheduler.runAfter(0, internal.metadata.schedule.tick, {});
     return;
   }
-  // A file already in the library only needs its publish again; anything earlier needs the release again.
-  if (issue.unitId && (await republishFailed(ctx, issue.unitId))) return;
   await regrab(ctx, await grabOf(ctx, issue));
 }
 
@@ -200,7 +177,7 @@ export async function act(ctx: MutationCtx, issueId: Id<'issues'>, action: Issue
       await ctx.db.patch(issue._id, { state: 'resolved', resolvedAt: Date.now() });
       break;
     case 'moveToLibraryNaming':
-      if (!issue.unitId || (await moveUnitFiles(ctx, issue.unitId)) === 0) refuse('The file already has its library name.');
+      refuse('Jellyfin was removed.');
       break;
     case 'dismiss':
       try {

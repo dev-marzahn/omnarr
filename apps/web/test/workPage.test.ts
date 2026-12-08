@@ -2,7 +2,6 @@
 import type { BlocklistEntry, UnitRow, WorkFileRow } from '@omnarr/contracts';
 import { describe, expect, test } from 'vite-plus/test';
 
-import { openInJellyfinItems } from '../lib/jellyfin';
 import { blocklistRows, deleteConfirmed, deleteWorkDialog, monitoringDescription, seasonKey, unblockConfirm, workMenu } from '../lib/library';
 import { workFileRows } from '../lib/preparation';
 
@@ -33,45 +32,22 @@ const file = (overrides: Partial<WorkFileRow>): WorkFileRow => ({
   ...overrides,
 });
 
-describe('the series "…" menu\'s Open in Jellyfin', () => {
-  test("opens the series' item at the Jellyfin address, in a new tab", () => {
-    expect(openInJellyfinItems('http://192.168.1.20:8096', '/web/#/details?id=jf-series-1&serverId=srv1')).toEqual([
-      {
-        label: 'Open in Jellyfin',
-        icon: 'i-lucide-external-link',
-        to: 'http://192.168.1.20:8096/web/#/details?id=jf-series-1&serverId=srv1',
-        target: '_blank',
-      },
-    ]);
-  });
-
-  test('is hidden until the backend knows the item', () => {
-    expect(openInJellyfinItems('http://192.168.1.20:8096', undefined)).toEqual([]);
-  });
-});
-
 describe('the Work page\'s "…" (a movie\'s too)', () => {
-  const jellyfin = openInJellyfinItems('http://jf:8096', '/web/#/details?id=jf-1&serverId=srv1');
   const noop = () => {};
   const labels = (items: ReturnType<typeof workMenu>) => items.map((item) => ('label' in item ? item.label : '—'));
 
-  test('a series: Open in Jellyfin, Edit monitoring, separator, Delete series…', () => {
-    expect(labels(workMenu('series', jellyfin, { editMonitoring: noop, delete: noop }))).toEqual([
-      'Open in Jellyfin',
-      'Edit monitoring',
-      '—',
-      'Delete series…',
-    ]);
+  test('a series: Edit monitoring, separator, Delete series…', () => {
+    expect(labels(workMenu('series', { editMonitoring: noop, delete: noop }))).toEqual(['Edit monitoring', '—', 'Delete series…']);
   });
 
   test("a movie mirrors it, with its item's actions before Edit monitoring; Delete movie… in red", () => {
-    const menu = workMenu('movie', jellyfin, { editMonitoring: noop, delete: noop, prepareNow: noop, searchAndPick: noop });
-    expect(labels(menu)).toEqual(['Open in Jellyfin', 'Prepare now', 'Search and pick', 'Edit monitoring', '—', 'Delete movie…']);
+    const menu = workMenu('movie', { editMonitoring: noop, delete: noop, prepareNow: noop, searchAndPick: noop });
+    expect(labels(menu)).toEqual(['Prepare now', 'Search and pick', 'Edit monitoring', '—', 'Delete movie…']);
     expect(menu.at(-1)).toMatchObject({ label: 'Delete movie…', color: 'error', icon: 'i-lucide-trash' });
   });
 
-  test('a movie not yet in Jellyfin, nothing to prepare: Search and pick, Edit monitoring, Delete movie…', () => {
-    expect(labels(workMenu('movie', [], { editMonitoring: noop, delete: noop, searchAndPick: noop }))).toEqual([
+  test('a movie with nothing to prepare: Search and pick, Edit monitoring, Delete movie…', () => {
+    expect(labels(workMenu('movie', { editMonitoring: noop, delete: noop, searchAndPick: noop }))).toEqual([
       'Search and pick',
       'Edit monitoring',
       '—',
@@ -81,7 +57,7 @@ describe('the Work page\'s "…" (a movie\'s too)', () => {
 
   test('the items call their handlers', () => {
     const called: string[] = [];
-    const menu = workMenu('movie', [], { editMonitoring: () => called.push('edit'), delete: () => called.push('delete') });
+    const menu = workMenu('movie', { editMonitoring: () => called.push('edit'), delete: () => called.push('delete') });
     for (const item of menu) if ('onSelect' in item) item.onSelect?.();
     expect(called).toEqual(['edit', 'delete']);
   });
@@ -142,9 +118,9 @@ describe('the Delete confirm', () => {
       downloads: { title: '5 active downloads are cancelled', description: 'Their partial downloads and staging folders are removed.' },
       files: {
         title: '22 files in the library',
-        description: 'They stay on disk and in Jellyfin unless you tick the box below. A later scan of untracked media can find them again.',
+        description: 'They stay on disk unless you tick the box below. A later scan of untracked media can find them again.',
       },
-      deleteFilesHelp: "Deletes the 22 files (41.6 GB) and refreshes Jellyfin, so the episodes leave Jellyfin too. Can't be undone.",
+      deleteFilesHelp: "Deletes the 22 files (41.6 GB) from disk. Can't be undone.",
       blocklist: "The series' 4 blocklist entries are deleted with it.",
       confirm: 'Delete series',
       failure: "The series couldn't be deleted",
@@ -158,9 +134,9 @@ describe('the Delete confirm', () => {
       subtitle: 'The movie and its history leave omnarr.',
       files: {
         title: '1 file in the library',
-        description: 'They stay on disk and in Jellyfin unless you tick the box below. A later scan of untracked media can find them again.',
+        description: 'They stay on disk unless you tick the box below. A later scan of untracked media can find them again.',
       },
-      deleteFilesHelp: "Deletes the 1 file (8.4 GB) and refreshes Jellyfin, so the movie leaves Jellyfin too. Can't be undone.",
+      deleteFilesHelp: "Deletes the 1 file (8.4 GB) from disk. Can't be undone.",
       blocklist: "The movie's 1 blocklist entry is deleted with it.",
       confirm: 'Delete movie',
       failure: "The movie couldn't be deleted",

@@ -10,7 +10,7 @@ import { makeFunctionReference } from 'convex/server';
 import { afterAll, beforeAll, describe, expect, test } from 'vite-plus/test';
 
 import { nyaaCatalogue } from './fakes/torrent/catalogue.ts';
-import { down, nyaaFake, qbittorrentApi, rows, runInternal, setUpJellyfinThroughProduct, up, waitFor, type Deployment } from './stack.ts';
+import { connectWorker, down, nyaaFake, qbittorrentApi, rows, runInternal, up, waitFor, type Deployment } from './stack.ts';
 
 // oxlint-disable-next-line typescript/no-explicit-any
 type Any = any;
@@ -38,7 +38,7 @@ const hashOf = (guid: string) => nyaaCatalogue().find((entry) => entry.guid === 
 
 beforeAll(async () => {
   d = await up({ torrents: { seedGoal: { seedTimeMs: MINUTE } }, limits: { nyaaIntervalMs: PACING_MS } });
-  await setUpJellyfinThroughProduct(d);
+  await connectWorker(d);
 }, 900_000);
 afterAll(() => {
   if (process.env.E2E_KEEP !== '1') return down();

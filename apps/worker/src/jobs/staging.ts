@@ -73,7 +73,7 @@ async function rethrowWithLog(deps: EncodeDeps, job: LeasedJob, logPath: string,
     error instanceof JobFailure
       ? error
       : errorFailureCode(error) === 'diskFull'
-        ? new JobFailure('diskFull', `${work} ran out of disk space.`, undefined, { cause: error })
+        ? new JobFailure('diskFull', `${work} ran out of disk space.`, { cause: error })
         : undefined;
   if (!failure) throw error;
   const storageId = await uploadLog(deps, job, logPath).catch(() => undefined);

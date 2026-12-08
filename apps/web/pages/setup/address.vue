@@ -13,8 +13,7 @@ const view = addressLines({
   webUrl: config.webUrl,
   convexUrl: config.convexUrl,
   convexSiteUrl: config.convexSiteUrl,
-  jellyfinUrl: config.jellyfinPublicUrl,
-  ports: { web: String(config.webPort), convex: String(config.convexPort), convexSite: String(config.convexSitePort), jellyfin: String(config.jellyfinPort) },
+  ports: { web: String(config.webPort), convex: String(config.convexPort), convexSite: String(config.convexSitePort) },
 });
 const advance = useAdvance();
 const pending = ref(false);
@@ -28,7 +27,7 @@ async function next() {
   <div class="flex flex-col gap-6">
     <div>
       <h1 class="text-xl font-bold text-highlighted">Addresses</h1>
-      <p class="text-sm text-muted">Where omnarr and Jellyfin are reached. They come from <code>.env</code>.</p>
+      <p class="text-sm text-muted">Where omnarr is reached. They come from <code>.env</code>.</p>
     </div>
     <UCard>
       <dl class="grid grid-cols-[8rem_minmax(0,1fr)] gap-y-2 text-sm">

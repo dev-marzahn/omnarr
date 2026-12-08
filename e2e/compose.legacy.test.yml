@@ -1,0 +1,4 @@
+services:
+  jellyfin:
+    volumes:
+      - e2e-data:/data:ro

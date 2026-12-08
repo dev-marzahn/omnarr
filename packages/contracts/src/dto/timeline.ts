@@ -210,8 +210,6 @@ export const Timeline = z
     runs: z.array(TimelineRun),
     /** The last search when no run came from it: why nothing was grabbed. */
     lastSearch: TimelineSearch.optional(),
-    /** "Open in Jellyfin": the item's path in jellyfin-web, without the origin. */
-    jellyfinItemPath: z.string().optional(),
     /** The Unit's file versions: primary, staged, kept original. */
     files: z.array(FileRow),
     /** The Unit's open Issues, shown at the top of the Timeline tab with their fixes. */

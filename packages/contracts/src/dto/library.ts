@@ -102,8 +102,6 @@ export const WorkSummary = z.object({
   /** On `library.detail` only: the stored backdrop's URL, and TMDB's overview for the hero. */
   backdropUrl: z.string().optional(),
   overview: z.string().optional(),
-  /** On `library.detail` only: the series' or movie's path in jellyfin-web, without the origin. Absent until a publish records it. */
-  jellyfinItemPath: z.string().optional(),
 });
 export type WorkSummary = z.infer<typeof WorkSummary>;
 
@@ -129,8 +127,6 @@ export const UnitRow = z.object({
   openIssue: z.object({ issueId: zid('issues'), failureCode: FailureCode }).optional(),
   /** The active Grab is being cancelled: the UI shows "Cancelling…" until its run ends. */
   cancelRequested: z.boolean(),
-  /** "Open in Jellyfin": the item's path in jellyfin-web, without the origin. */
-  jellyfinItemPath: z.string().optional(),
   /** A pending Rendition of the Unit's file: its steps and the job's progress, for the Unit's Preparing row. */
   preparation: z
     .object({ renditionId: zid('renditions'), steps: z.array(PlanStep), fraction: z.number().optional(), detail: z.string().optional() })

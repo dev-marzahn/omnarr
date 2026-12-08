@@ -12,25 +12,24 @@ import {
   type JobEventValue,
   type JobPayload,
   type JobResult,
-  type TargetReading,
 } from '@omnarr/contracts';
 
 import { components, internal } from '../_generated/api';
 import type { Doc, Id } from '../_generated/dataModel';
 import type { MutationCtx } from '../_generated/server';
 import { recordProviderTest } from '../downloadClients/store';
-import { applySetupResult } from '../jellyfin/setup';
 import { recomputeUnits } from '../lib/derivedState';
 import { appendEvent } from '../lib/events';
 import { workerError } from '../lib/functions';
-import { raiseIssue, resolveIssuesForUnit, resolveSystemIssue } from '../lib/issues';
+import { raiseIssue } from '../lib/issues';
 import { transition, unitsOfGrab } from '../lib/stateMachine';
-import { checked, enqueueFileCheck, resolveFileMissingOnceAFileOfItPlays } from '../library/missingFiles';
+import { checked, enqueueFileCheck } from '../library/missingFiles';
 import { moved, renamed } from '../library/naming';
 import { metadataPool } from '../metadata/pool';
-import { rungEnded, rungMade, syncRungs } from '../pipeline/ladder';
-import { prepared, prepareEnded, retireOldVersions } from '../pipeline/preparation';
+import { rungEnded, rungMade } from '../pipeline/ladder';
+import { isHeld, prepared, prepareEnded, promoteToPrimary } from '../pipeline/preparation';
 import { targetOf } from '../playback/target';
+import { recordWatchImportEnded, recordWatchImportResult } from '../watchImport/state';
 import { enqueueJob } from './queue';
 
 type ResultOf<C extends JobResult['class']> = Extract<JobResult, { class: C }>;
@@ -196,12 +195,6 @@ export async function seedingEnded(
 const episodeLabel = (unit: { season?: number; episode?: number }) =>
   unit.season !== undefined && unit.episode !== undefined ? `S${pad(unit.season)}E${pad(unit.episode)}` : 'the movie';
 
-/**
- * The import recorded its files: a source file per path with the release it
- * came from, its Units, and a primary version per Unit whose `fits` is the
- * file's own probe compared with the library's target; the Grab
- * moves on to publishing.
- */
 export async function imported(ctx: MutationCtx, job: Doc<'jobs'>, result: ResultOf<'import'>): Promise<void> {
   if (!job.grabId || job.payload?.class !== 'import') return;
   const grab = (await ctx.db.get(job.grabId))!;
@@ -211,11 +204,11 @@ export async function imported(ctx: MutationCtx, job: Doc<'jobs'>, result: Resul
   const library = (await ctx.db.get(work.libraryId))!;
   const target = await targetOf(ctx, library._id);
 
-  // An upgrade's file is `staged` beside the primary that plays: published if it fits, else prepared from staging/held/.
-  const kind = grab.kind === 'upgrade' ? 'staged' : 'primary';
   const importedUnits = new Set<Id<'units'>>();
   for (const file of result.files) {
     const fits = compare(file.probe, target).fits;
+    const heldUpgrade = grab.kind === 'upgrade' && (isHeld(file.path) || !fits);
+    const kind = heldUpgrade ? 'staged' : 'primary';
     const fileId = await ctx.db.insert('files', {
       path: file.path,
       sizeBytes: file.sizeBytes,
@@ -231,9 +224,11 @@ export async function imported(ctx: MutationCtx, job: Doc<'jobs'>, result: Resul
       await ctx.db.insert('fileVersions', { unitId, fileId, kind, playbackProfileId: library.playbackProfileId, fits });
       importedUnits.add(unitId);
     }
+    if (kind === 'primary') {
+      await promoteToPrimary(ctx, fileId, file.unitIds, { retireOld: grab.kind === 'upgrade' });
+    }
   }
 
-  // An optional Unit the download didn't hold is skipped too: the run's end frees it, wanted again.
   const expected = new Set(job.payload.expectedUnits.filter((unit) => !unit.optional).map((unit) => unit.unitId));
   const rows = await ctx.db
     .query('grabUnits')
@@ -241,13 +236,11 @@ export async function imported(ctx: MutationCtx, job: Doc<'jobs'>, result: Resul
     .collect();
   for (const row of rows) {
     if (row.outcome !== 'pending') continue;
-    // A Unit unmonitored before import stays in the Grab and is skipped.
     if (importedUnits.has(row.unitId)) await ctx.db.patch(row._id, { outcome: 'imported' });
     else if (!expected.has(row.unitId)) await ctx.db.patch(row._id, { outcome: 'skipped' });
   }
 
   const importJob = await ctx.db.get(job.payload.importJobId);
-  // A file the user chose the Unit for says so.
   const importAs = new Set<string>(job.payload.importAs ?? []);
   const chosen = job.payload.expectedUnits.filter((unit) => importAs.has(unit.unitId));
   if (importJob?.state === 'pending')
@@ -258,183 +251,11 @@ export async function imported(ctx: MutationCtx, job: Doc<'jobs'>, result: Resul
           ? `Imported as ${chosen.map(episodeLabel).join(', ')}, as you chose.`
           : `Imported ${result.files.length} file${result.files.length === 1 ? '' : 's'}.`,
     });
-  if (grab.state === 'importing') await transition(ctx, 'grab', grab._id, 'publishing', { kind: 'stageStarted', message: 'Publishing to Jellyfin.' });
-  // Every `fits` write recomputes the Units.
   await recomputeUnits(ctx, [...importedUnits]);
 }
 
 const pad = (n: number | undefined) => (n === undefined ? '??' : String(n).padStart(2, '0'));
 
-/**
- * The check at publish: why Jellyfin's reading of
- * the file isn't the Unit, as the Issue says it, or undefined when it is. An
- * episode must be one with the Unit's season and episode (a double episode's
- * range holds it), under the Work folder's series; a movie a Movie in the
- * Movies library.
- */
-export function misreadOf(unit: Doc<'units'>, work: Doc<'works'>, reading: TargetReading): string | undefined {
-  const fix = 'rename it to library naming.';
-  if (work.kind === 'movie') return reading.kind === 'movie' ? undefined : `Jellyfin doesn't list this file as a movie in the Movies library; ${fix}`;
-  if (reading.kind !== 'episode') return `Jellyfin doesn't list this file as an episode; ${fix}`;
-  if (reading.otherSeries) return `Jellyfin files this file under another series than ${work.title}; ${fix}`;
-  const last = reading.episodeEnd ?? reading.episode;
-  const holds =
-    reading.season === unit.tmdbSeason &&
-    reading.episode !== undefined &&
-    unit.tmdbEpisode !== undefined &&
-    reading.episode <= unit.tmdbEpisode &&
-    unit.tmdbEpisode <= last!;
-  if (holds) return undefined;
-  const read = `S${pad(reading.season)}E${pad(reading.episode)}${reading.episodeEnd === undefined ? '' : `-E${pad(reading.episodeEnd)}`}`;
-  return `Jellyfin reads this file as ${read}, not S${pad(unit.tmdbSeason)}E${pad(unit.tmdbEpisode)}; ${fix}`;
-}
-
-/**
- * Whether Jellyfin may list a file version: a Publication of it is visible,
- * pending (its publish isn't settled), or has an item; or a timeline records
- * one becoming visible or misread (a misread file is in Jellyfin's library
- * under the wrong episode). A run's Publications write to its Grab's
- * timeline, others to the Unit's, so both are read: the Unit's, and those
- * of the Unit's Grabs of the file's release. Only a version whose every
- * Publication failed without either, or that has none, never played.
- */
-async function everListed(ctx: MutationCtx, version: Doc<'fileVersions'>, file: Doc<'files'>): Promise<boolean> {
-  const publications = (
-    await ctx.db
-      .query('publications')
-      .withIndex('by_unit', (q) => q.eq('unitId', version.unitId))
-      .collect()
-  ).filter((publication) => publication.fileVersionId === version._id);
-  if (publications.some((publication) => publication.state !== 'failed' || publication.targetItemRef !== undefined)) return true;
-  const ids = new Set<string>(publications.map((publication) => publication._id));
-  if (ids.size === 0) return false;
-  // Timelines only grow, so each is read capped; past a cap the file counts as listed, which retires nothing.
-  const listed = (events: Doc<'events'>[]) =>
-    events.length === LISTED_READ_CAP ||
-    events.some(
-      (event) =>
-        event.data?.entity === 'publication' &&
-        ids.has(event.data.entityId ?? '') &&
-        (event.data.to === 'visible' || event.data.failureCode === 'jellyfinMisread'),
-    );
-  const unitEvents = await ctx.db
-    .query('events')
-    .withIndex('by_unit_at', (q) => q.eq('unitId', version.unitId))
-    .order('desc')
-    .take(LISTED_READ_CAP);
-  if (listed(unitEvents)) return true;
-  const rows = await ctx.db
-    .query('grabUnits')
-    .withIndex('by_unit', (q) => q.eq('unitId', version.unitId))
-    .order('desc')
-    .take(LISTED_READ_CAP);
-  if (rows.length === LISTED_READ_CAP) return true;
-  for (const row of rows) {
-    if ((await ctx.db.get(row.grabId))?.candidateId !== file.candidateId) continue;
-    const grabEvents = await ctx.db
-      .query('events')
-      .withIndex('by_grab_at', (q) => q.eq('grabId', row.grabId))
-      .order('desc')
-      .take(LISTED_READ_CAP);
-    if (listed(grabEvents)) return true;
-  }
-  return false;
-}
-
-/** How many rows `everListed` reads from each timeline and from the Unit's Grabs. */
-const LISTED_READ_CAP = 500;
-
-/**
- * Also-contained Units: a Grab's file that Jellyfin now lists
- * for the Unit retires the Unit's earlier files, but only when every one of
- * them is a primary from a download of another release that Jellyfin never
- * listed. A Unit with any `original` or `staged` version keeps everything:
- * preparation deletes a kept original's Publications, so whether it played
- * can't be read. So does a scanned file, one of the same release, or one
- * that was ever visible or misread: nothing is retired.
- */
-async function retireNeverPlayed(ctx: MutationCtx, unitId: Id<'units'>, fileId: Id<'files'>): Promise<void> {
-  const current = await ctx.db.get(fileId);
-  const versions = await ctx.db
-    .query('fileVersions')
-    .withIndex('by_unit', (q) => q.eq('unitId', unitId))
-    .collect();
-  if (versions.some((version) => version.kind === 'original' || version.kind === 'staged')) return;
-  const earlier = versions.filter((version) => version.fileId !== fileId && version.kind === 'primary');
-  if (earlier.length === 0) return;
-  for (const version of earlier) {
-    const file = await ctx.db.get(version.fileId);
-    if (!file || file.origin === 'scan' || file.candidateId === undefined || file.candidateId === current?.candidateId) return;
-    if (await everListed(ctx, version, file)) return;
-  }
-  await retireOldVersions(ctx, unitId, fileId);
-}
-
-/**
- * Jellyfin sees the files: each Publication is visible with the item Jellyfin
- * gave it (a re-publish's new item replaces the old one), and a `staged`
- * version, a prepared file, becomes the primary. Outside a run, it also
- * resolves `jellyfinUnavailable`.
- * A file Jellyfin read as something other than its Unit isn't visible: its
- * Publication fails and `jellyfinMisread` is raised, which a later publish
- * that Jellyfin reads right resolves.
- */
-export async function published(ctx: MutationCtx, job: Doc<'jobs'>, result: ResultOf<'publish'>): Promise<void> {
-  if (job.payload?.class !== 'publish') return;
-  const units: Id<'units'>[] = [];
-  const newPrimaries = new Set<Id<'files'>>();
-  for (const publicationId of job.payload.publicationIds) {
-    const publication = await ctx.db.get(publicationId);
-    if (publication?.state !== 'pending') continue;
-    const version = await ctx.db.get(publication.fileVersionId);
-    if (version?.kind === 'staged') {
-      await ctx.db.patch(version._id, { kind: 'primary' });
-      // An upgrade's file replaces the release before it, with any kept original of it.
-      await retireOldVersions(ctx, publication.unitId, version.fileId);
-      newPrimaries.add(version.fileId);
-    }
-    units.push(publication.unitId);
-    const reading = result.readings?.[publicationId];
-    const unit = reading && (await ctx.db.get(publication.unitId));
-    const work = unit && (await ctx.db.get(unit.workId));
-    const misread = reading && unit && work ? misreadOf(unit, work, reading) : undefined;
-    if (misread) {
-      await ctx.db.patch(publicationId, { targetItemRef: undefined });
-      await transition(ctx, 'publication', publicationId, 'failed', { kind: 'stageFailed', failureCode: 'jellyfinMisread', message: misread });
-      await raiseIssue(ctx, {
-        code: 'jellyfinMisread',
-        unitId: publication.unitId,
-        jobId: job._id,
-        ...(job.grabId ? { grabId: job.grabId } : {}),
-        detail: misread,
-      });
-      continue;
-    }
-    const targetItemRef = result.targetItemRefs[publicationId];
-    if (targetItemRef) await ctx.db.patch(publicationId, { targetItemRef });
-    // The Work's own item, for its "Open in Jellyfin"; a re-publish's item replaces it.
-    const seriesItemRef = result.seriesItemRefs?.[publicationId];
-    if (seriesItemRef) {
-      const owner = unit ?? (await ctx.db.get(publication.unitId));
-      const ownerWork = owner && (await ctx.db.get(owner.workId));
-      if (ownerWork && ownerWork.jellyfinItemRef !== seriesItemRef) await ctx.db.patch(ownerWork._id, { jellyfinItemRef: seriesItemRef });
-    }
-    await transition(ctx, 'publication', publicationId, 'visible', { kind: 'stageFinished', message: 'Visible in Jellyfin.' });
-    // A Grab's file, once Jellyfin lists it, replaces the Unit's earlier files that never played.
-    if (job.grabId && version?.kind === 'primary') await retireNeverPlayed(ctx, publication.unitId, version.fileId);
-    if (version?.kind === 'primary' || version?.kind === 'staged') await resolveFileMissingOnceAFileOfItPlays(ctx, publication.unitId, version.fileId);
-    await resolveIssuesForUnit(ctx, publication.unitId, job.grabId ? ['jellyfinMisread'] : ['jellyfinUnavailable', 'jellyfinMisread']);
-  }
-  for (const fileId of newPrimaries) await syncRungs(ctx, fileId, 'import');
-  await recomputeUnits(ctx, units);
-}
-
-/**
- * A maintenance job's effect on its subject: a removed download is
- * `removed`; a provider test writes its outcome; a successful setup
- * goes into `jellyfinServer`, and a pushed password resolves
- * `jellyfinPasswordNotPushed`.
- */
 export async function maintenance(ctx: MutationCtx, job: Doc<'jobs'>, result: ResultOf<'maintenance'>): Promise<void> {
   if (result.action === 'testUsenetServer') return await recordProviderTest(ctx, job._id, result.outcome);
   if (job.payload?.class !== 'maintenance' || job.payload.action !== result.action) return;
@@ -446,15 +267,8 @@ export async function maintenance(ctx: MutationCtx, job: Doc<'jobs'>, result: Re
         await transition(ctx, 'download', download._id, 'removed', { kind: 'stageFinished', message: 'Removed from the download client.' });
       return;
     }
-    case 'pushJellyfinPassword':
-      await resolveSystemIssue(ctx, 'jellyfinPasswordNotPushed');
-      return;
-    // The bundle is the job's artifact: System links the newest one, and the artifact TTL deletes it after 14 days.
     case 'buildSupportBundle':
       if (result.action === 'buildSupportBundle') await ctx.db.patch(job._id, { artifactStorageId: result.storageId });
-      return;
-    case 'setupJellyfin':
-      if (result.action === 'setupJellyfin') await applySetupResult(ctx, result);
       return;
     case 'renameLibraryFile':
       if (result.action === 'renameLibraryFile') await renamed(ctx, job, result);
@@ -486,9 +300,9 @@ export async function applyResult(ctx: MutationCtx, job: Doc<'jobs'>, result: Jo
   else if (result.class === 'import') await imported(ctx, job, result);
   else if (result.class === 'prepare') await prepared(ctx, job, result);
   else if (result.class === 'rung') await rungMade(ctx, job, result);
-  else if (result.class === 'publish') await published(ctx, job, result);
   else if (result.class === 'maintenance') await maintenance(ctx, job, result);
   else if (result.class === 'indexer') await indexerAnswered(ctx, job, result);
+  else if (result.class === 'watchImport') await recordWatchImportResult(ctx, job._id, result);
 }
 
 /**
@@ -590,12 +404,8 @@ export async function applyEnd(
   } else if (payload?.class === 'maintenance' && payload.action === 'removeDownload' && outcome === 'failed') {
     await raiseItemLeftInClient(ctx, payload, detail);
   } else if (payload?.class === 'maintenance' && payload.action === 'testUsenetServer') {
-    // NZBGet unreachable on every attempt, say: the form shows the test failed.
     await recordProviderTest(ctx, job._id, 'failed');
-  } else if (payload?.class === 'publish') {
-    for (const publicationId of payload.publicationIds) {
-      const publication = await ctx.db.get(publicationId);
-      if (publication?.state === 'pending') await transition(ctx, 'publication', publicationId, 'failed', { ...event, message: 'Publishing failed.' });
-    }
+  } else if (payload?.class === 'watchImport' && payload.action === 'import') {
+    await recordWatchImportEnded(ctx, job._id, detail);
   }
 }

@@ -16,7 +16,6 @@
 //   - reset-admin-password
 //   - the VPN layout: gluetun and qBittorrent recreated together, and
 //     qBittorrent answers through gluetun again
-import { SetupStep, type SetupStepState } from '@omnarr/contracts';
 import { signStreamToken, STREAM_TOKEN_LIFETIME_MS, streamPath } from '@omnarr/contracts/stream';
 import { makeFunctionReference } from 'convex/server';
 import { afterAll, beforeAll, describe, expect, test } from 'vite-plus/test';
@@ -28,8 +27,6 @@ import {
   type Deployment,
   deploymentVariable,
   down,
-  jellyfinAnswers,
-  jellyfinSignIn,
   logs,
   NEWZNAB_KEY,
   NNTP_PASS,
@@ -70,7 +67,7 @@ const ps = (): PsRow[] =>
     .split('\n')
     .filter(Boolean)
     .map((line) => JSON.parse(line) as PsRow);
-const LONG_RUNNING = ['backend', 'web', 'stream', 'nzbget', 'qbittorrent', 'jellyfin'];
+const LONG_RUNNING = ['backend', 'web', 'stream', 'nzbget', 'qbittorrent'];
 const containerIds = () =>
   Object.fromEntries(
     ps()
@@ -149,7 +146,7 @@ describe('a fresh install', () => {
     expect(at('pre-push hook: done')).toBeLessThan(at('post-apply hook: done'));
     expect(at('post-apply hook: done')).toBeLessThan(at('[convex-release] ready'));
     expect(ps().find((row) => row.Service === 'backend')?.Health).toBe('healthy');
-    for (const secret of plantedSecrets(d.env)) expect(log).not.toContain(secret);
+    for (const secret of plantedSecrets()) expect(log).not.toContain(secret);
   });
 
   test('a first start on a fresh convex-data volume deploys at the first attempt', () => {
@@ -162,11 +159,11 @@ describe('a fresh install', () => {
     expect(compose(['exec', '-T', 'backend', 'cat', '/convex/data/credentials/instance_secret']).trim()).toMatch(/^[0-9a-f]{64}$/);
   });
 
-  test("only the backend, Jellyfin, stream and web ports are published (the e2e keeps qBittorrent's peer port internal)", () => {
+  test("only the backend, stream and web ports are published (the e2e keeps qBittorrent's peer port internal)", () => {
     const published = ps()
       .flatMap((row) => (row.Publishers ?? []).filter((p) => p.PublishedPort > 0).map((p) => `${row.Service}:${p.TargetPort}`))
       .sort();
-    expect([...new Set(published)]).toEqual(['backend:3210', 'backend:3211', 'jellyfin:8096', 'stream:3212', 'web:3000']);
+    expect([...new Set(published)]).toEqual(['backend:3210', 'backend:3211', 'stream:3212', 'web:3000']);
     expect(ports.web).toBeGreaterThan(0);
   });
 
@@ -226,7 +223,7 @@ describe('the setup password guards admin creation', () => {
 });
 
 describe('first run to "Setup complete", interrupted once', () => {
-  test("the admin's transaction: role admin, de-DE, the libraries with web-1080p, and Jellyfin's setup with de-DE", async () => {
+  test("the admin's transaction: role admin, de-DE, and the libraries with web-1080p", async () => {
     const [user] = rows<{ username: string; role: string }>(d.env, 'user', 'betterAuth');
     expect(user).toMatchObject({ username: ADMIN.username, role: 'admin' });
     expect(rows<{ language: string }>(d.env, 'metadataSettings')[0]?.language).toBe('de-DE');
@@ -240,7 +237,6 @@ describe('first run to "Setup complete", interrupted once', () => {
       { kind: 'movies', rootPath: '/data/library/movies', defaultReleaseProfileId: profile._id },
       { kind: 'series', rootPath: '/data/library/series', defaultReleaseProfileId: profile._id },
     ]);
-    expect(rows<{ locale: { uiCulture: string } }>(d.env, 'jellyfinServer')[0]?.locale.uiCulture).toBe('de-DE');
     expect(await query('api/setup:state')).toEqual({ adminExists: true, step: 'address' });
   });
 
@@ -254,7 +250,7 @@ describe('first run to "Setup complete", interrupted once', () => {
     expect(await query('api/indexers:list')).toHaveLength(1);
   });
 
-  test('the remaining steps: NZBGet configured, torrents skipped, the worker connected, Jellyfin set up, the scan ends empty, done', async () => {
+  test('the remaining steps: NZBGet configured, torrents skipped, the worker connected, the scan ends empty, done', async () => {
     await mutation('api/downloadClients:saveUsenet', {
       input: { host: 'nntp', port: 119, ssl: false, username: NNTP_USER, password: NNTP_PASS, connections: 4 },
     });
@@ -266,19 +262,17 @@ describe('first run to "Setup complete", interrupted once', () => {
     await mutation('api/setup:advance', { step: 'metadata' });
     await mutation('api/setup:advance', { step: 'finish' });
 
-    await jellyfinAnswers(d.jellyfinUrl);
     startWorker('worker');
-    const status = await waitFor(
+    await waitFor(
       'the checklist done',
       async () => {
         const current = await query('api/system:status');
         const nzbget = current.clients.find((row: Any) => row.clientKind === 'nzbget');
-        return current.worker?.connected && nzbget?.config === 'applied' && current.jellyfin.state === 'ready' ? current : undefined;
+        return current.worker?.connected && nzbget?.config === 'applied' ? current : undefined;
       },
       300_000,
       1_000,
     );
-    expect(status.jellyfin.steps.map((row: SetupStepState) => [row.step, row.state])).toEqual(SetupStep.options.map((step) => [step, 'done']));
     expect((await query('api/downloadClients:get')).torrents.enabled).toBe(false);
 
     await mutation('api/scan:start', { trigger: 'firstRun' });
@@ -289,7 +283,6 @@ describe('first run to "Setup complete", interrupted once', () => {
     expect(scan.run.counts.read - scan.run.counts.tracked).toBe(0);
     await mutation('api/setup:advance', { step: 'done' });
     expect(await query('api/setup:state')).toEqual({ adminExists: true, step: 'done' });
-    expect(await jellyfinSignIn(d, ADMIN.password)).toBe(200);
   });
 });
 
@@ -330,7 +323,7 @@ describe('CORS and the .env re-apply', () => {
     const after = containerIds();
     expect(after.backend).not.toBe(before.backend);
     expect(after.web).not.toBe(before.web);
-    expect(after.jellyfin).toBe(before.jellyfin);
+    expect(after.nzbget).toBe(before.nzbget);
 
     expect(await corsFor('https://omnarr.example.net')).toBe('https://omnarr.example.net');
     expect(await corsFor(lan(ports.web))).toBeNull();
@@ -349,7 +342,7 @@ describe('CORS and the .env re-apply', () => {
     // A web URL with a path: the Convex backend starts (it never sees OMNARR_WEB_URL), and the pre-push hook refuses it.
     // An invalid OMNARR_CONVEX_URL or OMNARR_CONVEX_SITE_URL is refused earlier, by the backend itself, as its origin.
     // Read while the backend answers: the Convex CLI `plantedSecrets` uses retries a stopped backend forever.
-    const planted = plantedSecrets(d.env);
+    const planted = plantedSecrets();
     setEnv({ OMNARR_WEB_URL: 'https://omnarr.example.net/app' });
     try {
       compose(['up', '-d', 'backend']);
@@ -368,7 +361,7 @@ describe('CORS and the .env re-apply', () => {
 });
 
 describe('a forgotten password', () => {
-  test('reset-admin-password changes the credential, signs out every session, and pushes the password to Jellyfin', async () => {
+  test('reset-admin-password changes the credential and signs out every session', async () => {
     const newPassword = `${ADMIN.password}-reset`;
     const out = compose(['exec', '-T', 'backend', 'reset-admin-password', '--password-stdin'], ['test'], `${newPassword}\n`);
     expect(out.trim()).toBe('Password changed. Sign in again at the web app.');
@@ -376,7 +369,6 @@ describe('a forgotten password', () => {
     expect(rows(d.env, 'session', 'betterAuth')).toEqual([]);
     expect((await authFetch(d.siteUrl, d.webUrl, '/sign-in/username', { body: { username: ADMIN.username, password: ADMIN.password } })).status).toBe(401);
     await d.admin.signIn(newPassword);
-    await waitFor('the push to land', async () => ((await jellyfinSignIn(d, newPassword)) === 200 ? true : undefined), 120_000, 1_000);
     ADMIN.password = newPassword;
   });
 });

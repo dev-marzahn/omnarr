@@ -2,11 +2,12 @@
 // started by the admin, read by the fake worker through the worker
 // functions, matched by the backend with TMDB behind the fake, reviewed and
 // imported through the public functions.
-import { DEFAULT_DEVICES, type LeasedJob, type ProbeSummary, type RungHeight, type ScanEntry, type TargetReading } from '@omnarr/contracts';
+import { DEFAULT_DEVICES, type LeasedJob, type ProbeSummary, type RungHeight, type ScanEntry } from '@omnarr/contracts';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vite-plus/test';
 
 import { api, internal } from '../convex/_generated/api';
 import type { Id } from '../convex/_generated/dataModel';
+import { moveToLibraryNaming } from '../convex/library/naming';
 import { MKV_PROBE, PREPARED_PROBE, seedFile, seedShow, seedUnit } from './fakePrepare';
 import { fakeWorker, type FakeWorker } from './fakeWorker';
 import { asAdmin, drainPool, seedLibraries, setup, useMetadataFakes, worker, type Backend, type Libraries } from './setup';
@@ -421,12 +422,10 @@ describe('scan.import', () => {
     expect(files).toHaveLength(24);
     expect(files.every((f) => f.origin === 'scan' && f.role === 'source' && f.keepsName === true && f.path.startsWith(`${OLD_SHOW}/Season 1/`))).toBe(true);
     expect(versions.filter((v) => v.kind === 'primary' && !v.fits)).toHaveLength(12);
-    expect(jobs.filter((j) => j.class === 'publish')).toHaveLength(1);
     expect(jobs.filter((j) => j.class === 'prepare')).toEqual([]);
     expect(jobs.filter((j) => j.class === 'rung')).toEqual([]);
     expect(searches).toEqual([]);
 
-    await w.publishAll();
     const detail = (await admin.query(api.api.library.detail, { workId: work._id }))!;
     expect(detail.units.every((u) => !u.monitored)).toBe(true);
     const states = Object.fromEntries(detail.units.map((u) => [`${u.tmdbSeason}x${u.tmdbEpisode}`, u.state]));
@@ -448,7 +447,6 @@ describe('scan.import', () => {
   test('a failed preparation of an unmonitored scanned file: the Issue is open, the Unit still shows its file, and Prepare now retries', async () => {
     const scanRunId = await scan(oldShowFiles(1));
     await importOldShow(scanRunId, false);
-    await w.publishAll();
     const work = await t.run(async (ctx) => (await ctx.db.query('works').collect())[0]!);
     const unitId = await unitAt(work._id, 1, 1);
     expect(await admin.mutation(api.api.units.prepareNow, { unitId })).toEqual({ queued: 1 });
@@ -529,16 +527,14 @@ describe('scan.import', () => {
       expect((await folderOf(scanRunId, libraries.series, 'Star Lantern (2022)'))!.match).toMatchObject({ ordering: 'absolute', readAs: 'unknown' });
       expect(await importAll(scanRunId)).toEqual({ imported: 5, works: 2, failed: [] });
 
-      const { works, files, publications, jobs } = await state();
+      const { works, files, jobs } = await state();
       const oldShow = works.find((w) => w.title === 'Old Show')!;
       const star = works.find((w) => w.title === 'Star Lantern')!;
-      // A folder whose files move doesn't name the Work: its Work gets the library's folder name.
       expect([oldShow.folder, star.folder]).toEqual(['Old Show (2015)', 'Star Lantern (2022) [tmdbid-900002]']);
 
       const kept = files.filter((f) => f.path.startsWith(`${OLD_SHOW}/`));
       expect(kept.map((f) => f.keepsName)).toEqual([true, true]);
-      const publishes = jobs.filter((j) => j.class === 'publish');
-      expect(publishes.map((j) => j.payload?.class === 'publish' && j.payload.items.map((i) => i.path).sort())).toEqual([kept.map((f) => f.path).sort()]);
+      expect(jobs.filter((j) => j.class === 'publish')).toEqual([]);
 
       const moves = jobs.flatMap((j) => (j.payload?.class === 'maintenance' && j.payload.action === 'moveLibraryFile' ? [j.payload] : []));
       moves.sort((a, b) => a.from.localeCompare(b.from));
@@ -552,15 +548,6 @@ describe('scan.import', () => {
         probe: PREPARED_PROBE,
         inode: files.find((f) => f.path.endsWith('clip_0001.mp4'))!.inode,
       });
-      // The moved files' Publications wait for the move: pending, with no publish job yet.
-      const moved = files.filter((f) => moves.some((m) => m.fileId === f._id));
-      const versions = await t.run((ctx) => ctx.db.query('fileVersions').collect());
-      const waiting = publications.filter((p) => moved.some((f) => versions.find((v) => v._id === p.fileVersionId)?.fileId === f._id));
-      expect(waiting.map((p) => [p.state, p.jobId])).toEqual([
-        ['pending', undefined],
-        ['pending', undefined],
-        ['pending', undefined],
-      ]);
     });
 
     test("a finished move records the file's library path, and its Publication is published from the Work folder", async () => {
@@ -571,14 +558,9 @@ describe('scan.import', () => {
       const sidecar = { path: NEW.replace(/\.mp4$/, '.en.srt'), language: 'en' as const, forced: false, sdh: false, format: 'srt' as const };
       await w.complete(move, { class: 'maintenance', action: 'moveLibraryFile', path: NEW, sidecars: [sidecar] });
 
-      const { files, jobs: all } = await state();
+      const { files } = await state();
       const clip = files.find((f) => f.path === NEW)!;
-      // Now library-named: later title changes rename it and its sidecars.
       expect([clip.origin, clip.keepsName, clip.sidecars]).toEqual(['scan', undefined, [sidecar]]);
-      const publish = all.find((j) => j.payload?.class === 'publish' && j.payload.items.some((i) => i.path === NEW))!;
-      expect(publish.payload).toMatchObject({ workFolderPath: OLD_SHOW, items: [{ path: NEW }] });
-
-      await w.publishAll();
       const oldShow = (await state()).works.find((w) => w.title === 'Old Show')!;
       const unitId = await unitAt(oldShow._id, 1, 25);
       const row = (await admin.query(api.api.library.detail, { workId: oldShow._id }))!.units.find((u) => u.unitId === unitId)!;
@@ -630,7 +612,7 @@ describe('scan.import', () => {
 
     test('a Primary whose Rungs were made or queued at its scanned path drops them once a fix moves it, and queues them from its library path', async () => {
       await tickRungs([720, 480]);
-      const workId = await subscribe('900008');
+      await subscribe('900008');
       await importOldShow(await scan(oldShowFiles(1)), false);
       const OLD = `${OLD_SHOW}/Season 1/Old Show - S01E01 - Pilot.mkv`;
       const leased = await w.claim('rung');
@@ -643,13 +625,16 @@ describe('scan.import', () => {
       await w.complete(made.job, { class: 'rung', outputPath: made.outputPath, sizeBytes: 300_000_000, inode: '2049:720', probe: PREPARED_PROBE });
       expect((await rungJobs()).find((job) => job.height === 480)!.sourcePath).toBe(OLD);
 
-      await t.mutation(internal.library.naming.moveUnitToLibraryNaming, { unitId: await unitAt(workId, 1, 1) });
+      await t.run(async (ctx) => {
+        const [file] = await ctx.db.query('files').collect();
+        await moveToLibraryNaming(ctx, file!._id);
+      });
       const NEW = `${OLD_SHOW}/Season 1/Old Show (2015) - S01E01 - Pilot [h264].mkv`;
       const [move] = (await w.claim('maintenance')).filter((j) => j.payload.class === 'maintenance' && j.payload.action === 'moveLibraryFile');
       await w.complete(move!, { class: 'maintenance', action: 'moveLibraryFile', path: NEW });
 
       expect((await state()).files.map((file) => file.path)).toEqual([NEW]);
-      expect((await rungJobs()).map(({ sourcePath, height, outputPath }) => [sourcePath, height, outputPath]).sort()).toEqual([
+      expect((await rungJobs()).map(({ sourcePath, height, outputPath }) => [sourcePath, height, outputPath] as const).sort((a, b) => a[1] - b[1])).toEqual([
         [NEW, 480, `${LADDER_OLD_SHOW}/Season 1/Old Show (2015) - S01E01 - Pilot [h264] - 480p.mp4`],
         [NEW, 720, `${LADDER_OLD_SHOW}/Season 1/Old Show (2015) - S01E01 - Pilot [h264] - 720p.mp4`],
       ]);
@@ -683,46 +668,6 @@ describe('scan.import', () => {
       expect(jobs.filter((j) => j.class === 'publish')).toEqual([]);
       const moves = jobs.flatMap((j) => (j.payload?.class === 'maintenance' && j.payload.action === 'moveLibraryFile' ? [j.payload] : []));
       expect(moves.map((m) => m.workFolderPath)).toEqual([`${SERIES_ROOT}/Old Show (2015) [tmdbid-900008]`, `${SERIES_ROOT}/Old Show (2015) [tmdbid-900008]`]);
-    });
-
-    test("a kept file Jellyfin numbers wrong: the Issue's fix moves it to library naming, and Jellyfin's right reading resolves it", async () => {
-      const workId = await subscribe('900008');
-      const scanRunId = await scan(oldShowFiles(1));
-      await importOldShow(scanRunId, false);
-      const [publish] = await w.claim('publish');
-      const ids = publish!.payload.class === 'publish' ? publish!.payload.publicationIds : [];
-      expect(publish!.payload).toMatchObject({ workFolderPath: OLD_SHOW });
-      const reading = (r: TargetReading) => Object.fromEntries(ids.map((id) => [id, r]));
-      await w.complete(publish!, {
-        class: 'publish',
-        targetItemRefs: Object.fromEntries(ids.map((id) => [id, 'jf-0'])),
-        readings: reading({ kind: 'episode', season: 1, episode: 13 }),
-      });
-      const unitId = await unitAt(workId, 1, 1);
-      const [issue] = await t.run((ctx) => ctx.db.query('issues').collect());
-      expect(issue).toMatchObject({ unitId, failureCode: 'jellyfinMisread', state: 'open' });
-
-      // The fix action issues.act runs.
-      expect(await t.mutation(internal.library.naming.moveUnitToLibraryNaming, { unitId })).toEqual({ queued: 1 });
-      const [move] = (await w.claim('maintenance')).filter((j) => j.payload.class === 'maintenance' && j.payload.action === 'moveLibraryFile');
-      expect(move!.payload).toMatchObject({ workFolderPath: OLD_SHOW });
-      const NEW = `${OLD_SHOW}/Season 1/Old Show (2015) - S01E01 - Pilot [h264].mkv`;
-      await w.complete(move!, { class: 'maintenance', action: 'moveLibraryFile', path: NEW });
-      const [again] = await w.claim('publish');
-      expect(again!.payload).toMatchObject({ items: [{ path: NEW }] });
-      await w.complete(again!, {
-        class: 'publish',
-        targetItemRefs: Object.fromEntries(ids.map((id) => [id, 'jf-1'])),
-        readings: reading({ kind: 'episode', season: 1, episode: 1 }),
-      });
-      const after = await t.run(async (ctx) => ({
-        issues: await ctx.db.query('issues').collect(),
-        publications: await ctx.db.query('publications').collect(),
-      }));
-      expect(after.issues.map((i) => i.state)).toEqual(['resolved']);
-      expect(after.publications.map((p) => [p.state, p.generation])).toEqual([['visible', 1]]);
-      // A library-named file has nothing to move.
-      expect(await t.mutation(internal.library.naming.moveUnitToLibraryNaming, { unitId })).toEqual({ queued: 0 });
     });
   });
 

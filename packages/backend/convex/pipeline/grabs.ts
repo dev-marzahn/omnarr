@@ -17,7 +17,6 @@ import { raiseIssue, resolveIssuesForGrab } from '../lib/issues';
 import { transition, unitsOfGrab } from '../lib/stateMachine';
 import { addToBlocklist } from './blocklist';
 import { cleanStaging, removeDownloads } from './cleanup';
-import { runPublishJobs } from './steps';
 import { playablePrimary } from './upgrades';
 import { workflow } from './workflow';
 
@@ -368,8 +367,6 @@ async function cancelRunJobs(ctx: MutationCtx, grabId: Id<'grabs'>): Promise<boo
       .first();
     if (job && (await cancelJob(ctx, job._id))) live = true;
   }
-  // The publish job is keyed by its Publications.
-  for (const job of await runPublishJobs(ctx, grabId)) if (await cancelJob(ctx, job._id)) live = true;
   return live;
 }
 

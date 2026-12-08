@@ -17,9 +17,6 @@
 //                        /run/omnarr/secrets): `nzbget_control_password`
 //                        `qbittorrent_control_password` and, in the VPN
 //                        layout, `gluetun_api_key`
-//   JELLYFIN_URL         Jellyfin's compose service address,
-//                        http://jellyfin:8096; its API key comes from
-//                        Convex, where Jellyfin's setup stores it
 //   QBITTORRENT_URL      qBittorrent's WebUI: http://qbittorrent:8080 in the
 //                        direct layout; unset, the worker has no
 //                        qBittorrent and torrent submits fail as unreachable
@@ -43,9 +40,10 @@
 //
 // NZBGet is at nzbget:6789 on the internal network; the clients' settings
 // come from `downloadClients` through the reconciler.
+import { existsSync } from 'node:fs';
 import { hostname } from 'node:os';
 
-import { type ClientKind, DEFAULT_DEFINITIONS_URL, DEFAULT_LIMITS, type JellyfinConnection, type Limits, limitsFrom } from '@omnarr/contracts';
+import { type ClientKind, DEFAULT_DEFINITIONS_URL, DEFAULT_LIMITS, type Limits, limitsFrom } from '@omnarr/contracts';
 
 import { capabilities, storageSpace, writeCheck } from './capabilities.ts';
 import type { DownloadClient } from './clients/downloadClient.ts';
@@ -53,14 +51,12 @@ import { gluetunReader } from './clients/gluetun.ts';
 import { nzbgetClient } from './clients/nzbget.ts';
 import { qbittorrentClient } from './clients/qbittorrent.ts';
 import { convexBackend } from './convex.ts';
-import { dataLayout } from './fs/layout.ts';
-import { jellyfinClient } from './jellyfin/client.ts';
+import { dataLayout, inside, toLocal } from './fs/layout.ts';
 import { downloadSubmitHandler } from './jobs/downloadSubmit.ts';
 import { importHandler } from './jobs/import.ts';
 import { indexerHandler } from './jobs/indexer.ts';
 import { maintenanceHandler } from './jobs/maintenance.ts';
 import { prepareHandler } from './jobs/prepare.ts';
-import { publishHandler } from './jobs/publish.ts';
 import { rungHandler } from './jobs/rung.ts';
 import { runChild } from './media/prepare.ts';
 import { probe } from './media/probe.ts';
@@ -72,6 +68,7 @@ import { runSetupClients } from './setup/clients.ts';
 import { MOUNTS, runSetup, showSetupPassword } from './setup/setup.ts';
 import { serveStream } from './stream/server.ts';
 import { LogBuffer } from './supportBundle.ts';
+import { watchImportHandler } from './watchImport/handler.ts';
 import { startWorker } from './worker.ts';
 
 if (process.argv[2] === 'setup-clients') process.exit(runSetupClients(process.env, (line) => console.log(line)));
@@ -169,10 +166,12 @@ if (process.env.QBITTORRENT_URL) {
   vpn = new VpnMonitor({ ...(gluetun ? { gluetun } : {}), peerPort, setListenPort: (port, signal) => qbittorrent.setListenPort(port, signal), limits, log });
 }
 const vpnDir = process.env.OMNARR_VPN_DIR || '/vpn';
+const jellyfinConfigDir = process.env.OMNARR_JELLYFIN_CONFIG_DIR || '/jellyfin-config';
+const libraryFileExists = (path: string) => {
+  const local = toLocal(layout, path);
+  return inside(layout.library, local) && existsSync(local);
+};
 const runtime = new ClientRuntimeStore();
-// The current session's `jellyfin.setup.connection`, which the adapter reads on every call.
-let jellyfinConnection: JellyfinConnection | null = null;
-const jellyfin = process.env.JELLYFIN_URL ? jellyfinClient({ url: process.env.JELLYFIN_URL, connection: () => jellyfinConnection, limits }) : undefined;
 
 /** The engine's outside GET: sites and the definitions server. */
 const siteFetch = (url: string, init: RequestInit) => fetch(url, init);
@@ -193,7 +192,7 @@ const worker = startWorker({
     import: importHandler({ layout, probe, backend }),
     prepare: prepareHandler({ layout, probe, run: runChild, backend }),
     rung: rungHandler({ layout, probe, run: runChild, backend }),
-    ...(jellyfin ? { publish: publishHandler({ target: jellyfin }) } : {}),
+    watchImport: watchImportHandler({ configDir: jellyfinConfigDir, backend, fileExists: libraryFileExists }),
     maintenance: maintenanceHandler({
       layout,
       clients,
@@ -201,7 +200,6 @@ const worker = startWorker({
       runtime,
       backend,
       probe,
-      ...(jellyfin ? { jellyfin, target: jellyfin } : {}),
       log,
       definitions: {
         backend,
@@ -215,8 +213,6 @@ const worker = startWorker({
       },
     }),
   },
-  // Each session also polls Jellyfin's plays through the adapter.
-  ...(jellyfin ? { jellyfin: { onConnection: (value: JellyfinConnection | null) => (jellyfinConnection = value), target: jellyfin } } : {}),
   reconciler: (sessionId) => new Reconciler({ backend, sessionId, clients, layout, runtime, peerPort, ...(vpn ? { vpn, vpnDir } : {}), limits, log }),
   limits,
   log,

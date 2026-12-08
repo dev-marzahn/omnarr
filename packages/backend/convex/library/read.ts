@@ -4,7 +4,6 @@ import { seedingFraction, type SeedingProgress, type UnitDownload, UnitState, ty
 
 import type { Doc, Id } from '../_generated/dataModel';
 import type { QueryCtx } from '../_generated/server';
-import { jellyfinItemPath, jellyfinServerId } from '../jellyfin/links';
 import { pendingPreparationsOf } from '../lib/renditions';
 import { stillUrlOf } from '../metadata/images';
 import { isPlayable } from './primary';
@@ -253,14 +252,11 @@ export async function unitRows(ctx: QueryCtx, units: Doc<'units'>[], openIssues:
   };
 
   const sorted = [...units].sort((a, b) => (a.tmdbSeason ?? 0) - (b.tmdbSeason ?? 0) || (a.tmdbEpisode ?? 0) - (b.tmdbEpisode ?? 0));
-  const serverId = await jellyfinServerId(ctx);
   return await Promise.all(
     sorted.map(async (unit): Promise<UnitRow> => {
       const attempt = unit.lastSearchAttemptId ? await once(attempts, unit.lastSearchAttemptId) : null;
       const grab = unit.activeGrabId ? await once(grabs, unit.activeGrabId) : null;
-      // The tag links one Issue, the oldest; the Issues page lists them all.
       const issue = openIssues.get(unit._id)?.[0];
-      const itemPath = await jellyfinItemPath(ctx, unit._id, serverId);
       const preparation = await preparationOf(ctx, unit._id);
       const download = await downloadOf(ctx, grab);
       const stillUrl = await stillUrlOf(ctx, unit._id);
@@ -279,7 +275,6 @@ export async function unitRows(ctx: QueryCtx, units: Doc<'units'>[], openIssues:
             }
           : {}),
         ...(stillUrl ? { stillUrl } : {}),
-        ...(itemPath ? { jellyfinItemPath: itemPath } : {}),
         ...(preparation ? { preparation } : {}),
         unitId: unit._id,
         kind: unit.kind,

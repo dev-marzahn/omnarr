@@ -8,7 +8,6 @@ import { beforeEach, expect, test } from 'vite-plus/test';
 import { api } from '../convex/_generated/api';
 import type { Id } from '../convex/_generated/dataModel';
 import { blocklistEntries } from '../convex/api/settings';
-import { connectionOf } from '../convex/jellyfin/setup';
 import { queueCounts } from '../convex/jobs/queue';
 import { HOME_WATCHED_WORKS, playerHome } from '../convex/player/home';
 import { playerLibrary } from '../convex/player/library';
@@ -76,27 +75,6 @@ test("jobs/queue:queue reads each class's queued jobs up to the cap, and nothing
   ]);
   // The 2,000 done and 50 leased jobs are never read: the index starts at status queued.
   expect(reads).toBe(QUEUE_COUNT_CAP + 3);
-});
-
-test('jellyfin/setup:connection reads the session and the one server row, however many sessions there are', async () => {
-  await t.run(async (ctx) => {
-    for (let i = 0; i < 500; i++)
-      await ctx.db.insert('workerSessions', { workerId: `old-${i}`, accepted: false, protocolVersion: 1, capabilities, connectedAt: 0, lastSeenAt: 0 });
-    await ctx.db.insert('jellyfinServer', {
-      state: 'ready',
-      steps: [],
-      locale: { uiCulture: 'en-US', metadataCountry: 'US', metadataLanguage: 'en' },
-      apiKey: 'key',
-      libraries: [],
-      ownerUserId: 'owner',
-    });
-  });
-  const reads = await t.run(async (ctx) => {
-    const { ctx: counted, counter } = countingReads(ctx);
-    await connectionOf(counted, sessionId);
-    return counter.reads;
-  });
-  expect(reads).toBe(2);
 });
 
 test("sites/definitions:list and get don't read the definition files (~1.2 MB of YAML)", async () => {

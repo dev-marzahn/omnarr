@@ -11,7 +11,6 @@ import { internal } from '../_generated/api';
 import type { Doc } from '../_generated/dataModel';
 import { internalMutation, type MutationCtx } from '../_generated/server';
 import { cancelJob } from '../jobs/queue';
-import { runPublishJobs } from './steps';
 import { workflow } from './workflow';
 
 const PAGE = 200;
@@ -75,11 +74,6 @@ async function deleteJob(ctx: MutationCtx, idempotencyKey: string): Promise<void
   for (const job of await jobsByKey(ctx, idempotencyKey)) await deleteEndedJob(ctx, job);
 }
 
-/** The run's publish job is keyed by its Publications, so it is found through them. */
-async function deletePublishJobs(ctx: MutationCtx, grab: Doc<'grabs'>): Promise<void> {
-  for (const job of await runPublishJobs(ctx, grab._id)) await deleteEndedJob(ctx, job);
-}
-
 /**
  * A finished Grab's jobs (its run jobs and the maintenance it enqueued) and
  * its workflow records go after 30 days. `workflowId` is cleared with them,
@@ -100,7 +94,6 @@ export const cleanUpRuns = internalMutation({
       for (const grab of grabs) {
         if ((await endedAt(ctx, grab)) > cutoff) continue;
         for (const cls of ['download.submit', 'import']) await deleteJob(ctx, `${grab._id}:${cls}`);
-        await deletePublishJobs(ctx, grab);
         await deleteJob(ctx, `cleanStaging:${grab._id}`);
         for (const download of await ctx.db
           .query('downloads')
@@ -113,25 +106,6 @@ export const cleanUpRuns = internalMutation({
       }
     }
     if (cleaned === PAGE) await ctx.scheduler.runAfter(0, internal.pipeline.retention.cleanUpRuns, {});
-    // The daily run's last page goes on to the play reports.
-    else await ctx.scheduler.runAfter(0, internal.pipeline.retention.expirePlaybackReports, {});
-    return null;
-  },
-});
-
-/** Play reports that started more than 90 days ago, in pages. */
-export const expirePlaybackReports = internalMutation({
-  args: {},
-  returns: v.null(),
-  handler: async (ctx) => {
-    const cutoff = Date.now() - DEFAULT_LIMITS.playbackReportTtlMs;
-    const expired = await ctx.db
-      .query('playbackReports')
-      .withIndex('by_started', (q) => q.lt('startedAt', cutoff))
-      .take(PAGE);
-    for (const row of expired) await ctx.db.delete(row._id);
-    if (expired.length === PAGE) await ctx.scheduler.runAfter(0, internal.pipeline.retention.expirePlaybackReports, {});
-    // The daily run's last step: relay jobs no action is waiting on.
     else await ctx.scheduler.runAfter(0, internal.pipeline.retention.cleanUpRelayJobs, {});
     return null;
   },

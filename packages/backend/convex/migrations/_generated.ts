@@ -35,4 +35,13 @@ export const { start, status } = release.upgrade([
   internal.migrations["0007_work_alias_part_season"].default,
   internal.migrations["0008_unit_first_playable"].default,
   internal.migrations["0009_platform_devices"].default,
+  internal.migrations["0010_clear_publications"].default,
+  internal.migrations["0011_clear_work_jellyfin_ref"].default,
+  internal.migrations["0012_cancel_publish_jobs"].default,
+  internal.migrations["0013_resolve_jellyfin_publish_issues"].default,
+  internal.migrations["0014_recompute_unit_playable_state"].default,
+  internal.migrations["0015_clear_jellyfin_server"].default,
+  internal.migrations["0016_clear_playback_reports"].default,
+  internal.migrations["0017_cancel_jellyfin_jobs"].default,
+  internal.migrations["0018_resolve_jellyfin_issues"].default,
 ]);

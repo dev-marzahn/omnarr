@@ -16,8 +16,8 @@ services:
     image: ghcr.io/dev-marzahn/omnarr-worker:0.1.0-p1@${d('0')}
   web:
     image: ghcr.io/dev-marzahn/omnarr-web:0.1.0-p1
-  jellyfin:
-    image: jellyfin/jellyfin:12.4@${d('f')}
+  nzbget:
+    image: nzbgetcom/nzbget:v26.3@${d('f')}
 `;
 const digests = { 'omnarr-backend': d('b'), 'omnarr-worker': d('c'), 'omnarr-web': d('e') };
 

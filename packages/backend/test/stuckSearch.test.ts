@@ -6,6 +6,7 @@ import { api, internal } from '../convex/_generated/api';
 import type { Doc, Id } from '../convex/_generated/dataModel';
 import { CONVEX_ACTION_LIMIT_MS } from '../convex/lib/limits';
 import { type SearchTrigger, startSearch } from '../convex/pipeline/search';
+import { WEBDL_PROBE } from './fakePrepare';
 import jojoPartsNames from './fixtures/xem/jojoPartsNames.json';
 import jojoPartsShape from './fixtures/xem/jojoPartsShape.json';
 import {
@@ -67,12 +68,12 @@ const playable = (unitIds: Id<'units'>[]) =>
         path: `/data/library/series/${unitId}.mp4`,
         sizeBytes: 1,
         inode: `1:${unitId}`,
+        probe: WEBDL_PROBE,
         origin: 'scan',
         role: 'source',
       });
       await ctx.db.insert('fileUnits', { fileId, unitId });
-      const fileVersionId = await ctx.db.insert('fileVersions', { unitId, fileId, kind: 'primary', playbackProfileId: library.playbackProfileId, fits: true });
-      await ctx.db.insert('publications', { unitId, fileVersionId, generation: 0, target: 'jellyfin', state: 'visible' });
+      await ctx.db.insert('fileVersions', { unitId, fileId, kind: 'primary', playbackProfileId: library.playbackProfileId, fits: true });
     }
   });
 const endStoppedSearches = () => t.mutation(internal.pipeline.search.endStoppedSearches, {});

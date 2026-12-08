@@ -29,9 +29,6 @@ services:
   backend:
     image: ghcr.io/example/backend
     ports: ['3210:3210']
-  jellyfin:
-    image: jellyfin/jellyfin:10.11.0
-    ports: ['8096:8096']
 `),
     ).toEqual([]);
   });
@@ -155,9 +152,6 @@ services:
   web:
     image: ghcr.io/dev-marzahn/omnarr-web:0.1.0${DIGEST}
     ports: ['\${OMNARR_BIND_ADDRESS:-0.0.0.0}:\${OMNARR_WEB_PORT:-3000}:3000']
-  jellyfin:
-    image: jellyfin/jellyfin:12.4${DIGEST}
-    ports: ['\${OMNARR_BIND_ADDRESS:-0.0.0.0}:\${OMNARR_JELLYFIN_PORT:-8096}:8096']
   qbittorrent:
     image: qbittorrentofficial/qbittorrent-nox:5.3.0-2${DIGEST}
     ports: ['\${OMNARR_PEER_PORT:-6881}:6881', '\${OMNARR_PEER_PORT:-6881}:6881/udp']
@@ -182,13 +176,13 @@ services:
 
   test('fails a published setup or worker port, and a second backend port', () => {
     expect(shipped(SHIPPED.replace('worker:0.1.0' + DIGEST + '\n  backend:', `worker:0.1.0${DIGEST}\n    ports: ['9000:9000']\n  backend:`))).toEqual([
-      'setup: publishes port 9000; only backend:3210, backend:3211, web:3000, stream:3212, jellyfin:8096 and the peer port are published',
+      'setup: publishes port 9000; only backend:3210, backend:3211, web:3000, stream:3212 and the peer port are published',
     ]);
     expect(shipped(`${SHIPPED}  worker2:\n    image: x${DIGEST}\n    ports: ['3001:3001']\n`)).toEqual([
-      'worker2: publishes port 3001; only backend:3210, backend:3211, web:3000, stream:3212, jellyfin:8096 and the peer port are published',
+      'worker2: publishes port 3001; only backend:3210, backend:3211, web:3000, stream:3212 and the peer port are published',
     ]);
     expect(shipped(SHIPPED.replace(":3211']", ":3211', '6790:6790']"))).toEqual([
-      'backend: publishes port 6790; only backend:3210, backend:3211, web:3000, stream:3212, jellyfin:8096 and the peer port are published',
+      'backend: publishes port 6790; only backend:3210, backend:3211, web:3000, stream:3212 and the peer port are published',
     ]);
   });
 
@@ -200,8 +194,8 @@ services:
 
   test("fails qBittorrent's peer port in the VPN layout", () => {
     expect(shipped(SHIPPED, 'vpn', VPN.replace('    ports: !reset []\n', ''))).toEqual([
-      'qbittorrent: publishes port 6881; only backend:3210, backend:3211, web:3000, stream:3212, jellyfin:8096 and the peer port are published',
-      'qbittorrent: publishes port 6881; only backend:3210, backend:3211, web:3000, stream:3212, jellyfin:8096 and the peer port are published',
+      'qbittorrent: publishes port 6881; only backend:3210, backend:3211, web:3000, stream:3212 and the peer port are published',
+      'qbittorrent: publishes port 6881; only backend:3210, backend:3211, web:3000, stream:3212 and the peer port are published',
     ]);
   });
 });

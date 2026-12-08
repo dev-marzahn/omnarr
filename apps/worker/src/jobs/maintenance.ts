@@ -1,41 +1,25 @@
-// `maintenance`: a removed download
-// goes with its data, a provider login is tested through NZBGet; staging and
-// library deletions stay inside their own folders, and the playback target
-// is told about library deletions. Jellyfin's setup and password push go to
-// its adapter. A retitled file is renamed in place, and the
-// untracked-media scan reads the library roots (scan/walk.ts). The
-// support bundle is built and uploaded by supportBundle.ts.
 import { mkdir, readdir, realpath, rename, rm, rmdir, stat } from 'node:fs/promises';
 import { basename, dirname, extname, join } from 'node:path';
 
-import { type ClientKind, type JobResult, MaintenancePayload, SetupStep, type Sidecar } from '@omnarr/contracts';
+import { type ClientKind, type JobResult, MaintenancePayload, type Sidecar } from '@omnarr/contracts';
 
 import type { DownloadClient } from '../clients/downloadClient.ts';
 import type { NzbgetClient } from '../clients/nzbget.ts';
 import { type DataLayout, inside, toData, toLocal } from '../fs/layout.ts';
 import { libraryTarget, moveSidecars, placeAt, placedAt } from '../fs/place.ts';
 import { inodeOf, statIfExists } from '../fs/space.ts';
-import type { JellyfinClient } from '../jellyfin/client.ts';
 import type { ClientRuntimeStore } from '../runtime/clientRuntime.ts';
 import { type JobHandler, JobFailure } from '../runtime/lease.ts';
 import { type CheckFilesDeps, checkLibraryFiles } from '../scan/checkFiles.ts';
 import { type ScanDeps, scanLibrary } from '../scan/walk.ts';
 import { type SyncDeps, syncDefinitions } from '../sites/sync.ts';
 import { type BundleDeps, buildSupportBundle } from '../supportBundle.ts';
-import type { PlaybackTarget } from '../targets/playbackTarget.ts';
 
 export type MaintenanceDeps = {
   layout: DataLayout;
   clients: Partial<Record<ClientKind, DownloadClient>>;
-  /** The typed NZBGet adapter, for its provider test. */
   nzbget?: NzbgetClient;
-  /** Its lock keeps a remove apart from a config apply. */
   runtime: ClientRuntimeStore;
-  /** The Jellyfin adapter for setup and the password push; absent without `JELLYFIN_URL`. */
-  jellyfin?: Pick<JellyfinClient, 'setup' | 'pushPassword'>;
-  /** The playback target `deleteLibraryFiles` tells about deletions. */
-  target?: Pick<PlaybackTarget, 'forget'>;
-  /** Job IDs and codes only, never payloads. */
   log?: (message: string) => void;
   /** The support bundle's worker part. */
   bundle?: Omit<BundleDeps, 'backend'>;
@@ -184,11 +168,6 @@ async function moveLibraryFile(
   return { path: placed, sidecars };
 }
 
-function requireJellyfin(deps: MaintenanceDeps): NonNullable<MaintenanceDeps['jellyfin']> {
-  if (!deps.jellyfin) throw new JobFailure('pipelineError', 'This worker has no JELLYFIN_URL, so it has no Jellyfin to set up.');
-  return deps.jellyfin;
-}
-
 export function maintenanceHandler(deps: MaintenanceDeps): JobHandler {
   return async (job, { signal, progress }): Promise<JobResult> => {
     const payload = MaintenancePayload.parse(job.payload);
@@ -231,16 +210,7 @@ export function maintenanceHandler(deps: MaintenanceDeps): JobHandler {
         const originals = payload.originalsFolder === undefined ? undefined : originalsWorkFolder(deps.layout, payload.originalsFolder);
         if (originals) await rm(originals, { recursive: true, force: true });
         await pruneEmpty(deps.layout, [...removedPaths.map((path) => toLocal(deps.layout, path)), ...(originals ? [originals] : [])]);
-        // A failed forget doesn't fail the deletion: Jellyfin's scheduled scan drops the item later.
-        await deps.target
-          ?.forget(payload.libraryId, payload.folders, signal)
-          .catch((error: unknown) => deps.log?.(`forget after deleteLibraryFiles failed: ${error instanceof JobFailure ? error.code : 'error'}`));
         return { class: 'maintenance', action: 'deleteLibraryFiles', removedPaths };
-      }
-      case 'setupJellyfin': {
-        const jellyfin = requireJellyfin(deps);
-        const steps = SetupStep.options.length;
-        return await jellyfin.setup(payload, (step, state) => progress((SetupStep.options.indexOf(step) + 1) / steps, `${step}:${state}`), signal);
       }
       case 'renameLibraryFile':
         await renameLibraryFile(deps.layout, payload, payload.sidecars);
@@ -258,9 +228,6 @@ export function maintenanceHandler(deps: MaintenanceDeps): JobHandler {
         return { class: 'maintenance', action: 'scanLibrary', ...(await scanLibrary(job, payload, deps, { signal, progress })) };
       case 'checkLibraryFiles':
         return { class: 'maintenance', action: 'checkLibraryFiles', ...(await checkLibraryFiles(job, payload, deps, { signal })) };
-      case 'pushJellyfinPassword':
-        await requireJellyfin(deps).pushPassword(payload.username, payload.newPassword, signal);
-        return { class: 'maintenance', action: 'pushJellyfinPassword', pushed: true };
       case 'buildSupportBundle':
         if (!deps.bundle) throw new JobFailure('pipelineError', 'This worker builds no support bundle.');
         return { class: 'maintenance', action: 'buildSupportBundle', storageId: await buildSupportBundle({ ...deps.bundle, backend: deps.backend }, job) };

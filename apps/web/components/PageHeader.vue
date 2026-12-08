@@ -55,6 +55,7 @@ const { t } = useLocale();
 
 <template>
   <WorkerBanner />
+  <WatchImportNotice />
   <div class="shrink-0 overflow-hidden scrollbar-gutter-stable">
     <UDashboardNavbar :style="PINNED_TOGGLE_VARS" :ui="{ root: [NAVBAR_BOX, 'relative'], title: 'text-base', right: 'gap-2' }">
       <template #toggle="{ sidebarCollapsed }">

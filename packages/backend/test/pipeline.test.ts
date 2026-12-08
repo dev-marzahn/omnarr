@@ -7,7 +7,6 @@ import { afterEach, beforeEach, describe, expect, test, vi } from 'vite-plus/tes
 
 import { api, internal } from '../convex/_generated/api';
 import type { Doc, Id } from '../convex/_generated/dataModel';
-import { recomputeUnits } from '../convex/lib/derivedState';
 import { fakeWorker, FITTING_PROBE, WEB_DL_PROBE, type FakeWorker } from './fakeWorker';
 import { asAdmin, INDEXER_KEY, seedIndexer, seedLibraries, settleSearches, setup, useFetchFakes, type Backend, type Libraries } from './setup';
 
@@ -158,8 +157,7 @@ describe('a subscribed episode reaches a published file (minus preparation)', ()
     await settle();
 
     expect((await t.run((ctx) => ctx.db.get(workId)))!.folder).toBe('Harbour Lights (2021) [tmdbid-900001]');
-    const publishJob = (await all('jobs')).find((j) => j.class === 'publish')!;
-    expect(publishJob.payload).toMatchObject({ workFolderPath: '/data/library/series/Harbour Lights (2021) [tmdbid-900001]' });
+    expect((await all('files'))[0]!.path).toContain('/Harbour Lights (2021) [tmdbid-900001]/');
   });
 
   test("a Work whose folder is set (by the scan, or an earlier import) keeps it, and names come from the folder's title and year", async () => {
@@ -198,40 +196,19 @@ describe('a subscribed episode reaches a published file (minus preparation)', ()
     });
     expect(await all('fileUnits')).toEqual([expect.objectContaining({ fileId: file!._id, unitId: e1._id })]);
     const [version] = await all('fileVersions');
-    // E-AC-3 5.1 in Matroska with SubRip tracks: audio, subtitle and remux steps against the default target.
     expect(version).toMatchObject({ unitId: e1._id, fileId: file!._id, kind: 'primary', fits: false });
-    expect(grab!.state).toBe('publishing');
-    const publishJob = (await all('jobs')).find((j) => j.class === 'publish')!;
-    const [pending] = await all('publications');
-    expect(pending).toMatchObject({ unitId: e1._id, fileVersionId: version!._id, state: 'pending', target: 'jellyfin', generation: 0, jobId: publishJob._id });
-    // The Publication is inserted before the job, whose key names it.
-    expect(publishJob.idempotencyKey).toBe(`${pending!._id}:publish:0`);
-    expect(publishJob.payload).toEqual({
-      class: 'publish',
-      publicationIds: [pending!._id],
-      workFolderPath: '/data/library/series/Harbour Lights (2021) [tmdbid-900001]',
-      items: [{ publicationId: pending!._id, path: file!.path }],
-      library: { libraryId: libraries.series, root: '/data/library/series', kind: 'series' },
-    });
-
-    await w.publishAll();
-    await settle();
-    const [publication] = await all('publications');
-    expect(publication).toMatchObject({ state: 'visible', targetItemRef: `jf-${publication!._id}` });
     expect((await all('grabs'))[0]!.state).toBe('done');
     expect(await t.run((ctx) => ctx.db.query('grabUnits').collect())).toEqual([expect.objectContaining({ unitId: e1._id, outcome: 'imported' })]);
     const after = await unit(workId, 1, 1);
     expect(after.activeGrabId).toBeUndefined();
-    // `finish` decided to prepare the file (preparation.test.ts takes it on to "ready").
     expect(after.derivedState).toBe('preparing');
   });
 
-  test("a file that fits the library's target is recorded fits = true by its probe, whatever its title predicted, and the Unit is ready once visible", async () => {
+  test("a file that fits the library's target is recorded fits = true by its probe, whatever its title predicted, and the Unit is ready once in place", async () => {
     await w.submitAll();
     await settle();
     await w.completed(await downloadId());
     await settle();
-    // The title predicts a remux (Matroska); the file itself is an MP4 that fits.
     await w.importAll({ probe: FITTING_PROBE, files: () => [{ relPath: 'Harbour.Lights.S01E01.1080p.WEB-DL.AAC2.0.H.264-GRPB.mp4', sizeBytes: 1_000_000 }] });
     await settle();
 
@@ -239,57 +216,8 @@ describe('a subscribed episode reaches a published file (minus preparation)', ()
       '/data/library/series/Harbour Lights (2021) [tmdbid-900001]/Season 01/Harbour Lights (2021) - S01E01 [WEBDL-1080p][AAC 2.0][h264]-GRPB.mp4',
     );
     expect((await all('fileVersions'))[0]).toMatchObject({ kind: 'primary', fits: true });
-    await w.publishAll();
-    await settle();
     expect((await unit(workId, 1, 1)).derivedState).toBe('ready');
     expect(await all('jobs')).not.toContainEqual(expect.objectContaining({ class: 'prepare' }));
-  });
-
-  test("a re-publish replaces the Publication's targetItemRef, because Jellyfin's item ID follows the path", async () => {
-    await w.submitAll();
-    await settle();
-    await w.completed(await downloadId());
-    await settle();
-    await w.importAll({ probe: FITTING_PROBE });
-    await settle();
-    await w.publishAll();
-    await settle();
-    const [publication] = await all('publications');
-    const [file] = await all('files');
-    expect((await unit(workId, 1, 1)).derivedState).toBe('ready');
-
-    // What a rename does before it enqueues: the Publication goes back to pending under a new generation.
-    await t.run(async (ctx) => {
-      await ctx.db.patch(publication!._id, { state: 'pending', generation: 1 });
-      await recomputeUnits(ctx, [publication!.unitId]);
-      const library = (await ctx.db.get(libraries.series))!;
-      const jobId = await ctx.db.insert('jobs', {
-        class: 'publish',
-        payload: {
-          class: 'publish',
-          publicationIds: [publication!._id],
-          workFolderPath: '/data/library/series/Harbour Lights (2021) [tmdbid-900001]',
-          items: [{ publicationId: publication!._id, path: file!.path }],
-          library: { libraryId: library._id, root: library.rootPath, kind: library.kind },
-        },
-        status: 'queued',
-        attempt: 0,
-        maxAttempts: 5,
-        leaseEpoch: 0,
-        idempotencyKey: `${publication!._id}:publish:1`,
-        protocolVersion: 1,
-        cancelRequested: false,
-      });
-      await ctx.db.patch(publication!._id, { jobId });
-    });
-    // A re-publish keeps the earlier item, so it still counts as visible.
-    expect((await unit(workId, 1, 1)).derivedState).toBe('ready');
-
-    const [job] = await w.claim('publish');
-    await w.complete(job!, { class: 'publish', targetItemRefs: { [publication!._id]: 'jf-renamed' } });
-    expect((await all('publications'))[0]).toMatchObject({ state: 'visible', targetItemRef: 'jf-renamed', generation: 1 });
-    expect((await all('fileVersions'))[0]).toMatchObject({ kind: 'primary' });
-    expect((await unit(workId, 1, 1)).derivedState).toBe('ready');
   });
 
   test('after a Usenet import the client item is removed with its data, and the Download is removed', async () => {
@@ -298,8 +226,6 @@ describe('a subscribed episode reaches a published file (minus preparation)', ()
     await w.completed(await downloadId());
     await settle();
     await w.importAll();
-    await settle();
-    await w.publishAll();
     await settle();
 
     const [job] = await w.claim('maintenance');
@@ -490,8 +416,6 @@ describe('the run ends without the release being at fault', () => {
     await w.completed(await activeDownload());
     await settle();
     await w.importAll();
-    await settle();
-    await w.publishAll();
     await settle();
     expect((await all('issues')).map((issue) => [issue.failureCode, issue.state])).toEqual([['unknownClientFailure', 'resolved']]);
   });

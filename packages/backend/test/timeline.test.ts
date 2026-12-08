@@ -34,8 +34,6 @@ describe('runs', () => {
     await h.settle();
     await w.importAll();
     await h.settle();
-    await w.publishAll();
-    await h.settle();
   });
 
   const timeline = async () => (await h.admin.query(api.api.units.timeline, { unitId: (await h.unit(workId, 1, 1))._id }))!;

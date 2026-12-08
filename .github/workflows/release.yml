@@ -229,10 +229,11 @@ jobs:
           previous=$(gh release list --exclude-drafts --limit 100 --json tagName --jq '.[].tagName' | grep -Fvx "v$VERSION" | head -n 1 || true)
           notes="$RUNNER_TEMP/notes.md"
           : > "$notes"
-          # A raised Jellyfin major version can't be rolled back: the notes open by asking for its config backup.
-          major() { grep -o 'jellyfin/jellyfin:[0-9]*' | head -n 1 | cut -d: -f2; }
-          if [ -n "$previous" ] && [ "$(git show "$previous:compose.yml" | major)" != "$(major < compose.yml)" ]; then
-            echo "**This release raises Jellyfin's major version. Back up the Jellyfin config volume before you upgrade** (docs/install.md, Backups)." >> "$notes"
+          jellyfin_image='jellyfin/jellyfin:'
+          prev_compose=""
+          if [ -n "$previous" ]; then prev_compose=$(git show "$previous:compose.yml"); fi
+          if [ -n "$prev_compose" ] && grep -Fq "$jellyfin_image" <<< "$prev_compose" && ! grep -Fq "$jellyfin_image" compose.yml; then
+            echo "**This release removes Jellyfin. Follow \"Upgrading from a release that included Jellyfin\" in docs/install.md to remove the old container and import your household's watch state.**" >> "$notes"
             echo >> "$notes"
           fi
           # Every pin that changed since the previous release.

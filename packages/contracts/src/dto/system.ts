@@ -7,7 +7,6 @@ import { ClientConfigState, ConnectionStatus } from '../downloadClients.ts';
 import { FailureCode, IndexerFailureKind, SiteChallenge } from '../failures.ts';
 import { ClientKind, JobClass, StorageArea } from '../kinds.ts';
 import { VpnRuntime } from '../vpn.ts';
-import { JellyfinStatus } from './jellyfin.ts';
 
 /** How one indexer call went (`searchAttempts.indexerResults`). */
 export const IndexerCallStatus = z.enum(['ok', 'timeout', 'rateLimited', 'error']);
@@ -137,8 +136,6 @@ export const SystemStatus = z
     storage: StorageStatus.optional(),
     jobCounts: JobCounts,
     supportBundle: SupportBundle.optional(),
-    /** Jellyfin's setup and version, without the key. */
-    jellyfin: JellyfinStatus,
     release: z.object({ version: z.string(), check: UpdateCheck }).strict(),
   })
   .strict();

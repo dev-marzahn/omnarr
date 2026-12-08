@@ -15,7 +15,6 @@ import {
   OFFER_TTL_MS,
   SearchInteractiveRequest,
   SearchInteractiveResponse,
-  PlayRow,
   PrepareAllResponse,
   PreparationPlan,
   SearchNowRequest,
@@ -29,13 +28,11 @@ import {
   type TimelineSearchIndexer,
   type TimelineStage,
 } from '@omnarr/contracts';
-import { z } from 'zod';
 
 import { internal } from '../_generated/api';
 import type { Doc, Id } from '../_generated/dataModel';
 import type { QueryCtx } from '../_generated/server';
 import { issueRow } from '../issues/rows';
-import { jellyfinItemPath, jellyfinServerId } from '../jellyfin/links';
 import { recomputeUnits } from '../lib/derivedState';
 import { adminMutation, adminQuery } from '../lib/functions';
 import { pendingPreparationsOf } from '../lib/renditions';
@@ -292,7 +289,6 @@ export const timeline = adminQuery({
       });
     }
     const last = unit.lastSearchAttemptId && !runAttempts.has(unit.lastSearchAttemptId) ? await ctx.db.get(unit.lastSearchAttemptId) : null;
-    const itemPath = await jellyfinItemPath(ctx, unitId, await jellyfinServerId(ctx));
     const active = await downloadOf(ctx, unit.activeGrabId ? await ctx.db.get(unit.activeGrabId) : null);
     const preparation = await preparationOf(ctx, unitId);
     const { posterUrl } = await workImages(ctx, work._id);
@@ -312,7 +308,6 @@ export const timeline = adminQuery({
         : {}),
       ...(seeding ? { seeding: { ...seedingOf(seeding.download), releaseTitle: seeding.releaseTitle } } : {}),
       files: await filesOf(ctx, unit, work),
-      ...(itemPath ? { jellyfinItemPath: itemPath } : {}),
       unitId,
       workId: work._id,
       workTitle: work.title,
@@ -435,26 +430,5 @@ export const searchNow = adminMutation({
       attempts: manual.attemptIds.length + upgrade.attemptIds.length,
       skippedAlreadySearching: manual.alreadySearching.length + upgrade.alreadySearching.length,
     };
-  },
-});
-
-/** The item page's "Plays": the Unit's last 10 plays, newest first. */
-export const plays = adminQuery({
-  args: TimelineRequest.shape,
-  returns: z.array(PlayRow),
-  handler: async (ctx, { unitId }) => {
-    const rows = await ctx.db
-      .query('playbackReports')
-      .withIndex('by_unit_started', (q) => q.eq('unitId', unitId))
-      .order('desc')
-      .take(10);
-    return rows.map((row) => ({
-      deviceName: row.deviceName,
-      client: row.client,
-      method: row.method,
-      reasons: row.reasons,
-      startedAt: row.startedAt,
-      ...(row.endedAt !== undefined ? { endedAt: row.endedAt } : {}),
-    }));
   },
 });

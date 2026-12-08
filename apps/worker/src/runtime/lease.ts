@@ -2,7 +2,7 @@
 // the reactive queue query, with the configured concurrency per class. Every job runs
 // with its own AbortController, which a cancellation, a fencing refusal or
 // shutdown triggers.
-import { DEFAULT_LIMITS, type FailureCode, type FailureData, type JobClass, type JobResult, type LeasedJob, type Limits } from '@omnarr/contracts';
+import { DEFAULT_LIMITS, type FailureCode, type JobClass, type JobResult, type LeasedJob, type Limits } from '@omnarr/contracts';
 import type { GenericId } from 'convex/values';
 
 import { workerErrorCode, type WorkerBackend } from '../convex.ts';
@@ -20,9 +20,6 @@ export class JobFailure extends Error {
   public constructor(
     public readonly code: FailureCode,
     public readonly detail: string,
-    /** The playback target's structured reason, for `setupJellyfin` and `publish`. */
-    public readonly data?: FailureData,
-    /** The error it maps, kept so the runtime can tell a write failure (`EACCES`, `EROFS`) behind it. */
     options?: { cause?: unknown },
   ) {
     super(`${code}: ${detail}`, options);
@@ -202,7 +199,6 @@ export class LeaseRuntime {
             ...lease,
             failureCode: error.code,
             detail: error.detail,
-            ...(error.data ? { data: error.data } : {}),
             ...(error.artifactStorageId ? { artifactStorageId: error.artifactStorageId } : {}),
           }),
         `fail ${job.jobId}`,

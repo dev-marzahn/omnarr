@@ -102,11 +102,7 @@ describe('unitRowAction: one visible action per state, the rest in "…"', () =>
     expect(action.primary?.label).toBe('Fix…');
   });
 
-  test('ready in Jellyfin: Open in Jellyfin; without a Jellyfin item, none', () => {
-    expect(kinds(unitRowAction(unit({ state: 'ready', jellyfinItemPath: '/web/#/details?id=x' })))).toEqual({
-      primary: 'jellyfin',
-      menu: ['openItem', 'stopMonitoring'],
-    });
+  test('ready: no primary row action', () => {
     expect(kinds(unitRowAction(unit({ state: 'ready' })))).toEqual({ primary: undefined, menu: ['openItem', 'stopMonitoring'] });
   });
 
@@ -116,17 +112,16 @@ describe('unitRowAction: one visible action per state, the rest in "…"', () =>
         unitRowAction(
           unit({
             state: 'notInTargetFormat',
-            jellyfinItemPath: '/x',
             openIssue: { issueId: 'i1', failureCode: 'transcodeFailed' } as UnitRow['openIssue'],
           }),
         ),
       ),
-    ).toEqual({ primary: 'openIssue', menu: ['prepareNow', 'jellyfin', 'openItem', 'stopMonitoring'] });
+    ).toEqual({ primary: 'openIssue', menu: ['prepareNow', 'openItem', 'stopMonitoring'] });
   });
 
-  test('not in target format: Prepare now is in "…", Jellyfin is the action', () => {
-    expect(kinds(unitRowAction(unit({ state: 'notInTargetFormat', jellyfinItemPath: '/x' })))).toEqual({
-      primary: 'jellyfin',
+  test('not in target format: Prepare now is in "…"', () => {
+    expect(kinds(unitRowAction(unit({ state: 'notInTargetFormat' })))).toEqual({
+      primary: undefined,
       menu: ['prepareNow', 'openItem', 'stopMonitoring'],
     });
   });

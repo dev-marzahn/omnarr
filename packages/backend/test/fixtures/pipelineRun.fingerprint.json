@@ -5,9 +5,7 @@
     "event:download:*",
     "function:pipeline/steps:startImport",
     "event:job:*",
-    "function:pipeline/steps:startPublish",
-    "event:job:*",
     "function:pipeline/steps:finish"
   ],
-  "sha256": "4b5c7183064e233673f899c4998ead97dec95b309eb2a7f7637b3ea58d8e445f"
+  "sha256": "7aee45b6e30b55ec1a17dc0649b047ffe1de56a1f6677206e2b5e35435a1fc81"
 }

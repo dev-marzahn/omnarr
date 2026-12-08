@@ -14,7 +14,7 @@ import { makeFunctionReference } from 'convex/server';
 import { afterAll, beforeAll, describe, expect, test } from 'vite-plus/test';
 
 import { torrentCatalogue } from './fakes/torrent/catalogue.ts';
-import { dataPathExists, down, logs, NEWZNAB_KEY, qbittorrentApi, rows, setUpJellyfinThroughProduct, up, waitFor, type Deployment } from './stack.ts';
+import { connectWorker, dataPathExists, down, logs, NEWZNAB_KEY, qbittorrentApi, rows, up, waitFor, type Deployment } from './stack.ts';
 
 // oxlint-disable-next-line typescript/no-explicit-any
 type Any = any;
@@ -62,7 +62,7 @@ function grabOf(guid: string): { grab: Row; download?: Row } | undefined {
 
 beforeAll(async () => {
   d = await up({ torrents: { seedGoal: { seedTimeMs: MINUTE } }, torrentStallMs: MINUTE });
-  await setUpJellyfinThroughProduct(d);
+  await connectWorker(d);
 }, 900_000);
 afterAll(() => {
   if (process.env.E2E_KEEP !== '1') return down();

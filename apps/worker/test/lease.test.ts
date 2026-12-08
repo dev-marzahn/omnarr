@@ -104,27 +104,34 @@ describe('LeaseRuntime', () => {
   test('claims only classes it has a handler for', async () => {
     runtime(async () => done).start();
     backend.add({
-      class: 'publish',
-      publicationIds: [],
+      class: 'import',
+      grabId: 'g1' as never,
+      downloadId: 'd1' as never,
+      downloadPath: '/data/downloads/a',
       workFolderPath: '/data/library/series/A',
-      items: [],
+      naming: {
+        kind: 'series',
+        title: 'A',
+        year: 2024,
+        tmdbId: 1,
+        anime: false,
+        release: {
+          title: 'A',
+          resolution: 1080,
+          source: 'webdl',
+          quality: 'webdl-1080p',
+          proper: false,
+          repack: false,
+          isSeasonPack: false,
+          languages: [],
+          edition: [],
+        },
+      },
+      expectedUnits: [],
       library: { libraryId: 'l1' as never, root: '/data/library/series', kind: 'series' },
-    });
+    } as never);
     await settle();
     expect(backend.count('claim')).toBe(0);
-  });
-
-  test("a JobFailure's structured reason goes with it to job.fail", async () => {
-    runtime(async () => {
-      throw new JobFailure('jellyfinSetupNeeded', 'refused', { reason: 'credentialsNeeded', step: 'apiKey' });
-    }).start();
-    const jobId = backend.add(cleanStaging);
-    await settle();
-    expect(backend.calls.find((c) => c.fn === 'fail')?.args).toMatchObject({
-      jobId,
-      failureCode: 'jellyfinSetupNeeded',
-      data: { reason: 'credentialsNeeded', step: 'apiKey' },
-    });
   });
 
   test("a JobFailure's uploaded log goes with it to job.fail as artifactStorageId", async () => {

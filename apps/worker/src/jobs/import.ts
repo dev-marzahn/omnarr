@@ -251,7 +251,7 @@ export function importHandler(deps: ImportDeps): JobHandler {
       return { class: 'import', files };
     } catch (error) {
       if (error instanceof JobFailure || signal.aborted) throw error;
-      if (errorFailureCode(error) === 'diskFull') throw new JobFailure('diskFull', 'The disk ran out of space during the import.', undefined, { cause: error });
+      if (errorFailureCode(error) === 'diskFull') throw new JobFailure('diskFull', 'The disk ran out of space during the import.', { cause: error });
       throw error;
     } finally {
       await rm(staging, { recursive: true, force: true });

@@ -326,21 +326,3 @@ describe('supervise', () => {
     expect(open).toEqual(['protocolMismatch']);
   });
 });
-
-describe('enqueuePasswordPush', () => {
-  test('replaces a push that no worker has picked up yet', async () => {
-    const push = (newPassword: string) => t.mutation(internal.jobs.queue.enqueuePasswordPush, { userId: 'u1', username: 'admin', newPassword });
-    const first = await push('one');
-    const second = await push('two');
-    expect(await job(first)).toMatchObject({ status: 'cancelled', payload: undefined });
-    expect(await job(second)).toMatchObject({ status: 'queued', payload: { action: 'pushJellyfinPassword', newPassword: 'two' } });
-  });
-
-  test('asks a worker that already holds an earlier push to cancel it', async () => {
-    const push = (newPassword: string) => t.mutation(internal.jobs.queue.enqueuePasswordPush, { userId: 'u1', username: 'admin', newPassword });
-    const first = await push('one');
-    await claim();
-    await push('two');
-    expect(await job(first)).toMatchObject({ status: 'leased', cancelRequested: true });
-  });
-});

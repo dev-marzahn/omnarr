@@ -17,7 +17,6 @@ const items = computed(() =>
     chip: item.key === 'system' && badges.value.systemDot ? { color: badges.value.systemDot } : undefined,
   })),
 );
-const jellyfin = useJellyfinAddress();
 const open = ref(false);
 const watchTarget = useShellSwitch('player');
 </script>
@@ -58,13 +57,6 @@ const watchTarget = useShellSwitch('player');
           :class="collapsed ? 'mx-auto' : 'justify-start'"
         />
       </UTooltip>
-      <UNavigationMenu
-        :items="[{ label: 'Open Jellyfin', icon: 'i-lucide-external-link', to: jellyfin, target: '_blank' }]"
-        orientation="vertical"
-        :collapsed="collapsed"
-        tooltip
-        :external-icon="false"
-      />
       <UserMenu :placement="collapsed ? 'rail' : 'sidebar'" />
     </template>
   </UDashboardSidebar>

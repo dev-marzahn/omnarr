@@ -11,7 +11,7 @@ import {
   DEFAULT_LIMITS,
   FailRequest,
   type FailureCode,
-  type FailureData,
+  isLegacyJellyfinPayload,
   type JobClass,
   jobEventName,
   JobPayload,
@@ -31,12 +31,10 @@ import { type ObjectType, v } from 'convex/values';
 import { components, internal } from '../_generated/api';
 import type { Doc, Id } from '../_generated/dataModel';
 import { internalMutation, type MutationCtx, type QueryCtx } from '../_generated/server';
-import { applySetupFailure, blockFromPublish, isSetupJob, serverRow, stepOfProgress } from '../jellyfin/setup';
 import { workerError, workerMutation, workerQuery } from '../lib/functions';
 import { raiseIssue, resolveSystemIssue } from '../lib/issues';
 import { limits } from '../lib/limits';
 import { endPauses } from '../pipeline/grabs';
-import { isPasswordPush, pushesOf, pushKeyPrefix, releaseHeldPush } from './passwordPushes';
 import { applyEnd, applyResult } from './results';
 import { acceptedSession } from './worker';
 
@@ -61,12 +59,7 @@ export type Enqueue = ObjectType<typeof enqueueArgs>;
  */
 const storedPriority = (priority: number | undefined) => ({ priority: priority || undefined });
 
-/**
- * Inserts a job, or returns the one that already has this idempotency key.
- * `status` is `queued` unless the caller holds the job (`waiting` with no
- * `availableAt`, the password-push hold).
- */
-export async function enqueueJob(ctx: MutationCtx, job: Enqueue, status: 'queued' | 'waiting' = 'queued'): Promise<Id<'jobs'>> {
+export async function enqueueJob(ctx: MutationCtx, job: Enqueue): Promise<Id<'jobs'>> {
   const existing = await ctx.db
     .query('jobs')
     .withIndex('by_idempotency_key', (q) => q.eq('idempotencyKey', job.idempotencyKey))
@@ -77,7 +70,7 @@ export async function enqueueJob(ctx: MutationCtx, job: Enqueue, status: 'queued
     ...job,
     ...storedPriority(job.priority),
     class: cls,
-    status,
+    status: 'queued',
     attempt: 0,
     maxAttempts: DEFAULT_LIMITS.maxAttempts[cls],
     leaseEpoch: 0,
@@ -124,40 +117,6 @@ export const enqueue = internalMutation({
   handler: (ctx, args) => enqueueJob(ctx, args),
 });
 
-/**
- * A password change pushed to Jellyfin. Each change is
- * its own job: the subject of the idempotency key is the change, numbered per
- * user. Earlier pushes no worker has picked up are cancelled; a leased one is
- * asked to cancel. While one is leased, the new push is held (`waiting`, no
- * `availableAt`) until it ends, so an older password never lands after a
- * newer one.
- */
-export async function enqueuePasswordPushJob(
-  ctx: MutationCtx,
-  { userId, username, newPassword }: { userId: string; username: string; newPassword: string },
-): Promise<Id<'jobs'>> {
-  const earlier = await pushesOf(ctx, userId);
-  let leased = false;
-  for (const job of earlier) {
-    if (job.status === 'queued' || job.status === 'waiting') await finishJob(ctx, job, 'cancelled');
-    else if (job.status === 'leased') {
-      leased = true;
-      await ctx.db.patch(job._id, { cancelRequested: true });
-    }
-  }
-  return await enqueueJob(
-    ctx,
-    { payload: { class: 'maintenance', action: 'pushJellyfinPassword', username, newPassword }, idempotencyKey: `${pushKeyPrefix(userId)}${earlier.length}` },
-    leased ? 'waiting' : 'queued',
-  );
-}
-
-export const enqueuePasswordPush = internalMutation({
-  args: { userId: v.string(), username: v.string(), newPassword: v.string() },
-  returns: v.id('jobs'),
-  handler: (ctx, args) => enqueuePasswordPushJob(ctx, args),
-});
-
 /** Each class's queued jobs, counted up to the cap through the index: never more than the cap per class is read (queryCost.test.ts). */
 export const queueCounts = (ctx: QueryCtx, classes: JobClass[]) =>
   Promise.all(
@@ -176,12 +135,16 @@ export const queue = workerQuery({
   handler: (ctx, { classes }) => queueCounts(ctx, classes),
 });
 
+function liveJobOf(job: Doc<'jobs'>): { class: JobClass; payload: JobPayload } | null {
+  if (!job.payload || job.class === 'publish' || job.payload.class === 'publish' || isLegacyJellyfinPayload(job.payload)) return null;
+  return { class: job.class, payload: job.payload };
+}
+
 export const claim = workerMutation({
   args: ClaimRequest.shape,
   returns: ClaimResponse,
   handler: async (ctx, { sessionId, class: cls, max }) => {
     await acceptedSession(ctx, sessionId);
-    // Lowest priority first, oldest first within one.
     const queued = await ctx.db
       .query('jobs')
       .withIndex('by_status_class_priority', (q) => q.eq('status', 'queued').eq('class', cls))
@@ -189,15 +152,15 @@ export const claim = workerMutation({
     const leaseExpiresAt = Date.now() + limits().leaseMs;
     const leased: LeasedJob[] = [];
     for (const job of queued) {
-      // A queued job always has its payload; it's cleared only when the job ends.
-      if (!job.payload) continue;
-      if (await staleRename(ctx, job.payload)) {
+      const live = liveJobOf(job);
+      if (!live) continue;
+      if (await staleRename(ctx, live.payload)) {
         await finishJob(ctx, job, 'cancelled');
         continue;
       }
       const leaseEpoch = job.leaseEpoch + 1;
       await ctx.db.patch(job._id, { status: 'leased', leaseOwner: sessionId, leaseEpoch, leaseExpiresAt });
-      leased.push({ jobId: job._id, class: job.class, leaseEpoch, payload: job.payload });
+      leased.push({ jobId: job._id, class: live.class, leaseEpoch, payload: live.payload });
     }
     return leased;
   },
@@ -240,17 +203,9 @@ async function finishJob(
   ctx: MutationCtx,
   job: Doc<'jobs'>,
   outcome: JobEventValue['outcome'],
-  failure?: { code: FailureCode; lastError: string; data?: FailureData },
+  failure?: { code: FailureCode; lastError: string },
 ): Promise<void> {
   if (outcome !== 'done') await applyEnd(ctx, job, outcome, failure?.code, failure?.lastError);
-  // A terminal setup failure blocks publishing, at the step the job last reported if it sent none.
-  if (outcome === 'failed' && failure && isSetupJob(job)) {
-    const progress = await ctx.db
-      .query('jobProgress')
-      .withIndex('by_job', (q) => q.eq('jobId', job._id))
-      .first();
-    await applySetupFailure(ctx, job, failure.code, failure.data, stepOfProgress(progress?.detail));
-  }
   await ctx.db.patch(job._id, {
     status: outcome,
     payload: undefined,
@@ -260,9 +215,6 @@ async function finishJob(
     availableAt: undefined,
   });
   await deleteProgress(ctx, job._id);
-  // A leased push's end releases the user's held push; a push that can't land raises its Issue.
-  await releaseHeldPush(ctx, job);
-  if (outcome === 'failed' && isPasswordPush(job)) await raiseIssue(ctx, { code: 'jellyfinPasswordNotPushed', jobId: job._id, detail: failure?.lastError });
   if (job.workflowId) {
     const value: JobEventValue = { outcome, jobId: job._id, failureCode: failure?.code };
     await sendEvent(ctx, components.workflow, { workflowId: job.workflowId, name: jobEventName(job._id), value });
@@ -323,22 +275,12 @@ export const complete = workerMutation({
   },
 });
 
-const RUN_JOB_CLASSES = new Set<Doc<'jobs'>['class']>(['download.submit', 'import', 'publish']);
+const RUN_JOB_CLASSES = new Set<Doc<'jobs'>['class']>(['download.submit', 'import']);
 
-/** A failed attempt, as the `fail` hooks see it; `data` only for the jobs that send it. */
-type Failure = { job: Doc<'jobs'>; code: FailureCode; detail: string; data?: FailureData };
+type Failure = { job: Doc<'jobs'>; code: FailureCode; detail: string };
 
-/**
- * A run job that fails with a retryable code (any policy but
- * `terminal`) while its Grab has `cancelRequested` isn't retried: it ends
- * `cancelled` with its event, and `onRunComplete` ends the Grab cancelled.
- * A terminal code takes its usual path, which ends the run the same way.
- * Only run jobs: the clean-up a cancel enqueues (its `removeDownload`)
- * carries the Grab too, and must be retried.
- */
 async function cancelledGrab(ctx: MutationCtx, { job, code }: Failure): Promise<boolean> {
-  // With the job's class: a publish's `jellyfinSetupWait` is retryable, so a cancelled Grab's publish doesn't wait.
-  if (retryPolicy(code, job.class) === 'terminal' || !job.grabId || !job.workflowId || !RUN_JOB_CLASSES.has(job.class)) return false;
+  if (retryPolicy(code) === 'terminal' || !job.grabId || !job.workflowId || !RUN_JOB_CLASSES.has(job.class)) return false;
   const grab = await ctx.db.get(job.grabId);
   const cancelledOrDeleted = grab === null || grab.cancelRequested;
   if (!cancelledOrDeleted) return false;
@@ -346,53 +288,21 @@ async function cancelledGrab(ctx: MutationCtx, { job, code }: Failure): Promise<
   return true;
 }
 
-/**
- * The hooks `fail` runs in order before the retry policy; the first that
- * handles the failure ends it. The cancelled-Grab check is first,
- * before the Jellyfin ones.
- */
-/** A superseded password push that fails with a retryable code ends `cancelled`, so it is never retried. */
-async function supersededPush(ctx: MutationCtx, { job, code }: Failure): Promise<boolean> {
-  if (retryPolicy(code, job.class) === 'terminal' || !job.cancelRequested || !isPasswordPush(job)) return false;
-  await finishJob(ctx, job, 'cancelled');
-  return true;
-}
-
-/**
- * A publish waits for Jellyfin's setup, counting no attempt; a successful setup wakes it.
- * Failed without a reason while setup is already done, it ran on the worker's connection from before
- * setup, which the setup's wake came too early for: it tries again after the backoff, still counting none.
- */
-async function setupWait(ctx: MutationCtx, { job, code, detail, data }: Failure): Promise<boolean> {
-  if (retryPolicy(code, job.class) !== 'jellyfinSetupWait') return false;
-  const staleConnection = !data && (await serverRow(ctx))?.state === 'ready';
-  const waitMs = staleConnection ? limits().backoffBaseMs : DEFAULT_LIMITS.jellyfinSetupRetryMs;
-  await wait(ctx, job, { availableAt: Date.now() + waitMs, attempt: job.attempt, failureCode: code, lastError: detail });
-  if (data) await blockFromPublish(ctx, data);
-  return true;
-}
-
-// The Jellyfin terminal ends (applySetupFailure, jellyfinPasswordNotPushed) run in finishJob, for a terminal fail and an expired lease alike.
-const FAIL_HOOKS: ((ctx: MutationCtx, failure: Failure) => Promise<boolean>)[] = [cancelledGrab, supersededPush, setupWait];
-
 export const fail = workerMutation({
   args: FailRequest.shape,
   returns: Ack,
-  handler: async (ctx, { jobId, leaseEpoch, failureCode, detail, data: sent, artifactStorageId }) => {
+  handler: async (ctx, { jobId, leaseEpoch, failureCode, detail, artifactStorageId }) => {
     const leased = await fenced(ctx, jobId, leaseEpoch);
-    // The attempt's artifact, such as a failed prepare's ffmpeg log, on the job the hooks and applyEnd see; ttl.artifacts deletes it after 14 days.
     if (artifactStorageId) await ctx.db.patch(jobId, { artifactStorageId });
     const job = artifactStorageId ? { ...leased, artifactStorageId } : leased;
-    // The Jellyfin reason is read only for the jobs that send it.
-    const data = job.class === 'publish' || isSetupJob(job) ? sent : undefined;
     if (failureCode === 'cancelled') {
       await finishJob(ctx, job, 'cancelled');
       return null;
     }
-    for (const hook of FAIL_HOOKS) if (await hook(ctx, { job, code: failureCode, detail, ...(data ? { data } : {}) })) return null;
+    if (await cancelledGrab(ctx, { job, code: failureCode, detail })) return null;
     const now = Date.now();
     const current = limits();
-    const policy = retryPolicy(failureCode, job.class);
+    const policy = retryPolicy(failureCode);
     if (policy === 'diskWait') {
       // Disk space is checked again in 30 minutes; the wait counts no attempt.
       await wait(ctx, job, { availableAt: now + DEFAULT_LIMITS.diskFullRetryMs, attempt: job.attempt, failureCode, lastError: detail });
@@ -411,7 +321,7 @@ export const fail = workerMutation({
       return null;
     }
     await ctx.db.patch(jobId, { attempt: policy === 'backoff' ? attempt : job.attempt });
-    await finishJob(ctx, job, 'failed', { code: failureCode, lastError: detail, ...(data ? { data } : {}) });
+    await finishJob(ctx, job, 'failed', { code: failureCode, lastError: detail });
     return null;
   },
 });

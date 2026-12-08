@@ -41,7 +41,6 @@ describe('issueTitle', () => {
     ['transcodeFailed', 'Preparation failed'],
     ['diskFull', 'Not enough free space'],
     ['workflowPaused', 'Run paused after an upgrade'],
-    // The same copy as the first-run checklist and System's Jellyfin card.
     ['jellyfinUnavailable', "Jellyfin didn't respond"],
   ] as const)('%s: %s', (code, title) => expect(issueTitle(code)).toBe(title));
 
@@ -88,6 +87,10 @@ describe('issueActions: the first fix is the button, the rest are in "More fixes
   test('a system Issue has no timeline; one without fixes has no button', () => {
     expect(issueActions(row({ scope: 'system', unit: undefined, fixActions: ['retryNow'] }))).toEqual({ primary: 'retryNow', more: [] });
     expect(issueActions(row({ scope: 'system', unit: undefined, fixActions: [] }))).toEqual({ primary: undefined, more: [] });
+  });
+
+  test('legacy rerunJellyfinSetup is filtered out', () => {
+    expect(issueActions(row({ scope: 'system', unit: undefined, fixActions: ['rerunJellyfinSetup'] }))).toEqual({ primary: undefined, more: [] });
   });
 });
 

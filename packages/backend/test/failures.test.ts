@@ -138,16 +138,6 @@ describe('transient failures', () => {
     expect(await h.all('blocklist')).toEqual([]);
   });
 
-  test('jellyfinUnavailable on the 5th publish attempt is raised without rerunJellyfinSetup; the file is recorded but not playable', async () => {
-    await toPublishing();
-    await failEveryAttempt('publish', 'jellyfinUnavailable');
-
-    expect(await openIssues()).toEqual([expect.objectContaining({ failureCode: 'jellyfinUnavailable', fixActions: ['retryNow', 'dismiss'] })]);
-    expect((await h.all('publications'))[0]!.state).toBe('failed');
-    expect(await h.all('fileVersions')).toHaveLength(1);
-    expect((await h.unit(workId, 1, 1)).derivedState).toBe('failed');
-  });
-
   test('a lease that expires on every attempt fails the job as leaseExpired, which is raised', async () => {
     for (let attempt = 0; attempt < DEFAULT_LIMITS.maxAttempts['download.submit']; attempt++) {
       const [job] = await w.claim('download.submit');
@@ -258,8 +248,6 @@ describe('Resolving Issues', () => {
       for (const code of ['clientUnreachable', 'missingArticles', 'pipelineError', 'transcodeFailed'] as const) await raiseIssue(ctx, { code, unitId });
     });
     await toPublishing();
-    await w.publishAll();
-    await h.settle();
     expect((await h.all('issues')).map((issue) => [issue.failureCode, issue.state])).toEqual([
       ['clientUnreachable', 'resolved'],
       ['missingArticles', 'resolved'],

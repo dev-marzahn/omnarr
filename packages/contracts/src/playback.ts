@@ -1,8 +1,3 @@
-// What ffprobe found in a file (`ProbeSummary`), a library's target format
-// (`TargetFormat`), and the pure comparison of the two (`compare`), which
-// decides `fits` at import and at a profile edit, builds the preparation plan
-// and checks the prepared output. Also what the session poller reports about
-// a play.
 import { z } from 'zod';
 
 import { LanguageCode } from './release.ts';
@@ -279,64 +274,3 @@ export function compare(probe: ProbeSummary, target: TargetFormat): Comparison {
  */
 export const RESTORE_QUEUED = "Restore queued: the kept original fits the library's target.";
 export const ORIGINAL_RESTORED = "Original restored: the kept original fits the library's target.";
-
-// Plays.
-
-/**
- * How Jellyfin plays a file: as it is, a `remux` (video and audio copied into
- * a new container) or a `transcode` (any stream converted).
- */
-export const PlayMethod = z.enum(['directPlay', 'remux', 'transcode']);
-export type PlayMethod = z.infer<typeof PlayMethod>;
-
-/**
- * A stored play's method: the live enum plus `directStream`, what the client
- * reported as DirectStream before the method came from Jellyfin's transcode
- * job. Such a play may have converted the audio, so it isn't a `remux`.
- */
-export const StoredPlayMethod = z.union([PlayMethod, z.literal('directStream')]);
-export type StoredPlayMethod = z.infer<typeof StoredPlayMethod>;
-
-/** Why a play wasn't a direct play, in platform terms. `other` is a name Jellyfin 12.4 doesn't have. */
-export const TranscodeReason = z.enum([
-  'container',
-  'videoCodec',
-  'videoProfile',
-  'videoLevel',
-  'videoResolution',
-  'videoBitDepth',
-  'videoRange',
-  'videoFramerate',
-  'audioCodec',
-  'audioChannels',
-  'audioProfile',
-  'subtitle',
-  'bitrate',
-  'other',
-  'externalAudio',
-  'secondaryAudio',
-  'refFrames',
-  'anamorphic',
-  'interlaced',
-  'audioSampleRate',
-  'audioBitDepth',
-  'unknownStream',
-  'directPlayFailed',
-  'videoCodecTag',
-  'streamCount',
-  'videoRotation',
-]);
-export type TranscodeReason = z.infer<typeof TranscodeReason>;
-
-/** One play the session poller sees. */
-export const ActivePlay = z.object({
-  deviceId: z.string(),
-  deviceName: z.string(),
-  client: z.string(),
-  itemRef: z.string(),
-  method: PlayMethod,
-  reasons: z.array(TranscodeReason),
-  /** Jellyfin's own names, for the support bundle. */
-  rawReasons: z.array(z.string()),
-});
-export type ActivePlay = z.infer<typeof ActivePlay>;
