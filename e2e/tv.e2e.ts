@@ -28,6 +28,7 @@ import {
 } from './stack.ts';
 import { adminCalls, approveOnPhone, PAGE_MS, readDeviceCode, saveShot, signedInAdmin, subscribeToSeasonOne, type Viewer } from './viewer.ts';
 
+const TV_FROM_COMMIT = '62f05fc';
 const TV_USER_AGENT = 'Mozilla/5.0 (Linux; Android 11) AppleWebKit/537.36 Chrome/131.0.0.0 OmnarrTV/1.0';
 const TV_VIEWPORT = { width: 1920, height: 1080 };
 const HARBOUR_LIGHTS = '900001';
@@ -46,7 +47,7 @@ let tvContext: BrowserContext;
 let tvPage: Page;
 
 beforeAll(async () => {
-  previousRelease = await fromRelease();
+  previousRelease = await fromRelease(TV_FROM_COMMIT);
   currentRelease = toRelease();
   useRelease(previousRelease);
   d = await up();

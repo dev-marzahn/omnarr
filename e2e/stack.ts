@@ -166,8 +166,9 @@ const composeServices = (dir: string): string[] =>
   execFileSync('docker', ['compose', '-f', join(dir, 'compose.yml'), 'config', '--services'], { encoding: 'utf8', env: { ...process.env, COMPOSE_FILE: '' } })
     .trim()
     .split('\n');
-const shipsStream = (): boolean => (shipped.servesStream ??= composeServices(shipped.dir).includes('stream'));
-const shipsLegacy = (): boolean => (shipped.servesLegacy ??= composeServices(shipped.dir).includes('jellyfin'));
+export const releaseHasService = (dir: string, service: string): boolean => composeServices(dir).includes(service);
+const shipsStream = (): boolean => (shipped.servesStream ??= releaseHasService(shipped.dir, 'stream'));
+const shipsLegacy = (): boolean => (shipped.servesLegacy ??= releaseHasService(shipped.dir, 'jellyfin'));
 
 const composeEnv = (extra: Record<string, string> = {}): NodeJS.ProcessEnv => ({
   ...process.env,
@@ -397,8 +398,7 @@ export const dataPathExists = (path: string): boolean =>
     ['test', 'worker'],
   ) === 'true';
 
-/** The Convex calls a scenario makes as the admin. */
-export type AdminClient = Pick<ConvexHttpClient, 'query' | 'mutation' | 'action'> & {
+export type AccountClient = Pick<ConvexHttpClient, 'query' | 'mutation' | 'action'> & {
   /** Signs in again, as after a password change, which ends every other session. */
   signIn: (password: string) => Promise<void>;
 };
@@ -411,7 +411,7 @@ export type Deployment = {
   webUrl: string;
   /** With the admin key, for `rows()` and the test variables. */
   env: NodeJS.ProcessEnv;
-  admin: AdminClient;
+  admin: AccountClient;
 };
 
 export const ADMIN = { username: 'admin', password: secrets.adminPassword };
@@ -427,6 +427,8 @@ export const cookieOf = (setCookie: string | null): string =>
     .filter((pair) => pair && !pair.endsWith('='))
     .join('; ');
 
+const AVOID_STALE_KEEPALIVE_AFTER_RESTART = { connection: 'close' } as const;
+
 /** One Better Auth route on the site URL, as the web app calls it: from its origin, the session in a header. */
 export async function authFetch(
   siteUrl: string,
@@ -436,7 +438,12 @@ export async function authFetch(
 ): Promise<{ status: number; cookie: string; body: unknown }> {
   const response = await fetch(`${siteUrl}/api/auth${path}`, {
     method: init.method ?? (init.body ? 'POST' : 'GET'),
-    headers: { origin, 'better-auth-cookie': init.cookie ?? '', ...(init.body ? { 'content-type': 'application/json' } : {}) },
+    headers: {
+      ...AVOID_STALE_KEEPALIVE_AFTER_RESTART,
+      origin,
+      'better-auth-cookie': init.cookie ?? '',
+      ...(init.body ? { 'content-type': 'application/json' } : {}),
+    },
     ...(init.body ? { body: JSON.stringify(init.body) } : {}),
   });
   const text = await response.text();
@@ -453,15 +460,15 @@ export async function authFetch(
  * A Convex client signed in as the admin through Better Auth: each call carries the
  * Convex JWT `/api/auth/convex/token` gives for the session, fetched again before its 15 minutes run out.
  */
-function adminClient(url: string, siteUrl: string, origin: string): AdminClient {
+export function accountClient({ url, siteUrl, webUrl }: Pick<Deployment, 'url' | 'siteUrl' | 'webUrl'>, username: string): AccountClient {
   const client = new ConvexHttpClient(url);
   let cookie = '';
   let tokenAt = 0;
   const fresh = async () => {
     if (Date.now() - tokenAt < 10 * 60_000) return;
-    const { status, body } = await authFetch(siteUrl, origin, '/convex/token', { cookie });
+    const { status, body } = await authFetch(siteUrl, webUrl, '/convex/token', { cookie });
     const token = (body as { token?: string } | null)?.token;
-    if (status !== 200 || !token) throw new Error(`The admin's Convex token: HTTP ${status}`);
+    if (status !== 200 || !token) throw new Error(`${username}'s Convex token: HTTP ${status}`);
     client.setAuth(token);
     tokenAt = Date.now();
   };
@@ -470,8 +477,8 @@ function adminClient(url: string, siteUrl: string, origin: string): AdminClient 
     mutation: (async (ref: never, args: never) => (await fresh(), client.mutation(ref, args))) as ConvexHttpClient['mutation'],
     action: (async (ref: never, args: never) => (await fresh(), client.action(ref, args))) as ConvexHttpClient['action'],
     signIn: async (password) => {
-      const result = await authFetch(siteUrl, origin, '/sign-in/username', { body: { username: ADMIN.username, password } });
-      if (result.status !== 200 || !result.cookie) throw new Error(`The admin's sign-in: HTTP ${result.status}`);
+      const result = await authFetch(siteUrl, webUrl, '/sign-in/username', { body: { username, password } });
+      if (result.status !== 200 || !result.cookie) throw new Error(`${username}'s sign-in: HTTP ${result.status}`);
       cookie = result.cookie;
       tokenAt = 0;
     },
@@ -658,7 +665,7 @@ async function bringUp(options: UpOptions): Promise<Deployment> {
   readGeneratedSecrets();
 
   timed('test variables', () => setTestVariables(env));
-  const admin = adminClient(url, siteUrl, webUrl);
+  const admin = accountClient({ url, siteUrl, webUrl }, ADMIN.username);
   const d: Deployment = { url, siteUrl, webUrl, env, admin };
   if (options.firstRun === false) return d;
 

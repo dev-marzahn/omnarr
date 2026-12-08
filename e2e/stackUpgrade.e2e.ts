@@ -15,12 +15,14 @@
 // The previous release is an older commit built here (releases.ts), or
 // with E2E_FROM_VERSION the GitHub release of that version (release.yml).
 import { execFileSync } from 'node:child_process';
+import { randomBytes } from 'node:crypto';
 
 import { makeFunctionReference } from 'convex/server';
 import { afterAll, beforeAll, describe, expect, test } from 'vite-plus/test';
 
 import { failingBackend, fromRelease, type Release, toRelease } from './releases.ts';
 import {
+  accountClient,
   ADMIN,
   afterRestore,
   backups,
@@ -33,6 +35,7 @@ import {
   ports,
   PROJECT,
   readGeneratedSecrets,
+  releaseHasService,
   rows,
   secrets,
   setEnv,
@@ -40,6 +43,7 @@ import {
   up,
   useRelease,
   waitFor,
+  type AccountClient,
   type Deployment,
 } from './stack.ts';
 
@@ -53,8 +57,11 @@ let d: Deployment;
 let from: Release;
 let to: Release;
 let failing: string;
+let fromHasStream: boolean;
+let fromHasJellyfin: boolean;
 let workId: string;
 let e1: string;
+let e2: string;
 /** The export the upgrade takes, and the downgrade restores. */
 let exported: string;
 /** The secrets the stack generated on the previous release. */
@@ -62,6 +69,12 @@ let before: Pick<typeof secrets, 'workerToken' | 'betterAuthSecret' | 'instanceS
 /** Each Grab's kind on the previous release, by id (null where it has none). */
 let grabsBefore: Record<string, string | null>;
 let profilesBefore: Record<string, { devices?: string[]; target?: unknown; deviceTableVersion?: number }>;
+
+const UPGRADE_FROM_COMMIT = '2b7b5044';
+const VIEWER_BOB = { username: 'upgrade_bob', password: `e2e-bob-${randomBytes(8).toString('hex')}` };
+const JELLYFIN_ALICE = { username: 'jf_alice', password: `e2e-alice-${randomBytes(8).toString('hex')}` };
+const RESUME_SECONDS = 1;
+const TICKS_PER_SECOND = 10_000_000;
 
 const grabKinds = () => Object.fromEntries(rows<{ _id: string; kind?: string }>(d.env, 'grabs').map((grab) => [grab._id, grab.kind ?? null]));
 const playbackProfilesByName = () =>
@@ -71,14 +84,76 @@ const playbackProfilesByName = () =>
       { devices: profile.devices, target: profile.target, deviceTableVersion: profile.deviceTableVersion },
     ]),
   );
-const unitE1 = async () => (await query('api/library:detail', { workId })).units.find((row: Any) => row.tmdbSeason === 1 && row.tmdbEpisode === 1);
+const unitEpisode = async (episode: number) =>
+  (await query('api/library:detail', { workId })).units.find((row: Any) => row.tmdbSeason === 1 && row.tmdbEpisode === episode);
+const unitE1 = () => unitEpisode(1);
 const volume = (name: string) => `${PROJECT}_${name}`;
 const docker = (args: string[]) => execFileSync('docker', args, { encoding: 'utf8' }).trim();
 
+const LEGACY_DEVICE_MIGRATION: Record<string, readonly string[]> = {
+  chrome: ['desktopBrowser'],
+  jellyfinAndroid: ['androidPhone', 'androidTv'],
+  jellyfinFireTv: ['fireTv'],
+};
+
+const expectedDevicesAfterMigration = (devices: string[] | undefined): string[] =>
+  Array.from(new Set((devices ?? []).flatMap((id) => LEGACY_DEVICE_MIGRATION[id] ?? [id])));
+
+async function assertStreamPlays(client: AccountClient, unitId: string): Promise<void> {
+  const { play } = (await client.mutation(makeFunctionReference<'mutation'>('api/player:play'), { unitId })) as Any;
+  const [primary] = play.sources;
+  const served = await fetch(`http://127.0.0.1:${ports.stream}${primary.url}`, { headers: { range: 'bytes=0-0' } });
+  await served.body?.cancel();
+  expect(served.status).toBe(206);
+}
+
+async function jellyfinPost(baseUrl: string, apiKey: string, path: string, body: object): Promise<Response> {
+  const response = await fetch(`${baseUrl}${path}`, {
+    method: 'POST',
+    headers: {
+      'content-type': 'application/json',
+      authorization: `MediaBrowser Client="omnarr-e2e", Device="E2E", DeviceId="omnarr-e2e", Version="1.0.0", Token="${apiKey}"`,
+    },
+    body: JSON.stringify(body),
+  });
+  if (!response.ok) {
+    throw new Error(`Jellyfin POST ${path}: HTTP ${response.status} ${await response.text()}`);
+  }
+  return response;
+}
+
+async function seedJellyfinUserWatchState(baseUrl: string, apiKey: string, e1ItemId: string, e2ItemId: string): Promise<void> {
+  const created = (await (await jellyfinPost(baseUrl, apiKey, '/Users/New', { Name: JELLYFIN_ALICE.username, Password: JELLYFIN_ALICE.password })).json()) as {
+    Id: string;
+  };
+  await jellyfinPost(baseUrl, apiKey, `/UserItems/${e1ItemId}/UserData?userId=${created.Id}`, {
+    PlaybackPositionTicks: RESUME_SECONDS * TICKS_PER_SECOND,
+    Played: false,
+    LastPlayedDate: '2026-06-01T12:00:00.0000000Z',
+  });
+  await jellyfinPost(baseUrl, apiKey, `/UserItems/${e2ItemId}/UserData?userId=${created.Id}`, {
+    PlaybackPositionTicks: 0,
+    Played: true,
+    LastPlayedDate: '2026-06-02T12:00:00.0000000Z',
+  });
+}
+
+async function expectViewerWatchState(client: AccountClient): Promise<void> {
+  const first = (await client.query(makeFunctionReference<'query'>('api/player:unit'), { unitId: e1 })) as Any;
+  const second = (await client.query(makeFunctionReference<'query'>('api/player:unit'), { unitId: e2 })) as Any;
+  expect(first?.watch).toEqual({ watched: false, resumeSeconds: RESUME_SECONDS });
+  expect(second?.watch).toEqual({ watched: true, resumeSeconds: null });
+}
+
 beforeAll(async () => {
-  from = await fromRelease();
+  from = await fromRelease(UPGRADE_FROM_COMMIT);
   to = toRelease();
   failing = failingBackend(to);
+  fromHasStream = releaseHasService(from.dir, 'stream');
+  fromHasJellyfin = releaseHasService(from.dir, 'jellyfin');
+  if (!process.env.E2E_FROM_VERSION) {
+    expect(fromHasStream && fromHasJellyfin).toBe(true);
+  }
   useRelease(from);
   const previousPort = await freePort();
   d = await up({ env: { OMNARR_JELLYFIN_PORT: String(previousPort) } });
@@ -104,21 +179,57 @@ beforeAll(async () => {
     },
   });
   startWorker('worker');
-  await waitFor(
-    'the previous release setup to finish',
-    async () => {
-      const s = await query('api/jellyfin:status');
-      return s.state === 'ready' ? s : undefined;
-    },
-    300_000,
-    500,
-  );
-  const ready = await waitFor(
+  if (fromHasJellyfin) {
+    await waitFor(
+      'the previous release setup to finish',
+      async () => {
+        const s = await query('api/jellyfin:status');
+        return s.state === 'ready' ? s : undefined;
+      },
+      300_000,
+      500,
+    );
+  }
+  const readyE1 = await waitFor(
     'S01E01 to be ready on the previous release',
-    async () => ((await unitE1())?.state === 'ready' ? await unitE1() : undefined),
+    async () => ((await unitEpisode(1))?.state === 'ready' ? await unitEpisode(1) : undefined),
     300_000,
   );
-  e1 = ready.unitId;
+  const readyE2 = await waitFor(
+    'S01E02 to be ready on the previous release',
+    async () => ((await unitEpisode(2))?.state === 'ready' ? await unitEpisode(2) : undefined),
+    300_000,
+  );
+  e1 = readyE1.unitId;
+  e2 = readyE2.unitId;
+  if (fromHasStream) {
+    await action('api/viewers:create', VIEWER_BOB);
+    const bob = accountClient(d, VIEWER_BOB.username);
+    await bob.signIn(VIEWER_BOB.password);
+    expect(await bob.mutation(makeFunctionReference<'mutation'>('api/player:savePosition'), { unitId: e1, seconds: RESUME_SECONDS })).toEqual({
+      watched: false,
+      resumeSeconds: RESUME_SECONDS,
+    });
+    expect(await bob.mutation(makeFunctionReference<'mutation'>('api/player:setWatched'), { unitId: e2, watched: true })).toEqual({
+      watched: true,
+      resumeSeconds: null,
+    });
+  }
+  if (fromHasJellyfin) {
+    const visibleItemRef = (unitId: string) =>
+      waitFor(
+        `Jellyfin publication for ${unitId}`,
+        async () =>
+          rows<{ unitId: string; state: string; targetItemRef?: string }>(d.env, 'publications').find((p) => p.unitId === unitId && p.state === 'visible')
+            ?.targetItemRef,
+        300_000,
+        500,
+      );
+    const [e1ItemId, e2ItemId] = await Promise.all([visibleItemRef(e1), visibleItemRef(e2)]);
+    const apiKey = rows<{ apiKey?: string }>(d.env, 'jellyfinServer')[0]?.apiKey;
+    if (!apiKey) throw new Error('Jellyfin API key not found on previous release');
+    await seedJellyfinUserWatchState(`http://127.0.0.1:${previousPort}`, apiKey, e1ItemId, e2ItemId);
+  }
   before = { workerToken: secrets.workerToken, betterAuthSecret: secrets.betterAuthSecret, instanceSecret: secrets.instanceSecret };
   grabsBefore = grabKinds();
   profilesBefore = playbackProfilesByName();
@@ -161,11 +272,7 @@ describe('an upgrade with a migration', () => {
   });
 
   test('this release starts the stream service, which serves a signed URL for the upgraded library', async () => {
-    const { play } = await mutation('api/player:play', { unitId: e1 });
-    const [primary] = play.sources;
-    const served = await fetch(`http://127.0.0.1:${ports.stream}${primary.url}`, { headers: { range: 'bytes=0-0' } });
-    await served.body?.cancel();
-    expect(served.status).toBe(206);
+    await assertStreamPlays(d.admin, e1);
   });
 
   test('the data survived, the migration ran, and no secret changed', async () => {
@@ -175,15 +282,64 @@ describe('an upgrade with a migration', () => {
     expect(rows<{ kind?: string }>(d.env, 'grabs').every((grab) => grab.kind !== undefined)).toBe(true);
     const profilesAfter = playbackProfilesByName();
     expect(profilesAfter.Series?.devices).toEqual(['desktopBrowser', 'androidPhone']);
-    expect(profilesAfter.Movies?.devices).toEqual(['desktopBrowser', 'androidPhone', 'androidTv', 'fireTv']);
+    expect(profilesAfter.Movies?.devices).toEqual(expectedDevicesAfterMigration(profilesBefore.Movies?.devices));
     expect(profilesAfter.Series?.target).toEqual(profilesBefore.Series?.target);
     expect(profilesAfter.Movies?.target).toEqual(profilesBefore.Movies?.target);
     expect(rows<{ state: string }>(d.env, 'renditions').filter((r) => r.state === 'pending')).toEqual([]);
     expect(rows(d.env, 'jellyfinServer')).toEqual([]);
     expect(rows(d.env, 'playbackReports')).toEqual([]);
-    expect(docker(['volume', 'ls', '-q', '--filter', `name=${volume('jellyfin-config')}`])).toBe(volume('jellyfin-config'));
+    if (fromHasJellyfin) {
+      expect(docker(['volume', 'ls', '-q', '--filter', `name=${volume('jellyfin-config')}`])).toBe(volume('jellyfin-config'));
+    }
     readGeneratedSecrets();
     expect({ workerToken: secrets.workerToken, betterAuthSecret: secrets.betterAuthSecret, instanceSecret: secrets.instanceSecret }).toEqual(before);
+  });
+
+  test('a Viewer from the previous release keeps their watch state and plays', async (ctx) => {
+    ctx.skip(!fromHasStream);
+    const bob = accountClient(d, VIEWER_BOB.username);
+    await bob.signIn(VIEWER_BOB.password);
+    await expectViewerWatchState(bob);
+    await assertStreamPlays(bob, e1);
+  });
+
+  test('the watch-state import maps the Jellyfin user to a Viewer and brings their resume position and watched mark over', async (ctx) => {
+    ctx.skip(!fromHasJellyfin);
+    const created = (await action('api/viewers:create', JELLYFIN_ALICE)) as { viewer: { id: string } };
+    const aliceViewerId = created.viewer.id;
+    await mutation('api/watchImport:refresh', {});
+    const jfUser = await waitFor(
+      'the watch-state import to inspect Jellyfin',
+      async () => {
+        const view = await query('api/watchImport:users');
+        if (view.source.status !== 'ready') return undefined;
+        return view.users.find((u: Any) => u.username === JELLYFIN_ALICE.username);
+      },
+      120_000,
+      500,
+    );
+    expect(jfUser).toMatchObject({
+      username: JELLYFIN_ALICE.username,
+      suggestedViewerId: aliceViewerId,
+      resumeCount: 1,
+      watchedCount: 1,
+    });
+    const started = await mutation('api/watchImport:start', { mapping: { [jfUser.id]: aliceViewerId } });
+    expect(started).toEqual({ jobId: expect.any(String) });
+    const status = await waitFor(
+      'the watch-state import to finish',
+      async () => {
+        const s = await query('api/watchImport:status');
+        return s.run?.state === 'done' ? s : undefined;
+      },
+      120_000,
+      500,
+    );
+    expect(status.run.viewers).toEqual(expect.arrayContaining([expect.objectContaining({ viewerId: aliceViewerId, resumeImported: 1, watchedImported: 1 })]));
+    const alice = accountClient(d, JELLYFIN_ALICE.username);
+    await alice.signIn(JELLYFIN_ALICE.password);
+    await expectViewerWatchState(alice);
+    await assertStreamPlays(alice, e1);
   });
 });
 

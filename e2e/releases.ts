@@ -56,11 +56,11 @@ export async function publishedRelease(version: string): Promise<Release> {
 }
 
 /** The release to upgrade from. */
-export async function fromRelease(): Promise<Release> {
+export async function fromRelease(defaultCommit: string): Promise<Release> {
   const published = process.env.E2E_FROM_VERSION;
   if (published) return publishedRelease(published);
   const version = process.env.E2E_FROM_LOCAL_VERSION || '0.1.0-p1';
-  const dir = archive(process.env.E2E_FROM_COMMIT || '62f05fc');
+  const dir = archive(process.env.E2E_FROM_COMMIT || defaultCommit);
   return { version, dir, images: buildAll(dir, version, version) };
 }
 

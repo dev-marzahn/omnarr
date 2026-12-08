@@ -2,15 +2,15 @@
 
 How omnarr is put together: the processes it runs, the data it keeps, and
 the path a release takes from an indexer search to a file that plays in
-Jellyfin. `CONTRIBUTING.md` has the build, test and engineering rules; this
+omnarr's Player. `CONTRIBUTING.md` has the build, test and engineering rules; this
 file is the map.
 
 ## The rule everything follows
 
 **Convex owns state; the worker owns effects.** Every change to the
 library, the pipeline or the job queue is a Convex mutation. Every effect
-outside Convex (files under `/data`, the download clients, ffmpeg,
-Jellyfin) is done by the worker, either as a leased job or by its download
+outside Convex (files under `/data`, the download clients, ffmpeg) is done
+by the worker, either as a leased job or by its download
 reconciler. The worker never writes state directly: it reports results
 through worker functions, and those functions write the state.
 
@@ -32,10 +32,10 @@ through worker functions, and those functions write the state.
                      ┌─────────┴─────────┐
                      │      Worker       │── ffmpeg, ffprobe, unar
                      │ (one per install) │── /data
-                     └─┬────────┬──────┬─┘
-                       │        │      │   internal Docker network
-                   NZBGet  qBittorrent  Jellyfin
-                          (via gluetun in the VPN layout)
+                     └────┬─────────┬────┘
+                          │         │   internal Docker network
+                        NZBGet  qBittorrent
+                               (via gluetun in the VPN layout)
 ```
 
 `compose.yml` runs these services:
@@ -44,11 +44,11 @@ through worker functions, and those functions write the state.
 | ------------- | ------------------ | ---------------------------------------------------------------------------------------------------------------- |
 | `setup`       | the worker image   | One-shot, before everything else: generates secrets, creates the `/data` tree, writes the clients' first config. |
 | `backend`     | `packages/backend` | A self-hosted Convex deployment with omnarr's functions.                                                         |
-| `worker`      | `apps/worker`      | Runs jobs, watches the download clients, talks to Jellyfin.                                                      |
-| `web`         | `apps/web`         | The Nuxt app the user opens on port 3000.                                                                        |
+| `worker`      | `apps/worker`      | Runs jobs and watches the download clients.                                                                      |
+| `stream`      | the worker image   | Serves library files, rungs and WebVTT subtitles to the Player over signed URLs (read-only `/data`).             |
+| `web`         | `apps/web`         | The Nuxt app (admin UI and web Player) on port 3000.                                                             |
 | `nzbget`      | upstream           | Usenet downloads, configured and driven by the worker over its API.                                              |
 | `qbittorrent` | upstream           | Torrent downloads, the same way over its WebUI API.                                                              |
-| `jellyfin`    | upstream           | Playback. Set up, fed and polled by the worker.                                                                  |
 
 `compose.vpn.yml` adds `gluetun` and puts qBittorrent inside its network
 namespace, so torrent traffic stops when the tunnel drops.
@@ -65,7 +65,7 @@ Convex actions make only these outside calls: indexer searches, RSS and
 connection tests (`indexers/`), TMDB requests (`metadata/`), numbering data
 from TheXEM and Anime-Lists (`mapping/`), and the update check against
 GitHub releases (`updates.ts`). They never reach the worker, a download
-client, Jellyfin or `/data`.
+client or `/data`.
 
 Scheduled work is in `crons.ts`: RSS every 5 minutes, job supervision
 every 30 seconds, a sweep every 5 minutes that ends searches whose action
@@ -78,8 +78,8 @@ the shipped release profiles ships as reference seeds in `referenceSeeds/`.
 
 ### Worker (`apps/worker`)
 
-The only component that touches `/data`, the download clients, ffmpeg and
-Jellyfin. One worker runs per installation. It:
+The only component that touches `/data`, the download clients and ffmpeg.
+One worker runs per installation. It:
 
 - connects with a handshake that checks its protocol version against the
   backend's (`worker.ts`); on a mismatch it claims nothing and retries
@@ -88,26 +88,24 @@ Jellyfin. One worker runs per installation. It:
   lease that its heartbeat renews every 20 seconds (`runtime/lease.ts`,
   `runtime/heartbeat.ts`);
 - runs each job class's handler in `jobs/`: `download.submit`, `import`,
-  `prepare`, `publish`, `maintenance`, and `indexer` (a request for a
+  `prepare`, `rung`, `maintenance`, and `indexer` (a request for a
   site-definition indexer);
 - polls NZBGet and qBittorrent every 30 seconds and reports only changes
   (`runtime/reconcile.ts`); the same reconciler is the only code that
   writes the clients' configuration;
-- watches the VPN through gluetun's control API (`runtime/vpnMonitor.ts`)
-  and Jellyfin's active plays (`runtime/playbackWatch.ts`).
+- watches the VPN through gluetun's control API (`runtime/vpnMonitor.ts`).
 
 Everything the worker writes lives on one `/data` volume, which must be a
 single filesystem so imports can hard-link and rename instead of copying:
-downloads, `staging/`, the libraries under `library/`, and `originals/`,
-which sits outside every Jellyfin library so Jellyfin only sees the
-prepared file. The worker checks this on every heartbeat and raises an
-Issue when the areas don't share a filesystem.
+downloads, `staging/`, the libraries under `library/`, `ladder/` for
+lower-resolution rungs, and `originals/`, which sits outside `library/` so
+only the prepared file lives in the library. The worker checks this on
+every heartbeat and raises an Issue when the areas don't share a filesystem.
 
-Client adapters are in `clients/`, Jellyfin's in `jellyfin/` behind the
-`PlaybackTarget` port (`targets/playbackTarget.ts`), media tools in
-`media/`, the `/data` layout and placement in `fs/`, the site-definition
-engine in `sites/`, and the existing-media walk in `scan/`. The worker image
-also carries the setup container's code (`setup/`).
+Client adapters are in `clients/`, media tools in `media/`, the `/data`
+layout and placement in `fs/`, the site-definition engine in `sites/`, the
+existing-media walk in `scan/`, and the stream server in `stream/`. The
+worker image also carries the setup container's code (`setup/`).
 
 ### Web app (`apps/web`)
 
@@ -143,7 +141,8 @@ the model:
 - **Work**: one series or movie (`works`). Anime is a numbering scheme on a
   series, not a separate kind. A Work's folder is set once, by its first
   import or by the scan, and never recomputed, so a title change at TMDB
-  never splits a series in Jellyfin.
+  never splits a series folder. Library folders keep Jellyfin-safe names so
+  the media stays portable.
 - **Unit**: one episode, special or movie (`units`). Its document ID is its
   identity; TMDB, TVDB, IMDb and AniDB IDs are lookups in `externalIds`,
   never keys. `unitMappings` maps a Unit to the other numberings releases
@@ -158,33 +157,32 @@ the model:
 - **Grab**: a release the pipeline acts on (`grabs`, with `grabUnits` for
   the Units it covers). One Grab is one workflow run. A Unit has at most one
   active Grab.
-- **Download, import, rendition, publication**: the steps of a Grab
-  (`downloads`, `importJobs`), the preparation of a file (`renditions`),
-  and its appearance in Jellyfin (`publications`). Each has its own small
-  state machine.
+- **Download, import, rendition**: the steps of a Grab
+  (`downloads`, `importJobs`) and the preparation of a file (`renditions`).
+  Each has its own small state machine.
 - **File**: one file on disk (`files`), linked to the Units it holds
   through `fileUnits` (multi-episode files and packs). `fileVersions` says
-  what a file is to a Unit: `primary` (the one Jellyfin plays), `staged`
-  (waiting for a publish or a preparation), `original` (a source kept
-  under `/data/originals` when the profile keeps originals), or `rung` (a
-  lower-resolution copy of a primary for the Player, under `/data/ladder`,
-  never linked through `fileUnits` and never published). A file records
+  what a file is to a Unit: `primary` (the one the Player plays), `staged`
+  (waiting for a preparation or to move into the library), `original` (a
+  source kept under `/data/originals` when the profile keeps originals), or
+  `rung` (a lower-resolution copy of a primary for the Player, under
+  `/data/ladder`, never linked through `fileUnits`). A file records
   where it came from (`download`, `scan` or `prepared`) and whether it fits
   the library's playback profile.
 
 Around the core: `jobs` (the worker's queue) with `jobProgress` and
 `workerSessions`; `events`, an append-only log that every state change
 writes to and the timelines read; `issues`, the failures raised to the
-user with their fix actions; `blocklist`, per Work; and the configuration
-tables for indexers, download clients, release and playback profiles,
-metadata and Jellyfin.
+user with their fix actions; `blocklist`, per Work; `watchStates`, per
+Viewer and Unit; and the configuration tables for indexers, download
+clients, release and playback profiles, and metadata.
 
 **State changes.** Only `transition()` (`lib/stateMachine.ts`) changes a
 state field, against the transitions declared in
 `packages/contracts/src/states.ts`, and every change appends an event in
 the same transaction.
 
-## The pipeline: from search to Jellyfin
+## The pipeline: from search to Player
 
 ### Searching
 
@@ -225,7 +223,6 @@ pipelineRun(grabId)
   steps.submitDownload   enqueue download.submit  → wait for the job
   (wait)                                          → wait for the download to finish
   steps.startImport      enqueue import           → wait for the job
-  steps.startPublish     enqueue publish          → wait for the job
   steps.finish           file versions, Unit outcomes, clear the active Grab,
                          resolve Issues, decide preparation
 ```
@@ -236,12 +233,10 @@ pipelineRun(grabId)
   reconciler then reports the download's progress until it completes,
   fails or stalls.
 - **import** (`jobs/import.ts`) extracts archives into `staging/<jobId>`,
-  asks the backend which Units each file holds, and hard-links the chosen
-  files into the library under their final names. The download stays whole
-  so torrents keep seeding.
-- **publish** (`jobs/publish.ts`) has Jellyfin index the files and reads
-  back what Jellyfin took each file for; the backend checks that against
-  the Unit, so a file Jellyfin would misread is caught.
+  asks the backend which Units each file holds, probes each file with
+  ffprobe, and hard-links the chosen files into the library under their
+  final names. The download stays whole so torrents keep seeding. Once a
+  Primary is in place and probed, the Unit plays.
 
 `pipeline/steps.ts` holds the step mutations, and `jobs/results.ts`
 applies each job's result to its entity.
@@ -252,8 +247,8 @@ with the library's playback profile. If the file doesn't direct-play, it
 starts a Rendition and enqueues a `prepare` job: the worker remuxes,
 re-encodes audio, converts subtitles or transcodes video with ffmpeg
 (`apps/worker/src/media/`), verifies the output with ffprobe, and the new
-file is published in place of the old. If preparation fails, the original
-stays playable.
+file replaces the old Primary once it is in place and probed. If preparation
+fails, the original stays playable.
 
 **Rungs** (`pipeline/ladder.ts`). Once a file is a Unit's primary and no
 preparation of its Units is pending, `syncRungs` queues a `rung` job for
@@ -261,12 +256,12 @@ each height the profile ticks below the primary's own; a preparation that
 finds nothing to change or fails syncs its Units' primaries once it ends.
 A missing primary keeps its made Rungs but cancels its pending ones, and
 syncs them when it is found again. The worker writes each Rung under
-`/data/ladder`, outside every Jellyfin library, and the backend records it
+`/data/ladder`, outside `library/`, and the backend records it
 as a `rung` file version per Unit of the primary. A pending Rung never
 makes its Unit read "preparing". Ticking a Rung on a profile queues it for
 every primary, a page at a time; unticking cancels its pending jobs and
 deletes its files. An upgrade's primary releases the old primary's Rungs
-once it is visible, and a Rung of a multi-episode file goes when its last
+once it is in place and probed, and a Rung of a multi-episode file goes when its last
 Unit lets go. A Rung missing from disk is dropped and queued again, as is
 every Rung recorded before a file check that finds its ladder folder
 missing, empty or gone. None of that raises an Issue. A failed Rung raises
@@ -275,7 +270,7 @@ the preparation Issue while the primary keeps playing.
 **Upgrades** (`pipeline/upgrades.ts`). RSS and a weekly search look for a
 better release of a Unit that already plays; a candidate that isn't an
 upgrade for every Unit it covers is rejected. An upgrade is an ordinary
-Grab whose new file replaces the primary once it is visible in Jellyfin.
+Grab whose new file replaces the Primary once it is in place and probed.
 
 **Cancel and delete.** `cancelGrab` (`pipeline/grabs.ts`) is the one way to stop a run,
 whether the user cancelled, unmonitored the Units or deleted the Work
@@ -315,7 +310,7 @@ the repository.
 **The scan** (`packages/backend/convex/scan/`, `apps/worker/src/scan/`)
 walks the library folders for files omnarr doesn't know, matches them to
 Works and Units, and lets the user review and import them. A scanned file
-keeps its name unless Jellyfin would misread it.
+keeps its name and path.
 
 ## Where things are
 
