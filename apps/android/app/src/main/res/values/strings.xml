@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">omnarr</string>
+    <string name="address_title">Connect to omnarr</string>
+    <string name="address_subtitle">Enter your omnarr server address</string>
+    <string name="address_hint">192.168.1.20:3000</string>
+    <string name="address_continue">Continue</string>
+    <string name="address_connecting">Connecting…</string>
+    <string name="address_invalid">Enter a valid http:// or https:// address.</string>
+    <string name="error_title">Can\'t reach omnarr</string>
+    <string name="error_retry">Try again</string>
+    <string name="error_change_hint">Hold Back to change server</string>
+</resources>

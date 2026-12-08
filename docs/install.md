@@ -156,6 +156,32 @@ docker compose exec backend reset-admin-password
 
 It asks for the new password twice, signs out every omnarr session, and gives Jellyfin the same password. For scripts: `docker compose exec -T backend reset-admin-password --password-stdin`. Changing the password in the app (user menu › Password) also signs out your other sessions, and Jellyfin signs you out on every device.
 
+## TV app (Fire TV and Android TV)
+
+Each GitHub release attaches `omnarr-tv-<version>.apk`, a thin Android WebView shell for Fire TV and Android TV.
+
+**Fire TV with Downloader:**
+
+1. Install **Downloader** from the Amazon Appstore.
+2. On the Fire TV, open **Settings › My Fire TV › Developer Options** (if Developer Options is hidden, open **About** and select your device name seven times). Turn on **Install unknown apps** for **Downloader**.
+3. Open **Downloader**, enter the `omnarr-tv-<version>.apk` URL from the [latest release](https://github.com/dev-marzahn/omnarr/releases/latest), download it and choose **Install**.
+
+**Fire TV or Android TV with `adb`:**
+
+1. On the TV, turn on **ADB debugging** (Fire TV: **Settings › My Fire TV › Developer Options**; Android TV: **Settings › System › About › Android TV OS build** seven times, then **Settings › System › Developer options › USB debugging** or **Network debugging**).
+2. Download `omnarr-tv-<version>.apk` from the [latest release](https://github.com/dev-marzahn/omnarr/releases/latest) to your computer and install it over the network:
+
+```sh
+adb connect <tv-ip>:5555
+adb install -r omnarr-tv-<version>.apk
+```
+
+Accept the debugging prompt on the TV screen if asked.
+
+**Android TV without `adb`:** install **Downloader** or a file manager from Google Play, allow it under **Settings › Apps › Security & restrictions › Unknown sources**, download `omnarr-tv-<version>.apk` from the latest release and open it to install.
+
+**First launch:** enter your omnarr server address (for example `192.168.1.20:3000` on your LAN, or your HTTPS proxy URL). The app checks that the server answers as omnarr and remembers the address. If the server moves later, hold **Back** on the connection error screen to enter the new address.
+
 ## Outside calls
 
 The backend calls TMDB, thexem.info, raw.githubusercontent.com (Anime-Lists) and your indexers; once a day it checks GitHub for a new release, which `OMNARR_UPDATE_CHECK=off` turns off. NZBGet, qBittorrent and gluetun connect to your providers; gluetun refreshes its providers' server lists daily. None of these calls sends an instance identifier, and no image sends telemetry.
