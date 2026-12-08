@@ -82,4 +82,9 @@ export const VIEWERS_COPY = {
   failed: "That didn't go through. Try again.",
 } as const;
 
-export const addedOn = (viewer: Pick<ViewerDto, 'createdAt'>, format: (date: Date) => string) => `Added ${format(new Date(viewer.createdAt))}`;
+const ADDED_DATE_FORMAT = new Intl.DateTimeFormat(undefined, { day: 'numeric', month: 'short', year: 'numeric' });
+
+export const formatAddedDate = (date: Date): string => ADDED_DATE_FORMAT.format(date);
+
+export const addedOn = (viewer: Pick<ViewerDto, 'createdAt'>, format: (date: Date) => string = formatAddedDate) =>
+  `Added ${format(new Date(viewer.createdAt))}`;

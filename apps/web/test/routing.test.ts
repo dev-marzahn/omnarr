@@ -36,9 +36,9 @@ describe('routeFor', () => {
       expect(routeFor(state, 'admin', path, path)).toBeUndefined();
   });
 
-  test('a Viewer: the Player and /link only; sign-in, setup and every admin page send them to it', () => {
+  test('a Viewer: the Player, /link and /account/tvs only; sign-in, setup and every admin page send them to it', () => {
     const state = { adminExists: true } as const;
-    for (const path of ['/watch', '/watch/u1', '/watch/works/w1', '/link']) expect(routeFor(state, 'viewer', path, path)).toBeUndefined();
+    for (const path of ['/watch', '/watch/u1', '/watch/works/w1', '/link', '/account/tvs']) expect(routeFor(state, 'viewer', path, path)).toBeUndefined();
     for (const path of [
       '/',
       '/login',
