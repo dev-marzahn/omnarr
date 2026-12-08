@@ -1,4 +1,5 @@
 export * from './dto/bundle.ts';
+export * from './dto/devices.ts';
 export * from './dto/issues.ts';
 export * from './dto/jellyfin.ts';
 export * from './dto/library.ts';

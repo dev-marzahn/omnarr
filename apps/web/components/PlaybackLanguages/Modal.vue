@@ -1,32 +1,14 @@
 <script setup lang="ts">
-import { api } from '@omnarr/backend/api';
-import { noPreferences, type ViewerPreferences } from '@omnarr/contracts';
-
 import { SHOW_SUBTITLES_OPTIONS } from '~/lib/playbackLanguages';
 
 const open = defineModel<boolean>('open', { required: true });
 const toast = useToast();
-
-const { data: saved, error } = useQuery(api.api.preferences.get, () => (open.value ? {} : 'skip'));
-const save = useMutation(api.api.preferences.save);
-
-const draft = ref<ViewerPreferences>(noPreferences());
-const saving = ref(false);
-
-watch(saved, (preferences, before) => {
-  if (preferences && before === undefined) draft.value = { ...preferences };
-});
+const { saved, error, draft, saving, persist } = usePlaybackLanguages(open);
 
 async function onSave() {
-  saving.value = true;
-  try {
-    await save(draft.value);
-    open.value = false;
-  } catch {
-    toast.add({ title: "Your languages couldn't be saved", description: 'Try again.', color: 'error', icon: 'i-lucide-triangle-alert' });
-  } finally {
-    saving.value = false;
-  }
+  const ok = await persist(draft.value);
+  if (ok) open.value = false;
+  else toast.add({ title: "Your languages couldn't be saved", description: 'Try again.', color: 'error', icon: 'i-lucide-triangle-alert' });
 }
 </script>
 

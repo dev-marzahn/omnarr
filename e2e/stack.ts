@@ -672,8 +672,9 @@ async function bringUp(options: UpOptions): Promise<Deployment> {
   // It started with the stack; setup's reachable step allows only E2E_LIMITS' jellyfinReachableMs.
   if (!options.beforeAdmin) await timed('Jellyfin answering', () => jellyfinAnswers(jellyfinUrl));
   await createAdmin(d);
-  // Devices: each library gets its own profile, following Chrome and the Jellyfin Android app.
-  await admin.mutation(makeFunctionReference<'mutation'>('api/playback:setupDefaults'), { devices: ['chrome', 'jellyfinAndroid'] });
+  const { library: seriesLibrary } = await admin.query(makeFunctionReference<'query'>('api/library:list'), { kind: 'series' });
+  const { devices } = await admin.query(makeFunctionReference<'query'>('api/playback:get'), { libraryId: seriesLibrary.libraryId });
+  await admin.mutation(makeFunctionReference<'mutation'>('api/playback:setupDefaults'), { devices });
   // Usenet: the provider is saved; the worker's first pass applies it to NZBGet.
   await admin.mutation(makeFunctionReference<'mutation'>('api/downloadClients:saveUsenet'), {
     input: { host: 'nntp', port: 119, ssl: false, username: NNTP_USER, password: NNTP_PASS, connections: 4 },
@@ -702,6 +703,10 @@ export function afterRestore(d: Deployment): void {
   d.env.CONVEX_SELF_HOSTED_ADMIN_KEY = compose(['exec', '-T', 'backend', './generate_admin_key.sh']).trim().split('\n').at(-1)!;
   readGeneratedSecrets();
   setTestVariables(d.env);
+}
+
+export async function finishSetup(d: Deployment): Promise<void> {
+  await d.admin.mutation(makeFunctionReference<'mutation'>('api/setup:advance'), { step: 'done' });
 }
 
 /** The deployment's test variables, in one CLI call. */
@@ -1012,5 +1017,27 @@ export const backups = (): string[] =>
     .split('\n')
     .filter(Boolean)
     .sort();
+
+export const exportSnapshot = (env: NodeJS.ProcessEnv, path: string): void => {
+  convex(['convex', 'export', '--path', path], env);
+};
+
+export const writeBackup = (name: string, sourcePath: string): void => {
+  execFileSync('docker', [
+    'run',
+    '--rm',
+    '--user',
+    '0:0',
+    '--entrypoint',
+    'cp',
+    '-v',
+    `${dirname(sourcePath)}:/src:ro`,
+    '-v',
+    `${ensureProjectDir()}/backups:/b`,
+    WORKER_IMAGE,
+    `/src/${basename(sourcePath)}`,
+    `/b/${name}`,
+  ]);
+};
 
 export { waitFor };

@@ -4,7 +4,7 @@
 import { zid } from 'convex-helpers/server/zod4';
 import { z } from 'zod';
 
-import { DeviceId } from '../devices.ts';
+import { PlatformId } from '../devices.ts';
 import { RungHeight } from '../ladder.ts';
 import { Comparison, TargetFormat } from '../playback.ts';
 import { LibraryKind } from './library.ts';
@@ -12,7 +12,7 @@ import { LibraryKind } from './library.ts';
 /** One device card of the playback settings. */
 export const DeviceCard = z
   .object({
-    deviceId: DeviceId,
+    deviceId: PlatformId,
     name: z.string(),
     subtitle: z.string(),
     /** The device's own values, for the card's lines. */
@@ -33,7 +33,7 @@ export const PlaybackProfileDetail = z
     profileId: zid('playbackProfiles'),
     name: z.string(),
     mode: z.enum(['devices', 'custom']),
-    devices: z.array(DeviceId),
+    devices: z.array(PlatformId),
     target: TargetFormat,
     /** The user's cap in `devices` mode: a number, null for "no cap", absent for the derived one. */
     maxHeightOverride: z.number().nullable().optional(),
@@ -52,7 +52,7 @@ export const PlaybackDraft = z.discriminatedUnion('mode', [
   z
     .object({
       mode: z.literal('devices'),
-      devices: z.array(DeviceId).min(1),
+      devices: z.array(PlatformId).min(1),
       maxHeightOverride: z.number().nullable().optional(),
       keepOriginal: z.boolean(),
       rungs: z.array(RungHeight),
@@ -64,7 +64,7 @@ export type PlaybackDraft = z.infer<typeof PlaybackDraft>;
 
 export const PlaybackRequest = z.object({ libraryId: zid('libraries') });
 export const PlaybackDraftRequest = z.object({ libraryId: zid('libraries'), draft: PlaybackDraft });
-export const SetupDefaultsRequest = z.object({ devices: z.array(DeviceId).min(1) });
+export const SetupDefaultsRequest = z.object({ devices: z.array(PlatformId).min(1) });
 
 /** `playback.previewChange(libraryId, draft)`: counts for the save dialog. */
 export const ChangePreview = z

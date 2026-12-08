@@ -41,7 +41,7 @@ import {
   UsenetServers,
   VpnSettings,
   ClientStatus,
-  DeviceId,
+  PlatformId,
   DownloadState,
   FileVersionKind,
   RungHeight,
@@ -97,6 +97,7 @@ import { zodToConvex, zodToConvexFields } from 'convex-helpers/server/zod4';
 import { defineSchema, defineTable } from 'convex/server';
 import { v } from 'convex/values';
 
+import { deviceTables } from './devices/tables';
 import { AnimeListEntry } from './mapping/animeListsParse';
 import { StoredSceneMapping } from './mapping/sceneMappingsParse';
 import { XemShowNames } from './mapping/xemNamesParse';
@@ -574,7 +575,7 @@ export default defineSchema({
   // One row per library. Optional until v1; the contract's parser fills the defaults.
   playbackProfiles: defineTable({
     name: v.string(),
-    devices: v.optional(v.array(zodToConvex(DeviceId))),
+    devices: v.optional(v.array(zodToConvex(PlatformId))),
     // Absent means `devices`.
     mode: v.optional(v.union(v.literal('devices'), v.literal('custom'))),
     // Absent only on rows the reference seed hasn't filled.
@@ -790,6 +791,8 @@ export default defineSchema({
     viewerId: v.string(),
     ...zodToConvexFields(ViewerPreferences.shape),
   }).index('by_viewer', ['viewerId']),
+
+  ...deviceTables,
 
   referenceSeeds: defineTable({
     name: v.string(),

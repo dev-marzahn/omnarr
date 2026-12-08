@@ -1,10 +1,13 @@
 import { randomBytes } from 'node:crypto';
+import { mkdirSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 
 import { StreamClaims } from '@omnarr/contracts/stream';
 import { makeFunctionReference } from 'convex/server';
 import type { Browser, Page, Response } from 'playwright';
 
-import { NEWZNAB_KEY, ports, setUpJellyfinThroughProduct, waitFor, type Deployment } from './stack.ts';
+import { ADMIN, NEWZNAB_KEY, ports, setUpJellyfinThroughProduct, waitFor, type Deployment } from './stack.ts';
 
 type Args = Record<string, unknown>;
 type SeriesLibrary = { library: { libraryId: string; defaultReleaseProfileId: string } };
@@ -69,6 +72,17 @@ export async function signedInViewer(browser: Browser, d: Deployment, viewer: Vi
   return page;
 }
 
+export async function signedInAdmin(browser: Browser, d: Deployment, viewport?: { width: number; height: number }): Promise<Page> {
+  const page = await browser.newPage({ baseURL: d.webUrl, ...(viewport ? { viewport } : {}) });
+  page.setDefaultTimeout(PAGE_MS);
+  await page.goto('/login');
+  await page.getByLabel('Username').fill(ADMIN.username);
+  await page.getByLabel('Password', { exact: true }).fill(ADMIN.password);
+  await page.getByRole('button', { name: 'Sign in' }).click();
+  await page.waitForURL((url) => url.pathname !== '/login');
+  return page;
+}
+
 export const unitPage = ({ workId, unitId }: Published) => `/watch/${workId}/${unitId}`;
 
 export const streamOrigin = () => `http://127.0.0.1:${ports.stream}`;
@@ -96,3 +110,45 @@ export const pausedOnceItPlays = (page: Page) =>
     video.pause();
     return true;
   });
+
+const ARTIFACTS_ROOT = join(dirname(fileURLToPath(import.meta.url)), 'artifacts');
+
+export async function saveShot(page: Page, scenario: string, name: string): Promise<void> {
+  const dir = join(ARTIFACTS_ROOT, scenario);
+  mkdirSync(dir, { recursive: true });
+  await page.screenshot({ path: join(dir, name) });
+}
+
+export async function readDeviceCode(page: Page): Promise<string> {
+  await page.getByRole('heading', { name: 'Sign in with your phone', exact: true }).waitFor();
+  return waitFor(
+    'a formatted TV device code',
+    async () => {
+      const text = (await page.locator('[data-tv-code-value]').textContent())?.trim() ?? '';
+      return /^[A-Z0-9]{4}-[A-Z0-9]{4}$/.test(text) ? text : undefined;
+    },
+    PAGE_MS,
+    200,
+  );
+}
+
+export async function approveOnPhone(
+  browser: Browser,
+  d: Deployment,
+  viewer: Viewer,
+  code: string,
+  options: { deviceName?: string; screenshot?: { scenario: string; name: string } } = {},
+): Promise<void> {
+  const phone = await signedInViewer(browser, d, viewer);
+  await phone.goto('/link');
+  await phone.getByLabel('TV code').fill(code);
+  await phone.getByRole('button', { name: 'Continue', exact: true }).click();
+  await phone.getByText(`Sign in a TV as ${viewer.username}?`, { exact: true }).waitFor();
+  if (options.deviceName) {
+    await phone.getByLabel('TV name').fill(options.deviceName);
+  }
+  await phone.getByRole('button', { name: 'Sign in', exact: true }).click();
+  await phone.getByText(`${viewer.username} is signed in on the TV.`, { exact: true }).waitFor();
+  if (options.screenshot) await saveShot(phone, options.screenshot.scenario, options.screenshot.name);
+  await phone.close();
+}

@@ -67,6 +67,11 @@ describe('the public API', () => {
     expect(setupWrapped).toEqual(['api/setup:createAdmin setupAction', 'api/setup:state setupQuery']);
   });
 
+  test('only device-code request and poll run through codeFlowMutation', async () => {
+    const codeFlowWrapped = (await publicFunctions()).filter(([, fn]) => fn.__wrapped === 'codeFlowMutation').map(([path]) => path);
+    expect(codeFlowWrapped).toEqual(['devices/code:pollCode', 'devices/code:requestCode']);
+  });
+
   test('every public function declares a returns validator', async () => {
     const missing = (await publicFunctions()).filter(([, fn]) => !fn.exportReturns?.()).map(([path]) => path);
     expect(missing).toEqual([]);

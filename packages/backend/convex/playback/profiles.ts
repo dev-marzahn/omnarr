@@ -7,9 +7,9 @@ import {
   compare,
   DEFAULT_LIMITS,
   DEVICE_TABLE_VERSION,
-  type DeviceId,
   type LibraryKind,
   mostExpensive,
+  type PlatformId,
   type PlaybackDraft,
   RUNG_HEIGHTS,
   type RungHeight,
@@ -57,7 +57,7 @@ export function sameTarget(a: TargetFormat | undefined, b: TargetFormat): boolea
  * fills it; a library whose row another one already took gets its own, and
  * its file versions move with it (a row shared by an older install).
  */
-export async function setupDefaults(ctx: MutationCtx, devices: DeviceId[]): Promise<void> {
+export async function setupDefaults(ctx: MutationCtx, devices: PlatformId[]): Promise<void> {
   // Two rows: Series first, so it keeps a shared row.
   const libraries = (await ctx.db.query('libraries').collect()).sort((a, b) => Number(a.kind !== 'series') - Number(b.kind !== 'series'));
   const fields = {

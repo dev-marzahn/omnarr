@@ -11,6 +11,8 @@ import { tables as authTables } from '../betterAuth/schema';
 export const AuthUser = z.object({ ...convexToZodFields(authTables.user.validator.fields), _id: z.string() });
 export type AuthUser = z.infer<typeof AuthUser>;
 
+export const displayNameOf = (user: AuthUser): string => user.displayUsername ?? user.username ?? '';
+
 const PasswordAccount = AuthUser.extend({ username: z.string() });
 type PasswordAccount = z.infer<typeof PasswordAccount>;
 

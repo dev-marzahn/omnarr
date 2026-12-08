@@ -117,8 +117,8 @@ describe('seed 0003_playback_profile_defaults', () => {
     expect(rows[0]!._id).toBe(shared);
     expect(rows[1]!._id).not.toBe(shared);
     expect(rows.map((row) => [row.name, row.mode, row.devices, row.target?.containers, row.target?.video.maxHeight, row.deviceTableVersion])).toEqual([
-      ['Series', 'devices', ['chrome', 'jellyfinAndroid'], ['mp4'], 1080, 1],
-      ['Movies', 'devices', ['chrome', 'jellyfinAndroid'], ['mp4'], 1080, 1],
+      ['Series', 'devices', ['desktopBrowser', 'androidPhone'], ['mp4'], 1080, 2],
+      ['Movies', 'devices', ['desktopBrowser', 'androidPhone'], ['mp4'], 1080, 2],
     ]);
   });
 
@@ -126,7 +126,7 @@ describe('seed 0003_playback_profile_defaults', () => {
     const t = setup();
     const { series } = await seedLibraries(t);
     const profileId = await t.run(async (ctx) => (await ctx.db.get(series))!.playbackProfileId);
-    await t.run((ctx) => applyDraft(ctx, profileId, { mode: 'devices', devices: ['jellyfinFireTv'], keepOriginal: false, rungs: [] }));
+    await t.run((ctx) => applyDraft(ctx, profileId, { mode: 'devices', devices: ['fireTv'], keepOriginal: false, rungs: [] }));
     const before = await t.run((ctx) => ctx.db.query('playbackProfiles').collect());
     await t.run((ctx) => seed0003.apply(ctx));
     expect(await t.run((ctx) => ctx.db.query('playbackProfiles').collect())).toEqual(before);

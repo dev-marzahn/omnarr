@@ -12,6 +12,7 @@ import { titleBlock } from '~/lib/viewerStates';
 definePageMeta({ layout: 'player' });
 
 const route = useRoute();
+const isTv = useTv();
 const workId = computed(() => routeId<'works'>(route.params.workId));
 const { data, error } = useViewerQuery(api.api.player.work, () => (workId.value ? { workId: workId.value } : 'skip'));
 const back = useViewerBack();
@@ -58,7 +59,8 @@ const askOpen = computed({
 </script>
 
 <template>
-  <div>
+  <PlayerTvTitle v-if="isTv" v-model:season="season" :work="work" :gone="data === null" :error="error" :back="back" />
+  <div v-else>
     <UEmpty
       v-if="error"
       icon="i-lucide-wifi-off"

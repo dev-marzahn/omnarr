@@ -60,8 +60,16 @@ let exported: string;
 let before: Pick<typeof secrets, 'workerToken' | 'betterAuthSecret' | 'instanceSecret'>;
 /** Each Grab's kind on the previous release, by id (null where it has none). */
 let grabsBefore: Record<string, string | null>;
+let profilesBefore: Record<string, { devices?: string[]; target?: unknown; deviceTableVersion?: number }>;
 
 const grabKinds = () => Object.fromEntries(rows<{ _id: string; kind?: string }>(d.env, 'grabs').map((grab) => [grab._id, grab.kind ?? null]));
+const playbackProfilesByName = () =>
+  Object.fromEntries(
+    rows<{ name: string; devices?: string[]; target?: unknown; deviceTableVersion?: number }>(d.env, 'playbackProfiles').map((profile) => [
+      profile.name,
+      { devices: profile.devices, target: profile.target, deviceTableVersion: profile.deviceTableVersion },
+    ]),
+  );
 const unitE1 = async () => (await query('api/library:detail', { workId })).units.find((row: Any) => row.tmdbSeason === 1 && row.tmdbEpisode === 1);
 const volume = (name: string) => `${PROJECT}_${name}`;
 const docker = (args: string[]) => execFileSync('docker', args, { encoding: 'utf8' }).trim();
@@ -82,6 +90,17 @@ beforeAll(async () => {
     releaseProfileId: library.defaultReleaseProfileId,
     seasons: [1],
   }));
+  const { library: moviesLibrary } = await query('api/library:list', { kind: 'movies' });
+  const moviesProfile = await query('api/playback:get', { libraryId: moviesLibrary.libraryId });
+  await mutation('api/playback:update', {
+    libraryId: moviesLibrary.libraryId,
+    draft: {
+      mode: 'devices',
+      devices: moviesProfile.devicesAvailable.map((card: Any) => card.deviceId),
+      keepOriginal: moviesProfile.keepOriginal,
+      ...(moviesProfile.rungs === undefined ? {} : { rungs: moviesProfile.rungs }),
+    },
+  });
   await setUpJellyfinThroughProduct(d);
   const ready = await waitFor(
     'S01E01 to be ready on the previous release',
@@ -91,6 +110,7 @@ beforeAll(async () => {
   e1 = ready.unitId;
   before = { workerToken: secrets.workerToken, betterAuthSecret: secrets.betterAuthSecret, instanceSecret: secrets.instanceSecret };
   grabsBefore = grabKinds();
+  profilesBefore = playbackProfilesByName();
   expect(Object.keys(grabsBefore)).not.toHaveLength(0);
 }, 1_800_000);
 afterAll(async () => {
@@ -142,6 +162,12 @@ describe('an upgrade with a migration', () => {
     // 0004_grab_kind: every Grab from before upgrades is an initial one.
     expect(rows<{ kind?: string }>(d.env, 'grabs').map((grab) => grab.kind)).toEqual(expect.arrayContaining(['initial']));
     expect(rows<{ kind?: string }>(d.env, 'grabs').every((grab) => grab.kind !== undefined)).toBe(true);
+    const profilesAfter = playbackProfilesByName();
+    expect(profilesAfter.Series?.devices).toEqual(['desktopBrowser', 'androidPhone']);
+    expect(profilesAfter.Movies?.devices).toEqual(['desktopBrowser', 'androidPhone', 'androidTv', 'fireTv']);
+    expect(profilesAfter.Series?.target).toEqual(profilesBefore.Series?.target);
+    expect(profilesAfter.Movies?.target).toEqual(profilesBefore.Movies?.target);
+    expect(rows<{ state: string }>(d.env, 'renditions').filter((r) => r.state === 'pending')).toEqual([]);
     readGeneratedSecrets();
     expect({ workerToken: secrets.workerToken, betterAuthSecret: secrets.betterAuthSecret, instanceSecret: secrets.instanceSecret }).toEqual(before);
   });

@@ -4,11 +4,21 @@ import { v } from 'convex/values';
 
 import { internal } from '../_generated/api';
 import { internalMutation, type MutationCtx, type QueryCtx } from '../_generated/server';
-import { createPasswordAccount, deleteAccount, everyUser, findUser, renameAccount, replacePassword, usernameTaken, type AuthUser } from '../lib/authAccounts';
+import { forgetViewerDevices, signOutViewerFromAllDevices } from '../devices/cleanup';
+import {
+  createPasswordAccount,
+  deleteAccount,
+  displayNameOf,
+  everyUser,
+  findUser,
+  renameAccount,
+  replacePassword,
+  usernameTaken,
+  type AuthUser,
+} from '../lib/authAccounts';
 import { forgetPreferences } from '../player/preferences';
 
-const toDto = (user: AuthUser): ViewerDto =>
-  ViewerDto.parse({ id: user._id, username: user.displayUsername ?? user.username, role: user.role, createdAt: user.createdAt });
+const toDto = (user: AuthUser): ViewerDto => ViewerDto.parse({ id: user._id, username: displayNameOf(user), role: user.role, createdAt: user.createdAt });
 
 export async function listAccounts(ctx: QueryCtx): Promise<ViewerDto[]> {
   return (await everyUser(ctx)).map(toDto).sort((a, b) => a.createdAt - b.createdAt);
@@ -43,12 +53,14 @@ export const replaceViewerPassword = internalMutation({
     const found = await viewerAccount(ctx, id);
     if ('error' in found) return found;
     if ((await replacePassword(ctx, id, passwordHash)) === 'noCredential') throw new Error(`Viewer ${id} has no password credential.`);
+    await signOutViewerFromAllDevices(ctx, id);
     return { ok: true };
   },
 });
 
 export async function removeViewer(ctx: MutationCtx, viewer: AuthUser): Promise<void> {
   await deleteAccount(ctx, viewer._id);
+  await forgetViewerDevices(ctx, viewer._id);
   await forgetPreferences(ctx, viewer._id);
   await ctx.scheduler.runAfter(0, internal.player.watch.forgetViewer, { viewerId: viewer._id });
 }

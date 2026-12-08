@@ -41,12 +41,12 @@ const detail = (overrides: Partial<PlaybackProfileDetail> = {}): PlaybackProfile
     profileId: 'p1',
     name: 'Series',
     mode: 'devices',
-    devices: ['chrome', 'jellyfinAndroid'],
-    target: targetForDevices(['chrome', 'jellyfinAndroid']),
+    devices: ['desktopBrowser', 'androidPhone'],
+    target: targetForDevices(['desktopBrowser', 'androidPhone']),
     derivedMaxHeight: 1080,
     keepOriginal: false,
     rungs: [],
-    deviceTableVersion: 1,
+    deviceTableVersion: 2,
     devicesAvailable: [],
     ...overrides,
   }) as PlaybackProfileDetail;
@@ -295,14 +295,14 @@ describe('the Universal ladder', () => {
   });
 
   test('the cap of a target edited directly unticks too', () => {
-    const custom = editDirectly({ mode: 'devices', devices: ['chrome'], maxHeightOverride: 480, keepOriginal: false, rungs: [1080, 720, 480] });
+    const custom = editDirectly({ mode: 'devices', devices: ['desktopBrowser'], maxHeightOverride: 480, keepOriginal: false, rungs: [1080, 720, 480] });
     expect(withRungsUnderCap(custom).rungs).toEqual([480]);
   });
 
   test('a draft whose Rungs fit the cap is returned as it is, and no cap fits every Rung', () => {
     const draft = draftOf(detail({ rungs: [720] }));
     expect(withRungsUnderCap(draft)).toBe(draft);
-    const uncapped = editDirectly({ mode: 'devices', devices: ['chrome'], maxHeightOverride: null, keepOriginal: false, rungs: [1080, 720, 480] });
+    const uncapped = editDirectly({ mode: 'devices', devices: ['desktopBrowser'], maxHeightOverride: null, keepOriginal: false, rungs: [1080, 720, 480] });
     expect(withRungsUnderCap(uncapped).rungs).toEqual([1080, 720, 480]);
   });
 
@@ -316,10 +316,10 @@ describe('the Universal ladder', () => {
 });
 
 describe('the device cards', () => {
-  const chrome: DeviceCard = {
-    deviceId: 'chrome',
-    name: 'Chrome',
-    subtitle: 'Jellyfin web',
+  const desktopBrowser: DeviceCard = {
+    deviceId: 'desktopBrowser',
+    name: 'Desktop browser',
+    subtitle: 'Chrome, Edge and Firefox on a computer',
     containers: ['mp4'],
     videoCodecs: ['h264 8-bit', 'av1 10-bit'],
     maxHeight: null,
@@ -328,48 +328,48 @@ describe('the device cards', () => {
   };
 
   test("a card's lines: what the device plays directly", () => {
-    expect(deviceLines(chrome)).toEqual(['MP4 · H.264 8-bit, AV1 10-bit · any resolution', 'AAC, MP3, Opus, FLAC · up to 2.0']);
-    expect(deviceLines({ ...chrome, maxHeight: 1080, maxChannels: 6 })).toEqual([
+    expect(deviceLines(desktopBrowser)).toEqual(['MP4 · H.264 8-bit, AV1 10-bit · any resolution', 'AAC, MP3, Opus, FLAC · up to 2.0']);
+    expect(deviceLines({ ...desktopBrowser, maxHeight: 1080, maxChannels: 6 })).toEqual([
       'MP4 · H.264 8-bit, AV1 10-bit · up to 1080p',
       'AAC, MP3, Opus, FLAC · up to 5.1',
     ]);
   });
 
   test('ticking keeps the table order; the last device stays ticked', () => {
-    expect(toggleDevice(['jellyfinFireTv'], 'chrome', true)).toEqual(['chrome', 'jellyfinFireTv']);
-    expect(toggleDevice(['chrome', 'jellyfinAndroid'], 'chrome', false)).toEqual(['jellyfinAndroid']);
-    expect(toggleDevice(['chrome'], 'chrome', false)).toEqual(['chrome']);
-    expect(toggleDevice(['chrome'], 'chrome', true)).toEqual(['chrome']);
+    expect(toggleDevice(['fireTv'], 'desktopBrowser', true)).toEqual(['desktopBrowser', 'fireTv']);
+    expect(toggleDevice(['desktopBrowser', 'androidPhone'], 'desktopBrowser', false)).toEqual(['androidPhone']);
+    expect(toggleDevice(['desktopBrowser'], 'desktopBrowser', false)).toEqual(['desktopBrowser']);
+    expect(toggleDevice(['desktopBrowser'], 'desktopBrowser', true)).toEqual(['desktopBrowser']);
   });
 });
 
 describe('the draft', () => {
   test('from the stored profile, in either mode', () => {
-    expect(draftOf(detail())).toEqual({ mode: 'devices', devices: ['chrome', 'jellyfinAndroid'], keepOriginal: false, rungs: [] });
+    expect(draftOf(detail())).toEqual({ mode: 'devices', devices: ['desktopBrowser', 'androidPhone'], keepOriginal: false, rungs: [] });
     expect(draftOf(detail({ maxHeightOverride: null }))).toEqual({
       mode: 'devices',
-      devices: ['chrome', 'jellyfinAndroid'],
+      devices: ['desktopBrowser', 'androidPhone'],
       maxHeightOverride: null,
       keepOriginal: false,
       rungs: [],
     });
-    const target = targetForDevices(['jellyfinFireTv']);
+    const target = targetForDevices(['fireTv']);
     expect(draftOf(detail({ mode: 'custom', target, keepOriginal: true, rungs: [720] }))).toEqual({ mode: 'custom', target, keepOriginal: true, rungs: [720] });
   });
 
   test("its target: the devices' with the cap override, or the one edited directly", () => {
-    expect(draftTarget({ mode: 'devices', devices: ['chrome'], maxHeightOverride: 720, keepOriginal: false, rungs: [] }).video.maxHeight).toBe(720);
-    expect(draftTarget({ mode: 'devices', devices: ['chrome', 'jellyfinAndroid'], keepOriginal: false, rungs: [] }).video.maxHeight).toBe(1080);
-    const target = targetForDevices(['jellyfinFireTv']);
+    expect(draftTarget({ mode: 'devices', devices: ['desktopBrowser'], maxHeightOverride: 720, keepOriginal: false, rungs: [] }).video.maxHeight).toBe(720);
+    expect(draftTarget({ mode: 'devices', devices: ['desktopBrowser', 'androidPhone'], keepOriginal: false, rungs: [] }).video.maxHeight).toBe(1080);
+    const target = targetForDevices(['fireTv']);
     expect(draftTarget({ mode: 'custom', target, keepOriginal: false, rungs: [] })).toBe(target);
   });
 
   test('"Edit directly" starts from the current target; "Reset to devices" goes back to the stored devices', () => {
-    const edited = editDirectly({ mode: 'devices', devices: ['chrome'], maxHeightOverride: 720, keepOriginal: true, rungs: [] });
-    expect(edited).toEqual({ mode: 'custom', target: targetForDevices(['chrome'], 720), keepOriginal: true, rungs: [] });
+    const edited = editDirectly({ mode: 'devices', devices: ['desktopBrowser'], maxHeightOverride: 720, keepOriginal: true, rungs: [] });
+    expect(edited).toEqual({ mode: 'custom', target: targetForDevices(['desktopBrowser'], 720), keepOriginal: true, rungs: [] });
     expect(resetToDevices(edited, detail({ mode: 'custom', maxHeightOverride: 720 }))).toEqual({
       mode: 'devices',
-      devices: ['chrome', 'jellyfinAndroid'],
+      devices: ['desktopBrowser', 'androidPhone'],
       maxHeightOverride: 720,
       keepOriginal: true,
       rungs: [],
@@ -379,8 +379,8 @@ describe('the draft', () => {
   test('the line beside Save says what changed', () => {
     const stored = detail();
     expect(changeLine(draftOf(stored), stored)).toBeUndefined();
-    expect(changeLine({ mode: 'devices', devices: ['chrome'], keepOriginal: false, rungs: [] }, stored)).toBe('You changed the device list');
-    expect(changeLine({ mode: 'devices', devices: ['chrome', 'jellyfinAndroid'], maxHeightOverride: null, keepOriginal: true, rungs: [] }, stored)).toBe(
+    expect(changeLine({ mode: 'devices', devices: ['desktopBrowser'], keepOriginal: false, rungs: [] }, stored)).toBe('You changed the device list');
+    expect(changeLine({ mode: 'devices', devices: ['desktopBrowser', 'androidPhone'], maxHeightOverride: null, keepOriginal: true, rungs: [] }, stored)).toBe(
       'You changed the resolution cap and "Keep the original"',
     );
     expect(changeLine(editDirectly(draftOf(stored)), stored)).toBe('You edited the target');
@@ -431,7 +431,7 @@ describe('the target edited directly', () => {
   });
 
   test('"Keep in the file" needs MKV first; text and burn-in need a text format', () => {
-    const target = targetForDevices(['jellyfinFireTv']);
+    const target = targetForDevices(['fireTv']);
     expect(targetProblems(target)).toEqual([]);
     expect(targetProblems({ ...target, subtitles: { mode: 'keep', textFormats: [] } })).toEqual(['Keep in the file needs MKV as the first container.']);
     expect(targetProblems({ ...target, containers: ['mkv', 'mp4'], subtitles: { mode: 'keep', textFormats: [] } })).toEqual([]);
@@ -455,7 +455,7 @@ test('"Keep the original"', () => {
 
 describe('the target table (the Target format card)', () => {
   test("the default devices' target", () => {
-    expect(targetRows(targetForDevices(['chrome', 'jellyfinAndroid']))).toEqual([
+    expect(targetRows(targetForDevices(['desktopBrowser', 'androidPhone']))).toEqual([
       { label: 'Video', value: 'H.264 · SDR only · resolution cap 1080p · bit-rate cap none' },
       { label: 'Audio', value: 'AAC, MP3, Opus, FLAC · channels kept up to 2.0' },
       { label: 'Subtitles', value: 'Convert to text, separate file (SRT, ASS)' },
@@ -464,7 +464,7 @@ describe('the target table (the Target format card)', () => {
   });
 
   test('10-bit codecs, HDR, no cap, a bit-rate cap and surround audio', () => {
-    const target = targetForDevices(['jellyfinFireTv'], null);
+    const target = targetForDevices(['fireTv'], null);
     expect(targetRows({ ...target, video: { ...target.video, maxBitrateKbps: 8000 } })).toEqual([
       { label: 'Video', value: 'H.264, HEVC 10-bit · HDR10 · resolution cap none · bit-rate cap 8 Mbit/s' },
       { label: 'Audio', value: 'AAC, AC-3, E-AC-3, MP3, Opus, FLAC · channels kept up to 5.1' },
@@ -474,7 +474,7 @@ describe('the target table (the Target format card)', () => {
   });
 
   test('the other subtitle modes', () => {
-    const target = targetForDevices(['jellyfinFireTv']);
+    const target = targetForDevices(['fireTv']);
     expect(targetRows({ ...target, subtitles: { mode: 'keep', textFormats: [] } })[2]?.value).toBe('Keep in the file');
     expect(targetRows({ ...target, subtitles: { mode: 'burnIn', textFormats: ['srt'] } })[2]?.value).toBe(
       'Burn in forced subtitles, the rest as separate files (SRT)',

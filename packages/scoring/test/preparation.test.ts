@@ -155,7 +155,7 @@ describe("toPreparationTarget: scoring's target from a library's TargetFormat", 
   });
 
   test('hevc is h265, the first container is the one a remux produces, and HDR and channels pass through', () => {
-    expect(toPreparationTarget(targetForDevices(['jellyfinFireTv']))).toEqual({
+    expect(toPreparationTarget(targetForDevices(['fireTv']))).toEqual({
       videoCodecs: ['h264', 'h265'],
       maxResolution: 2160,
       hdr: 'hdr10',

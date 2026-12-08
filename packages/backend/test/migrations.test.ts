@@ -2,6 +2,7 @@
 // stored in the shape before it.
 import { runToCompletion } from '@convex-dev/migrations';
 import migrationsComponent from '@convex-dev/migrations/test';
+import { type PlatformId, type TargetFormat, targetForDevices } from '@omnarr/contracts';
 import { jojoParts, SERIES } from '@omnarr/e2e/fakes/tmdb/fixtures';
 import { normalizeReleaseTitle } from '@omnarr/parser';
 import { convexTest } from 'convex-test';
@@ -12,6 +13,7 @@ import { api, components, internal } from '../convex/_generated/api';
 import type { Id } from '../convex/_generated/dataModel';
 import { findWorksByTitle, resolveUnits } from '../convex/metadata/resolve';
 import { workForSearch } from '../convex/pipeline/search';
+import { sameTarget } from '../convex/playback/profiles';
 import schema from '../convex/schema';
 import { seedFile, seedShow, seedUnit, settleUnitStates } from './fakePrepare';
 import jojoPartsNames from './fixtures/xem/jojoPartsNames.json';
@@ -174,4 +176,131 @@ test('0008: a Unit that already plays gets its first playable time from its olde
     waiting: (await ctx.db.get(waiting))!.firstPlayableAt,
   }));
   expect(firstPlayable).toEqual({ playing: await createdAt(first.versionIds[0]!), stampedSinceDeploy: await createdAt(second.versionIds[0]!) });
+});
+
+test('0009: every old combination of ticks maps to Platforms with an identical target, custom maps devices while keeping mode and target untouched, and a second run is a no-op', async () => {
+  const t = convexTest(defineSchema(schema.tables, { schemaValidation: false }), modules);
+  migrationsComponent.register(t);
+  const oldTargets: Record<string, TargetFormat> = {
+    chrome: {
+      containers: ['mp4'],
+      video: { codecs: ['h264', 'av1'], maxHeight: null, maxBitrateKbps: null, hdr: 'sdrOnly', maxBitDepth: { h264: 8, hevc: 8, av1: 10 } },
+      audio: { codecs: ['aac', 'mp3', 'opus', 'flac'], maxChannels: 2 },
+      subtitles: { mode: 'text', textFormats: ['srt', 'ass'] },
+    },
+    jellyfinAndroid: {
+      containers: ['mp4'],
+      video: { codecs: ['h264'], maxHeight: 1080, maxBitrateKbps: null, hdr: 'sdrOnly', maxBitDepth: { h264: 8, hevc: 8, av1: 8 } },
+      audio: { codecs: ['aac', 'mp3', 'opus', 'flac'], maxChannels: 2 },
+      subtitles: { mode: 'text', textFormats: ['srt', 'ass'] },
+    },
+    jellyfinFireTv: {
+      containers: ['mp4', 'mkv'],
+      video: { codecs: ['h264', 'hevc'], maxHeight: 2160, maxBitrateKbps: null, hdr: 'hdr10', maxBitDepth: { h264: 8, hevc: 10, av1: 8 } },
+      audio: { codecs: ['aac', 'ac3', 'eac3', 'mp3', 'opus', 'flac'], maxChannels: 6 },
+      subtitles: { mode: 'text', textFormats: ['srt'] },
+    },
+    'chrome+jellyfinAndroid': {
+      containers: ['mp4'],
+      video: { codecs: ['h264'], maxHeight: 1080, maxBitrateKbps: null, hdr: 'sdrOnly', maxBitDepth: { h264: 8, hevc: 8, av1: 8 } },
+      audio: { codecs: ['aac', 'mp3', 'opus', 'flac'], maxChannels: 2 },
+      subtitles: { mode: 'text', textFormats: ['srt', 'ass'] },
+    },
+    'chrome+jellyfinFireTv': {
+      containers: ['mp4'],
+      video: { codecs: ['h264'], maxHeight: 2160, maxBitrateKbps: null, hdr: 'sdrOnly', maxBitDepth: { h264: 8, hevc: 8, av1: 8 } },
+      audio: { codecs: ['aac', 'mp3', 'opus', 'flac'], maxChannels: 2 },
+      subtitles: { mode: 'text', textFormats: ['srt'] },
+    },
+    'jellyfinAndroid+jellyfinFireTv': {
+      containers: ['mp4'],
+      video: { codecs: ['h264'], maxHeight: 1080, maxBitrateKbps: null, hdr: 'sdrOnly', maxBitDepth: { h264: 8, hevc: 8, av1: 8 } },
+      audio: { codecs: ['aac', 'mp3', 'opus', 'flac'], maxChannels: 2 },
+      subtitles: { mode: 'text', textFormats: ['srt'] },
+    },
+    'chrome+jellyfinAndroid+jellyfinFireTv': {
+      containers: ['mp4'],
+      video: { codecs: ['h264'], maxHeight: 1080, maxBitrateKbps: null, hdr: 'sdrOnly', maxBitDepth: { h264: 8, hevc: 8, av1: 8 } },
+      audio: { codecs: ['aac', 'mp3', 'opus', 'flac'], maxChannels: 2 },
+      subtitles: { mode: 'text', textFormats: ['srt'] },
+    },
+  };
+  const combinations: { old: string[]; expected: PlatformId[]; target: TargetFormat }[] = [
+    { old: ['chrome'], expected: ['desktopBrowser'], target: oldTargets.chrome! },
+    { old: ['jellyfinAndroid'], expected: ['androidPhone'], target: oldTargets.jellyfinAndroid! },
+    { old: ['jellyfinFireTv'], expected: ['androidTv', 'fireTv'], target: oldTargets.jellyfinFireTv! },
+    { old: ['chrome', 'jellyfinAndroid'], expected: ['desktopBrowser', 'androidPhone'], target: oldTargets['chrome+jellyfinAndroid']! },
+    { old: ['chrome', 'jellyfinFireTv'], expected: ['desktopBrowser', 'androidTv', 'fireTv'], target: oldTargets['chrome+jellyfinFireTv']! },
+    { old: ['jellyfinAndroid', 'jellyfinFireTv'], expected: ['androidPhone', 'androidTv', 'fireTv'], target: oldTargets['jellyfinAndroid+jellyfinFireTv']! },
+    {
+      old: ['chrome', 'jellyfinAndroid', 'jellyfinFireTv'],
+      expected: ['desktopBrowser', 'androidPhone', 'androidTv', 'fireTv'],
+      target: oldTargets['chrome+jellyfinAndroid+jellyfinFireTv']!,
+    },
+  ];
+  const customTarget: TargetFormat = { ...oldTargets.jellyfinFireTv!, containers: ['mkv'] };
+  const seeded = await t.run(async (ctx) => {
+    const ids = await Promise.all(
+      combinations.map(({ old, target }, index) =>
+        ctx.db.insert('playbackProfiles', {
+          name: `Old ${index}`,
+          mode: 'devices',
+          devices: old,
+          target,
+          deviceTableVersion: 1,
+        } as never),
+      ),
+    );
+    const customId = await ctx.db.insert('playbackProfiles', {
+      name: 'Custom',
+      mode: 'custom',
+      devices: ['chrome', 'jellyfinAndroid'],
+      target: customTarget,
+      deviceTableVersion: 1,
+    } as never);
+    return { ids, customId };
+  });
+  const customBefore = await t.run((ctx) => ctx.db.get(seeded.customId));
+
+  await t.run((ctx) => runToCompletion(ctx, components.migrations, internal.migrations['0009_platform_devices'].default));
+  const afterFirst = await t.run(async (ctx) => ({
+    profiles: await Promise.all(seeded.ids.map((id) => ctx.db.get(id))),
+    custom: await ctx.db.get(seeded.customId),
+    renditions: await ctx.db.query('renditions').collect(),
+  }));
+
+  for (const [index, entry] of combinations.entries()) {
+    const row = afterFirst.profiles[index]!;
+    expect(row.devices).toEqual(entry.expected);
+    expect(row.devices).not.toContain('safari');
+    expect(sameTarget(row.target, entry.target)).toBe(true);
+    expect(JSON.stringify(targetForDevices(row.devices!, row.maxHeightOverride))).toBe(JSON.stringify(entry.target));
+  }
+  expect(afterFirst.custom).toMatchObject({ mode: 'custom', devices: ['desktopBrowser', 'androidPhone'], deviceTableVersion: 1 });
+  expect(JSON.stringify(afterFirst.custom!.target)).toBe(JSON.stringify(customBefore!.target));
+  expect(afterFirst.renditions).toEqual([]);
+
+  await t.run((ctx) => runToCompletion(ctx, components.migrations, internal.migrations['0009_platform_devices'].default));
+  const afterSecond = await t.run(async (ctx) => ({
+    profiles: await Promise.all(seeded.ids.map((id) => ctx.db.get(id))),
+    custom: await ctx.db.get(seeded.customId),
+  }));
+  expect(afterSecond).toEqual({ profiles: afterFirst.profiles, custom: afterFirst.custom });
+});
+
+test('0009: an unknown stored device id fails loudly instead of being dropped silently', async () => {
+  const t = convexTest(defineSchema(schema.tables, { schemaValidation: false }), modules);
+  migrationsComponent.register(t);
+  const id = await t.run((ctx) =>
+    ctx.db.insert('playbackProfiles', {
+      name: 'Corrupt',
+      mode: 'devices',
+      devices: ['unknownClient'],
+      deviceTableVersion: 1,
+    } as never),
+  );
+  await expect(t.run((ctx) => runToCompletion(ctx, components.migrations, internal.migrations['0009_platform_devices'].default))).rejects.toThrow(
+    /Unknown stored platform id/,
+  );
+  expect((await t.run((ctx) => ctx.db.get(id)))?.devices).toEqual(['unknownClient']);
 });
