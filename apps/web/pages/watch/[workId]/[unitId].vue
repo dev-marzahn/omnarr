@@ -10,6 +10,7 @@ import { titleBlock } from '~/lib/viewerStates';
 definePageMeta({ layout: 'player' });
 
 const route = useRoute();
+const isTv = useTv();
 const workId = computed(() => routeId<'works'>(route.params.workId));
 const unitId = computed(() => routeId<'units'>(route.params.unitId));
 const { data: unit, error: unitError } = useViewerQuery(api.api.player.unit, () => (unitId.value ? { unitId: unitId.value } : 'skip'));
@@ -37,7 +38,17 @@ const longLink = (episode?: number, name?: string) => (name ? `E${episode ?? ''}
 </script>
 
 <template>
-  <div>
+  <PlayerTvEpisode
+    v-if="isTv && workId"
+    :work-id="workId"
+    :unit="loaded"
+    :gone="work === null || unit === null"
+    :error="error"
+    :back-to="back.to"
+    :previous="around.previous"
+    :next="around.next"
+  />
+  <div v-else>
     <template v-if="error">
       <UButton :to="back.to" icon="i-lucide-chevron-left" :label="back.label" color="neutral" variant="link" class="-ms-2.5 mb-4" />
       <UEmpty

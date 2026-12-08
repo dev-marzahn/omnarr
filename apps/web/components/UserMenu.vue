@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import type { DropdownMenuItem } from '@nuxt/ui';
 
+import { sessionUserDisplayName } from '~/lib/tv';
 import { accountItems, avatarOnly, ROLE_LABEL, type UserMenuPlacement } from '~/lib/userMenu';
 
 const props = defineProps<{ placement: UserMenuPlacement }>();
@@ -9,10 +10,7 @@ const { $auth } = useNuxtApp();
 const session = $auth.useSession();
 const role = useRole();
 const colorMode = useColorMode();
-const name = computed(() => {
-  const user = session.value.data?.user as { username?: string | null; name?: string } | undefined;
-  return user?.username ?? user?.name ?? '';
-});
+const name = computed(() => sessionUserDisplayName(session.value.data?.user, ''));
 const compact = computed(() => avatarOnly(props.placement));
 const inBar = computed(() => props.placement === 'bar');
 const languagesOpen = ref(false);

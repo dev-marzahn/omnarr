@@ -1,5 +1,6 @@
 import { randomBytes } from 'node:crypto';
 
+import type { PlaybackDraft, PlaybackProfileDetail } from '@omnarr/contracts';
 import { signStreamToken, streamPath } from '@omnarr/contracts/stream';
 import { chromium, type Browser, type Page } from 'playwright';
 import { afterAll, beforeAll, expect, test } from 'vite-plus/test';
@@ -15,6 +16,7 @@ import {
   pausedOnceItPlays,
   publishFirstEpisode,
   PUBLISHED_MS,
+  seriesLibrary,
   signedInViewer,
   streamOrigin,
   subscribeToSeasonOne,
@@ -219,3 +221,256 @@ test('an episode not aired yet shows its air date and cannot be played', async (
   expect(await row.getByRole('link', { name: /^Play / }).count()).toBe(0);
   await page.close();
 }, 120_000);
+
+test('the TV layout activates for OmnarrTV/ and ?tv=1, scales 1080p to 720p, and drives watch pages by D-pad', async (ctx) => {
+  after(ctx, 'the Admin creates a Viewer', 'S01E02 is published');
+
+  const desktop = await signedInViewer(browser, d, VIEWER);
+  await desktop.goto('/watch');
+  await desktop.getByRole('heading', { name: 'Home', exact: true }).waitFor();
+  expect(await desktop.locator('[data-tv-layout="true"]').count()).toBe(0);
+  await desktop.close();
+
+  const uaContext = await browser.newContext({
+    baseURL: d.webUrl,
+    viewport: { width: 1920, height: 1080 },
+    userAgent: 'Mozilla/5.0 (Linux; Android 11) AppleWebKit/537.36 Chrome/131.0.0.0 OmnarrTV/1.0',
+  });
+  const uaPage = await uaContext.newPage();
+  await uaPage.goto('/login');
+  await uaPage.getByLabel('Username').fill(VIEWER.username);
+  await uaPage.getByLabel('Password', { exact: true }).fill(VIEWER.password);
+  await uaPage.getByRole('button', { name: 'Sign in' }).click();
+  await uaPage.waitForURL((url) => url.pathname === '/watch');
+  await uaPage.locator('[data-tv-layout="true"]').waitFor();
+  await uaContext.close();
+
+  const page = await signedInViewer(browser, d, VIEWER);
+  await page.setViewportSize({ width: 1920, height: 1080 });
+  await page.goto('/watch?tv=1');
+  await page.locator('[data-tv-screen="home"]').waitFor();
+  await page.waitForFunction(() => document.activeElement?.classList.contains('tv-card'));
+
+  const metrics1080 = await page.evaluate(() => {
+    const rootFont = parseFloat(getComputedStyle(document.documentElement).fontSize);
+    const active = document.activeElement as HTMLElement;
+    const rect = active.getBoundingClientRect();
+    const minText = Math.min(
+      ...Array.from(document.querySelectorAll('[data-tv-screen="home"] p, [data-tv-screen="home"] h2'))
+        .map((el) => parseFloat(getComputedStyle(el).fontSize))
+        .filter((size) => size > 0),
+    );
+    return { rootFont, left: rect.left, top: rect.top, minText };
+  });
+  expect(metrics1080.rootFont).toBeCloseTo(16, 1);
+  expect(metrics1080.minText).toBeGreaterThanOrEqual(23.5);
+  expect(metrics1080.left).toBeGreaterThanOrEqual(96);
+  expect(metrics1080.top).toBeGreaterThanOrEqual(54);
+
+  await page.setViewportSize({ width: 1280, height: 720 });
+  const metrics720 = await page.evaluate(() => {
+    const rootFont = parseFloat(getComputedStyle(document.documentElement).fontSize);
+    const active = document.activeElement as HTMLElement;
+    const rect = active.getBoundingClientRect();
+    return { rootFont, left: rect.left, top: rect.top };
+  });
+  expect(metrics720.rootFont).toBeCloseTo(16 * (2 / 3), 1);
+  expect(metrics720.left).toBeGreaterThanOrEqual(64);
+  expect(metrics720.top).toBeGreaterThanOrEqual(36);
+  await page.setViewportSize({ width: 1920, height: 1080 });
+
+  await page.keyboard.press('ArrowLeft');
+  await page.getByRole('dialog', { name: 'Menu' }).waitFor();
+  expect(await page.evaluate(() => document.activeElement?.textContent?.trim())).toBe('Home');
+  await page.keyboard.press('ArrowDown');
+  expect(await page.evaluate(() => document.activeElement?.textContent?.trim())).toBe('Library');
+  await page.keyboard.press('ArrowDown');
+  expect(await page.evaluate(() => document.activeElement?.textContent?.trim())).toBe('Playback languages');
+  await page.keyboard.press('Enter');
+  await page.getByRole('heading', { name: 'Playback languages' }).waitFor();
+  await page.keyboard.press('ArrowRight');
+  expect(await page.evaluate(() => document.activeElement?.classList.contains('tv-menu-item'))).toBe(true);
+  await page.keyboard.press('Escape');
+  await page.waitForFunction(() => document.activeElement?.textContent?.trim() === 'Playback languages');
+  await page.keyboard.press('ArrowDown');
+  expect(await page.evaluate(() => document.activeElement?.textContent?.trim())).toBe('Sign out of this TV');
+  await page.keyboard.press('Enter');
+  await page.getByRole('alertdialog').waitFor();
+  expect(await page.evaluate(() => document.activeElement?.textContent?.trim())).toBe('Cancel');
+  await page.keyboard.press('ArrowRight');
+  expect(await page.evaluate(() => document.activeElement?.textContent?.trim())).toBe('Sign out');
+  await page.keyboard.press('ArrowLeft');
+  expect(await page.evaluate(() => document.activeElement?.textContent?.trim())).toBe('Cancel');
+  await page.keyboard.press('Escape');
+  await page.waitForFunction(() => document.querySelector('[role="alertdialog"]') === null);
+  expect(await page.evaluate(() => document.activeElement?.textContent?.trim())).toBe('Sign out of this TV');
+  await page.keyboard.press('Escape');
+  await page.waitForFunction(() => document.querySelector('[role="dialog"][aria-label="Menu"]') === null);
+  expect(await page.evaluate(() => document.activeElement?.classList.contains('tv-card'))).toBe(true);
+
+  await page.evaluate(() => {
+    document.activeElement?.remove();
+  });
+  await page.waitForFunction(() => document.activeElement !== null && document.activeElement !== document.body);
+
+  await page.keyboard.press('ArrowLeft');
+  await page.getByRole('dialog', { name: 'Menu' }).waitFor();
+  await page.keyboard.press('ArrowDown');
+  await page.keyboard.press('Enter');
+  await page.locator('[data-tv-screen="library"]').waitFor();
+  await page.waitForFunction(() => document.activeElement?.classList.contains('tv-card'));
+
+  await page.keyboard.press('ArrowUp');
+  expect(await page.evaluate(() => document.activeElement?.textContent?.trim())).toBe('All');
+  await page.keyboard.press('ArrowRight');
+  expect(await page.evaluate(() => document.activeElement?.textContent?.trim())).toBe('Series');
+  await page.keyboard.press('ArrowUp');
+  expect(await page.evaluate(() => document.activeElement?.getAttribute('role'))).toBe('searchbox');
+  await page.keyboard.press('Enter');
+  await page.keyboard.type('Harbour');
+  await page.keyboard.press('Escape');
+  await page.waitForFunction(() => document.activeElement?.getAttribute('role') === 'searchbox');
+  expect(new URL(page.url()).pathname).toBe('/watch/library');
+  await page.keyboard.press('Escape');
+  await page.locator('[data-tv-screen="home"]').waitFor();
+
+  const backPreventedOnFirstCard = await page.evaluate(() => {
+    const event = new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true });
+    window.dispatchEvent(event);
+    return event.defaultPrevented;
+  });
+  expect(backPreventedOnFirstCard).toBe(false);
+
+  await page.keyboard.press('Enter');
+  await page.locator('[data-tv-screen="title"]').waitFor();
+  await page.waitForFunction(() => document.activeElement?.classList.contains('tv-btn'));
+  await page.keyboard.press('ArrowDown');
+  expect(await page.evaluate(() => document.activeElement?.textContent?.trim())).toContain('Season');
+  await page.keyboard.press('ArrowDown');
+  expect(await page.evaluate(() => document.activeElement?.classList.contains('tv-card'))).toBe(true);
+  await page.keyboard.press('ArrowRight');
+  await page.keyboard.press('ArrowRight');
+  await page.keyboard.press('Enter');
+  await page.locator('[data-tv-screen="episode"]').waitFor();
+  await page.waitForFunction(() => document.activeElement?.classList.contains('tv-btn'));
+  await page.keyboard.press('Escape');
+  await page.locator('[data-tv-screen="title"]').waitFor();
+
+  const { query, mutation } = adminCalls(d);
+  const { libraryId } = await seriesLibrary(d);
+  const profile = await query<PlaybackProfileDetail>('api/playback:get', { libraryId });
+  const draft: PlaybackDraft =
+    profile.mode === 'custom'
+      ? { mode: 'custom', target: profile.target, keepOriginal: profile.keepOriginal, rungs: [720] }
+      : {
+          mode: 'devices',
+          devices: profile.devices,
+          ...(profile.maxHeightOverride === undefined ? {} : { maxHeightOverride: profile.maxHeightOverride }),
+          keepOriginal: profile.keepOriginal,
+          rungs: [720],
+        };
+  await mutation('api/playback:update', { libraryId, draft });
+  await waitFor(
+    'the 720p rung for S01E01',
+    async () =>
+      rows<{ unitId: string; kind: string; height?: number }>(d.env, 'fileVersions').find(
+        (row) => row.kind === 'rung' && row.unitId === published.unitId && row.height === 720,
+      ),
+    60_000,
+    500,
+  );
+
+  await page.goto(`/watch/play/${published.unitId}?at=0&tv=1`);
+  await page.locator('[data-tv-screen="player"]').waitFor();
+  await pausedOnceItPlays(page);
+
+  await page.getByRole('button', { name: 'Play' }).waitFor();
+  expect(await page.evaluate(() => document.activeElement?.getAttribute('aria-label'))).toBe('Play');
+  await page.keyboard.press('ArrowUp');
+  expect(await page.evaluate(() => document.activeElement?.getAttribute('role'))).toBe('slider');
+  await page.keyboard.press('ArrowDown');
+  expect(await page.evaluate(() => document.activeElement?.getAttribute('aria-label'))).toBe('Play');
+  await page.keyboard.press('ArrowRight');
+  expect(await page.evaluate(() => document.activeElement?.textContent?.trim())).toBe('Audio and subtitles');
+  await page.keyboard.press('Enter');
+  await page.getByRole('menu', { name: 'Audio and subtitles' }).waitFor();
+  expect(await page.evaluate(() => document.activeElement?.textContent?.trim())).toBe('Off');
+  await page.keyboard.press('ArrowDown');
+  expect(await page.evaluate(() => document.activeElement?.textContent?.trim())).not.toBe('Off');
+  await page.keyboard.press('Enter');
+  await page.keyboard.press('Escape');
+  await page.waitForFunction(() => document.querySelector('[role="menu"][aria-label="Audio and subtitles"]') === null);
+  expect(await page.evaluate(() => document.activeElement?.textContent?.trim())).toBe('Audio and subtitles');
+
+  await page.keyboard.press('ArrowRight');
+  expect(await page.evaluate(() => document.activeElement?.textContent?.trim())).toMatch(/^Auto/);
+  await page.keyboard.press('Enter');
+  await page.getByRole('menu', { name: 'Picture' }).waitFor();
+  expect(await page.evaluate(() => document.activeElement?.textContent?.trim())).toBe('Auto');
+  await page.keyboard.press('ArrowDown');
+  expect(await page.evaluate(() => document.activeElement?.textContent?.trim())).toBe('1080p');
+  await page.keyboard.press('ArrowDown');
+  expect(await page.evaluate(() => document.activeElement?.textContent?.trim())).toBe('720p');
+  await page.keyboard.press('Enter');
+  await page.keyboard.press('Escape');
+  await page.waitForFunction(() => document.querySelector('[role="menu"][aria-label="Picture"]') === null);
+  expect(await page.evaluate(() => document.activeElement?.textContent?.trim())).toBe('720p');
+
+  await page.keyboard.press('Escape');
+  await page.waitForFunction(() => document.querySelector('[aria-label="Play"]') === null);
+  expect(new URL(page.url()).pathname).toBe(`/watch/play/${published.unitId}`);
+  await page.keyboard.press('Escape');
+  await page.waitForURL((url) => !url.pathname.startsWith('/watch/play/'));
+
+  await page.goto(`/watch/play/${secondEpisode.unitId}?at=0&tv=1`);
+  await page.locator('[data-tv-screen="player"]').waitFor();
+  await page.waitForFunction(() => {
+    const video = document.querySelector('video');
+    return video !== null && !video.paused && Number.isFinite(video.duration);
+  });
+  await page.keyboard.press('ArrowLeft');
+  await page.getByText('−10 s', { exact: true }).waitFor();
+  await page.keyboard.press('Enter');
+  await page.getByRole('button', { name: 'Pause' }).waitFor();
+  await page.keyboard.press('ArrowRight');
+  await page.keyboard.press('Enter');
+  await page.getByRole('menu', { name: 'Audio and subtitles' }).waitFor();
+  expect(await page.evaluate(() => document.activeElement?.textContent?.trim())).toBe('English · Stereo');
+  await page.keyboard.press('ArrowDown');
+  expect(await page.evaluate(() => document.activeElement?.textContent?.trim())).toBe('Japanese · Stereo');
+  await page.keyboard.press('Escape');
+  await page.keyboard.press('Escape');
+  expect(new URL(page.url()).pathname).toBe(`/watch/play/${secondEpisode.unitId}`);
+  await page.keyboard.press('Escape');
+  await page.waitForURL((url) => !url.pathname.startsWith('/watch/play/'));
+
+  await page.goto(`/watch/play/${published.unitId}?at=0&tv=1`);
+  await page.locator('[data-tv-screen="player"]').waitFor();
+  await page.waitForFunction(() => {
+    const video = document.querySelector('video');
+    return video !== null && !video.paused && Number.isFinite(video.duration);
+  });
+  await page.locator('video').evaluate((video: HTMLVideoElement) => {
+    video.currentTime = video.duration - 0.3;
+  });
+  await page.locator('[data-tv-screen="end"]').waitFor();
+  await page.waitForFunction(() => document.activeElement?.textContent?.trim() === 'Play now');
+  await page.keyboard.press('ArrowRight');
+  expect(await page.evaluate(() => document.activeElement?.textContent?.trim())).toBe('Cancel');
+  await page.keyboard.press('Escape');
+  await page.waitForFunction(() => document.activeElement?.textContent?.trim() === 'Play next episode');
+  await page.keyboard.press('ArrowRight');
+  expect(await page.evaluate(() => document.activeElement?.textContent?.trim())).toBe('Back');
+  await page.keyboard.press('Enter');
+  await page.waitForURL((url) => !url.pathname.startsWith('/watch/play/'));
+
+  await page.route('**/v1/file/**', (route) => route.abort());
+  await page.goto(`/watch/play/${published.unitId}?at=0&tv=1`);
+  await page.locator('[data-tv-screen="player"]').waitFor();
+  await page.getByRole('button', { name: 'Back' }).waitFor();
+  await page.waitForFunction(() => document.activeElement?.textContent?.trim() === 'Back');
+  await page.keyboard.press('Escape');
+  await page.waitForURL((url) => !url.pathname.startsWith('/watch/play/'));
+  await page.unroute('**/v1/file/**');
+  await page.close();
+}, 180_000);

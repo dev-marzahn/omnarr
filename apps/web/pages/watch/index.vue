@@ -7,6 +7,7 @@ import { HOME_BACK, seeAllPath } from '~/lib/viewerRoutes';
 definePageMeta({ layout: 'player' });
 
 const { data: home, error } = useViewerQuery(api.api.player.home, {});
+const isTv = useTv();
 const back = useViewerBack();
 onMounted(() => (back.value = HOME_BACK));
 
@@ -19,7 +20,8 @@ function retry() {
 </script>
 
 <template>
-  <div>
+  <PlayerTvHome v-if="isTv" :home="home" :error="error" @retry="retry" />
+  <div v-else>
     <h1 class="sr-only">Home</h1>
     <UEmpty
       v-if="error"

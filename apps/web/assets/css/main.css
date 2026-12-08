@@ -1,5 +1,6 @@
 @import 'tailwindcss';
 @import '@nuxt/ui';
+@import './tv.css';
 
 /* The theme: black / white actions, darker green and amber text in light mode. */
 :root {

@@ -5,6 +5,7 @@ export const PLAYER_HOME = '/watch';
 export const SIGN_IN_PATH = '/login';
 export const LINK_PATH = '/link';
 export const TVS_PATH = '/account/tvs';
+export const TV_LAYOUT = 'tv';
 const HOME: Record<Shell, string> = { admin: ADMIN_HOME, player: PLAYER_HOME };
 
 const under = (path: string, prefix: string) => path === prefix || path.startsWith(`${prefix}/`);
@@ -13,6 +14,11 @@ export const isSetupPath = (path: string) => under(path, '/setup');
 export const isPlayerPath = (path: string) => under(path, PLAYER_HOME);
 export const isLinkPath = (path: string) => path === LINK_PATH;
 export const isTvsPath = (path: string) => path === TVS_PATH;
+
+export function layoutForRoute(metaLayout: string | false | undefined, tv: boolean): string | false | undefined {
+  if (tv && metaLayout === 'player') return TV_LAYOUT;
+  return metaLayout;
+}
 
 export type LastSeen = Partial<Record<Shell, string>>;
 

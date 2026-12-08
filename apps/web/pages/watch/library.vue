@@ -8,6 +8,7 @@ definePageMeta({ layout: 'player' });
 
 const route = useRoute();
 const router = useRouter();
+const isTv = useTv();
 const series = useViewerQuery(api.api.player.library, { kind: 'series' });
 const movies = useViewerQuery(api.api.player.library, { kind: 'movies' });
 
@@ -43,7 +44,18 @@ function retry() {
 </script>
 
 <template>
-  <div>
+  <PlayerTvLibrary
+    v-if="isTv"
+    v-model:text="text"
+    v-model:type="type"
+    :shown="shown"
+    :loaded="Boolean(loaded)"
+    :empty="Boolean(empty)"
+    :error="error"
+    :no-match="noMatch"
+    @retry="retry"
+  />
+  <div v-else>
     <h1 class="sr-only">Library</h1>
     <UEmpty
       v-if="error"

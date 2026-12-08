@@ -28,6 +28,7 @@ function routeInputs(): RouteInputs {
 }
 
 export default defineNuxtRouteMiddleware(async (to) => {
+  syncTvMode(to.query, to.path);
   const source = routeInputs();
   // Taken before the first await, while the Nuxt context is still set.
   const router = useRouter();
