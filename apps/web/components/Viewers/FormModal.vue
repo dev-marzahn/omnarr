@@ -1,9 +1,21 @@
 <script setup lang="ts">
 import { api } from '@omnarr/backend/api';
+import type { ViewerDto } from '@omnarr/contracts';
 
-import { emptyFieldErrors, type ViewerFieldErrors, type ViewerFormTarget, viewerRefusal, type ViewerValues, VIEWERS_COPY, viewerForm } from '~/lib/viewers';
+import {
+  emptyFieldErrors,
+  focusViewerPassword,
+  initialViewerValues,
+  type ViewerFieldErrors,
+  type ViewerFormTarget,
+  viewerRefusal,
+  type ViewerValues,
+  VIEWERS_COPY,
+  viewerForm,
+} from '~/lib/viewers';
 
 const props = defineProps<{ target: ViewerFormTarget }>();
+const emit = defineEmits<{ created: [viewer: ViewerDto] }>();
 const open = defineModel<boolean>('open', { required: true });
 const toast = useToast();
 
@@ -11,15 +23,23 @@ const create = useAction(api.api.viewers.create);
 const rename = useMutation(api.api.viewers.rename);
 const resetPassword = useAction(api.api.viewers.resetPassword);
 
-function send({ username, password }: ViewerValues) {
+async function submitTarget({ username, password }: ViewerValues) {
   const { target } = props;
   switch (target.kind) {
-    case 'add':
-      return create({ username, password });
-    case 'rename':
-      return rename({ id: target.viewer.id, username });
-    case 'reset':
-      return resetPassword({ id: target.viewer.id, password });
+    case 'add': {
+      const result = await create({ username, password });
+      if ('error' in result) return result.error;
+      emit('created', result.viewer);
+      return null;
+    }
+    case 'rename': {
+      const result = await rename({ id: target.viewer.id, username });
+      return 'error' in result ? result.error : null;
+    }
+    case 'reset': {
+      const result = await resetPassword({ id: target.viewer.id, password });
+      return 'error' in result ? result.error : null;
+    }
   }
 }
 
@@ -33,8 +53,7 @@ watch(
   open,
   (isOpen) => {
     if (!isOpen) return;
-    const { target } = props;
-    Object.assign(values, { username: target.kind === 'rename' ? target.viewer.username : '', password: '' });
+    Object.assign(values, initialViewerValues(props.target));
     errors.value = {};
     reveal.value = false;
   },
@@ -43,18 +62,19 @@ watch(
 
 const LABELS = { username: 'Username', password: 'Password' } as const;
 const passwordLabel = computed(() => (props.target.kind === 'reset' ? 'New password' : LABELS.password));
+const focusPassword = computed(() => focusViewerPassword(props.target));
 
 async function onSubmit() {
   errors.value = emptyFieldErrors(values, form.value.fields);
   if (Object.keys(errors.value).length > 0) return;
   pending.value = true;
   try {
-    const result = await send(values);
-    if (!('error' in result)) {
+    const error = await submitTarget(values);
+    if (!error) {
       open.value = false;
       return;
     }
-    const refusal = viewerRefusal(result.error);
+    const refusal = viewerRefusal(error);
     if ('field' in refusal) errors.value = { [refusal.field]: refusal.text };
     else {
       open.value = false;
@@ -73,7 +93,7 @@ async function onSubmit() {
     <template #body>
       <UForm id="viewer-form" :state="values" class="flex flex-col gap-4" @submit="onSubmit">
         <UFormField v-if="form.fields.includes('username')" :label="LABELS.username" name="username" :error="errors.username">
-          <UInput v-model="values.username" autocomplete="off" autocapitalize="none" spellcheck="false" class="w-full" autofocus />
+          <UInput v-model="values.username" autocomplete="off" autocapitalize="none" spellcheck="false" class="w-full" :autofocus="!focusPassword" />
         </UFormField>
         <UFormField v-if="form.fields.includes('password')" :label="passwordLabel" name="password" :error="errors.password">
           <UInput
@@ -81,7 +101,7 @@ async function onSubmit() {
             :type="reveal ? 'text' : 'password'"
             autocomplete="new-password"
             class="w-full"
-            :autofocus="target.kind === 'reset'"
+            :autofocus="focusPassword"
             :ui="{ trailing: 'pe-1' }"
           >
             <template #trailing>

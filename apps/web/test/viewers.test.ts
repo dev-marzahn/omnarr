@@ -1,7 +1,16 @@
 import { ViewerAccountError } from '@omnarr/contracts';
 import { describe, expect, test } from 'vite-plus/test';
 
-import { addedOn, deleteViewerConfirm, emptyFieldErrors, viewerForm, viewerRefusal, viewersOnly } from '../lib/viewers';
+import {
+  addedOn,
+  deleteViewerConfirm,
+  emptyFieldErrors,
+  focusViewerPassword,
+  initialViewerValues,
+  viewerForm,
+  viewerRefusal,
+  viewersOnly,
+} from '../lib/viewers';
 
 const maya = { id: 'u1', username: 'maya', role: 'viewer', createdAt: 0 } as const;
 
@@ -27,6 +36,17 @@ describe('viewerForm', () => {
       fields: ['password'],
       submit: { label: 'Reset password' },
     });
+  });
+
+  test('initialViewerValues and focusViewerPassword prefill username and focus password when adding from a suggestion', () => {
+    expect(initialViewerValues({ kind: 'add' })).toEqual({ username: '', password: '' });
+    expect(focusViewerPassword({ kind: 'add' })).toBe(false);
+    expect(initialViewerValues({ kind: 'add', initialUsername: 'Anna' })).toEqual({ username: 'Anna', password: '' });
+    expect(focusViewerPassword({ kind: 'add', initialUsername: 'Anna' })).toBe(true);
+    expect(initialViewerValues({ kind: 'rename', viewer: maya })).toEqual({ username: 'maya', password: '' });
+    expect(focusViewerPassword({ kind: 'rename', viewer: maya })).toBe(false);
+    expect(initialViewerValues({ kind: 'reset', viewer: maya })).toEqual({ username: '', password: '' });
+    expect(focusViewerPassword({ kind: 'reset', viewer: maya })).toBe(true);
   });
 });
 

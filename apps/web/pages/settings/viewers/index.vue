@@ -39,6 +39,7 @@ const menu = (viewer: ViewerDto): DropdownMenuItem[][] => [
         <UAlert v-if="error" color="error" variant="subtle" icon="i-lucide-triangle-alert" :title="VIEWERS_COPY.loadError" :description="error.message" />
         <template v-else>
           <p class="text-sm text-muted">{{ VIEWERS_COPY.intro }}</p>
+          <WatchImportViewersCard />
           <UAlert
             v-if="devicesError"
             color="error"

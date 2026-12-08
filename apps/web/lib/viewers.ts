@@ -6,7 +6,7 @@ export const viewersOnly = (accounts: readonly ViewerDto[]): ViewerDto[] => acco
 
 export type ViewerField = 'username' | 'password';
 export type ViewerValues = Record<ViewerField, string>;
-export type ViewerFormTarget = { kind: 'add' } | { kind: 'rename' | 'reset'; viewer: ViewerDto };
+export type ViewerFormTarget = { kind: 'add'; initialUsername?: string } | { kind: 'rename' | 'reset'; viewer: ViewerDto };
 export type ViewerDialog = ViewerFormTarget | { kind: 'delete'; viewer: ViewerDto };
 
 export type ViewerForm = {
@@ -15,6 +15,21 @@ export type ViewerForm = {
   fields: readonly ViewerField[];
   submit: { label: string; icon: string };
 };
+
+export function initialViewerValues(target: ViewerFormTarget): ViewerValues {
+  switch (target.kind) {
+    case 'add':
+      return { username: target.initialUsername ?? '', password: '' };
+    case 'rename':
+      return { username: target.viewer.username, password: '' };
+    case 'reset':
+      return { username: '', password: '' };
+  }
+}
+
+export function focusViewerPassword(target: ViewerFormTarget): boolean {
+  return target.kind === 'reset' || (target.kind === 'add' && Boolean(target.initialUsername));
+}
 
 export function viewerForm(target: ViewerFormTarget): ViewerForm {
   switch (target.kind) {
