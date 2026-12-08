@@ -291,7 +291,7 @@ test('0009: every old combination of ticks maps to Platforms with an identical t
 test('0009: an unknown stored device id fails loudly instead of being dropped silently', async () => {
   const t = convexTest(defineSchema(schema.tables, { schemaValidation: false }), modules);
   migrationsComponent.register(t);
-  await t.run((ctx) =>
+  const id = await t.run((ctx) =>
     ctx.db.insert('playbackProfiles', {
       name: 'Corrupt',
       mode: 'devices',
@@ -302,4 +302,5 @@ test('0009: an unknown stored device id fails loudly instead of being dropped si
   await expect(t.run((ctx) => runToCompletion(ctx, components.migrations, internal.migrations['0009_platform_devices'].default))).rejects.toThrow(
     /Unknown stored platform id/,
   );
+  expect((await t.run((ctx) => ctx.db.get(id)))?.devices).toEqual(['unknownClient']);
 });
