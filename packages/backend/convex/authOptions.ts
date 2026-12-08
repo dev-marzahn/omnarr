@@ -10,6 +10,7 @@ import { admin, username } from 'better-auth/plugins';
 import { adminAc, userAc } from 'better-auth/plugins/admin/access';
 
 import authConfig from './auth.config';
+import { deviceSessionExchange } from './devices/exchangePlugin';
 import { originsFor } from './setup/origins';
 
 const accessByRole = { admin: adminAc, viewer: userAc } satisfies Record<Role, unknown>;
@@ -41,6 +42,7 @@ export const baseAuthOptions = () =>
       admin({ roles: accessByRole, defaultRole: 'viewer', adminRoles: ['admin'] }),
       // The web app and the Convex site are different origins.
       crossDomain({ siteUrl: siteUrl() }),
+      deviceSessionExchange(),
       convex({ authConfig }),
     ],
   }) satisfies Omit<BetterAuthOptions, 'database'>;

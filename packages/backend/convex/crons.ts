@@ -16,6 +16,7 @@ crons.interval('search.endStopped', { minutes: 5 }, internal.pipeline.search.end
 crons.daily('backfill', { hourUTC: 3, minuteUTC: 0 }, internal.pipeline.backfill.runBackfill, {});
 // Playable Units whose release misses the cutoff, oldest search first.
 crons.weekly('upgradeSearch', { dayOfWeek: 'sunday', hourUTC: 2, minuteUTC: 0 }, internal.pipeline.upgrades.upgradeSearch, {});
+crons.hourly('ttl.devices', { minuteUTC: 15 }, internal.devices.ttl.purgeExpired, {});
 // Expired candidates.
 crons.hourly('ttl.candidates', { minuteUTC: 30 }, internal.pipeline.retention.expireCandidates, {});
 // Job artifacts (ffmpeg logs, support bundles) older than 14 days.

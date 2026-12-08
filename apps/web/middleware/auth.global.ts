@@ -40,10 +40,10 @@ export default defineNuxtRouteMiddleware(async (to) => {
   }
   // A session the server ended moves this page on once the check answers, without holding up this click.
   void source.recheck().then((next) => {
-    const path = router.currentRoute.value.path;
-    const target = next && routeFor(next.state, next.role, path);
-    if (target && target !== path) void router.replace(target);
+    const currentRoute = router.currentRoute.value;
+    const target = next && routeFor(next.state, next.role, currentRoute.path, currentRoute.fullPath);
+    if (target && target !== currentRoute.path) void router.replace(target);
   });
-  const target = routeFor(current.state, current.role, to.path);
+  const target = routeFor(current.state, current.role, to.path, to.fullPath);
   if (target && target !== to.path) return navigateTo(target, { replace: true });
 });

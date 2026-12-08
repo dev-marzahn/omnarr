@@ -97,6 +97,7 @@ import { zodToConvex, zodToConvexFields } from 'convex-helpers/server/zod4';
 import { defineSchema, defineTable } from 'convex/server';
 import { v } from 'convex/values';
 
+import { deviceTables } from './devices/tables';
 import { AnimeListEntry } from './mapping/animeListsParse';
 import { StoredSceneMapping } from './mapping/sceneMappingsParse';
 import { XemShowNames } from './mapping/xemNamesParse';
@@ -790,6 +791,8 @@ export default defineSchema({
     viewerId: v.string(),
     ...zodToConvexFields(ViewerPreferences.shape),
   }).index('by_viewer', ['viewerId']),
+
+  ...deviceTables,
 
   referenceSeeds: defineTable({
     name: v.string(),

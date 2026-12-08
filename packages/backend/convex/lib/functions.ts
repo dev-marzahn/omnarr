@@ -4,13 +4,15 @@
 // Each checks the caller, takes Zod schemas from @omnarr/contracts for `args`
 // and `returns`, requires `returns`, and marks the function with `__wrapped`
 // for api.test.ts.
-import { PROTOCOL_VERSION, Role, WorkerCall, type WorkerErrorCode } from '@omnarr/contracts';
+import { DeviceCall, PROTOCOL_VERSION, Role, WorkerCall, type WorkerErrorCode } from '@omnarr/contracts';
 import { zCustomAction, zCustomMutation, zCustomQuery, zodToConvexFields } from 'convex-helpers/server/zod4';
 import { ConvexError } from 'convex/values';
 
 import { internal } from '../_generated/api';
-import { action, mutation, query } from '../_generated/server';
+import type { Id } from '../_generated/dataModel';
+import { action, mutation, query, type QueryCtx } from '../_generated/server';
 import { authComponent } from '../auth';
+import { findDeviceByToken } from '../devices/helpers';
 
 export type WrapperKind =
   | 'adminQuery'
@@ -18,6 +20,9 @@ export type WrapperKind =
   | 'adminAction'
   | 'viewerQuery'
   | 'viewerMutation'
+  | 'deviceQuery'
+  | 'deviceMutation'
+  | 'codeFlowMutation'
   | 'workerQuery'
   | 'workerMutation'
   | 'setupQuery'
@@ -53,10 +58,19 @@ const checkWorker = ({ workerToken, protocolVersion }: WorkerCall, extra: Worker
 };
 
 const workerArgs = zodToConvexFields(WorkerCall.shape);
+const deviceArgs = zodToConvexFields(DeviceCall.shape);
 
 type AuthCtx = Parameters<typeof authComponent.safeGetAuthUser>[0];
 
 const unauthorized = () => new ConvexError({ code: 'unauthorized' });
+
+type DeviceContext = { id: Id<'devices'>; name: string | null };
+
+const checkDeviceDb = async (ctx: QueryCtx, { deviceToken }: DeviceCall): Promise<{ ctx: { device: DeviceContext }; args: Record<string, never> }> => {
+  const device = await findDeviceByToken(ctx, deviceToken);
+  if (!device) throw unauthorized();
+  return { ctx: { device: { id: device._id, name: device.name ?? null } }, args: {} };
+};
 
 const signedInAccount = async (ctx: AuthCtx) => {
   const user = await authComponent.safeGetAuthUser(ctx);
@@ -104,6 +118,9 @@ export const adminMutation = marked('adminMutation', rawAdminMutation);
 export const adminAction = marked('adminAction', rawAdminAction);
 export const viewerQuery = marked('viewerQuery', zCustomQuery(query, { args: {}, input: checkViewer }));
 export const viewerMutation = marked('viewerMutation', zCustomMutation(mutation, { args: {}, input: checkViewer }));
+export const deviceQuery = marked('deviceQuery', zCustomQuery(query, { args: deviceArgs, input: checkDeviceDb }));
+export const deviceMutation = marked('deviceMutation', zCustomMutation(mutation, { args: deviceArgs, input: checkDeviceDb }));
+export const codeFlowMutation = marked('codeFlowMutation', zCustomMutation(mutation, { args: {}, input: async () => ({ ctx: {}, args: {} }) }));
 export const workerQuery = marked('workerQuery', rawWorkerQuery);
 export const workerMutation = marked('workerMutation', rawWorkerMutation);
 
