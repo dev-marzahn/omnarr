@@ -134,19 +134,6 @@ describe('LeaseRuntime', () => {
     expect(backend.count('claim')).toBe(0);
   });
 
-  test("a JobFailure's structured reason goes with it to job.fail", async () => {
-    runtime(async () => {
-      throw new JobFailure('jellyfinSetupNeeded', 'refused', { reason: 'credentialsNeeded', step: 'apiKey' });
-    }).start();
-    const jobId = backend.add(cleanStaging);
-    await settle();
-    expect(backend.calls.find((c) => c.fn === 'fail')?.args).toMatchObject({
-      jobId,
-      failureCode: 'jellyfinSetupNeeded',
-      data: { reason: 'credentialsNeeded', step: 'apiKey' },
-    });
-  });
-
   test("a JobFailure's uploaded log goes with it to job.fail as artifactStorageId", async () => {
     runtime(async () => {
       const failure = new JobFailure('transcodeFailed', 'ffmpeg exited with code 1.');

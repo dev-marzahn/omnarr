@@ -10,7 +10,6 @@ import {
   FIX_ACTIONS,
   FixAction,
   IssueAction,
-  JellyfinSetupReason,
   raiseRule,
   retryPolicy,
 } from '../src/failures.ts';
@@ -187,19 +186,6 @@ describe('retryPolicy', () => {
   test('jellyfinSetupNeeded and jellyfinPasswordNotPushed are terminal, like every system code', () => {
     expect(retryPolicy('jellyfinSetupNeeded')).toBe('terminal');
     expect(retryPolicy('jellyfinPasswordNotPushed')).toBe('terminal');
-  });
-});
-
-test('JellyfinSetupReason lists the four reasons', () => {
-  expect([...JellyfinSetupReason.options].sort()).toEqual(['credentialsNeeded', 'keyRejected', 'libraryMissing', 'setupFailed']);
-});
-
-test('the Jellyfin limits', () => {
-  expect(DEFAULT_LIMITS).toMatchObject({
-    jellyfinSetupRetryMs: 30 * 60_000,
-    jellyfinReachableMs: 3 * 60_000,
-    playbackPollMs: 30_000,
-    playbackReportTtlMs: 90 * 86_400_000,
   });
 });
 

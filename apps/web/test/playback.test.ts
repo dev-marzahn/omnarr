@@ -449,7 +449,7 @@ describe('the target edited directly', () => {
 test('"Keep the original"', () => {
   expect(KEEP_ORIGINAL).toEqual({
     label: 'Keep the original',
-    description: 'The original is kept outside the library for re-preparation. Jellyfin only sees the prepared file. Applies to later preparations.',
+    description: 'The original is kept outside the library for re-preparation. Applies to later preparations.',
   });
 });
 

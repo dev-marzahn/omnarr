@@ -7,32 +7,22 @@ import { v } from 'convex/values';
 
 import { internal } from '../_generated/api';
 import { internalAction, internalMutation } from '../_generated/server';
-import { startJellyfinSetup } from '../jellyfin/setup';
-import { enqueuePasswordPushJob } from '../jobs/queue';
-import { createPasswordAccount, findUser, replacePassword } from '../lib/authAccounts';
+import { createPasswordAccount, replacePassword } from '../lib/authAccounts';
 import { constantTimeEqual } from '../lib/functions';
 import { limits } from '../lib/limits';
 import { ensureSettings } from '../metadata/keys';
 import { ensureSettingsRow, settingsRow } from './settings';
 
-/**
- * The rest of `setup.createAdmin` after its checks: the
- * lockout and the setup-password check, the user and its credential (the rows
- * Better Auth's own admin `createUser` writes), the settings, the two
- * libraries, the language and the Jellyfin setup. Refusals are values, so a wrong
- * password's count commits.
- */
 export const createAdminRecord = internalMutation({
   args: {
     setupPasswordHash: v.string(),
     username: v.string(),
     email: v.optional(v.string()),
     passwordHash: v.string(),
-    password: v.string(),
     locale: v.string(),
   },
   returns: zodToConvex(CreateAdminResult),
-  handler: async (ctx, { setupPasswordHash, username, email, passwordHash, password, locale }) => {
+  handler: async (ctx, { setupPasswordHash, username, email, passwordHash, locale }) => {
     const row = await ensureSettingsRow(ctx);
     if (row.adminUserId) return { error: 'adminExists' as const };
     const now = Date.now();
@@ -60,22 +50,17 @@ export const createAdminRecord = internalMutation({
 
     const metadata = await ensureSettings(ctx);
     await ctx.db.patch(metadata._id, { language: locale });
-    // After the libraries, which its payload lists.
-    await startJellyfinSetup(ctx, { username: user.username, password, locale, userId: user._id });
     return { ok: true as const };
   },
 });
 
-/** The reset's writes: the credential, every session, and the Jellyfin push, as the change hook does. */
 export const applyPasswordReset = internalMutation({
-  args: { passwordHash: v.string(), password: v.string() },
+  args: { passwordHash: v.string() },
   returns: v.null(),
-  handler: async (ctx, { passwordHash, password }) => {
+  handler: async (ctx, { passwordHash }) => {
     const adminUserId = (await settingsRow(ctx))?.adminUserId;
     if (!adminUserId) throw new Error('No admin exists yet: create it in the web app first.');
     if ((await replacePassword(ctx, adminUserId, passwordHash)) === 'noCredential') throw new Error('The admin has no password credential.');
-    const user = await findUser(ctx, '_id', adminUserId);
-    if (user?.username) await enqueuePasswordPushJob(ctx, { userId: adminUserId, username: user.username, newPassword: password });
     return null;
   },
 });
@@ -85,7 +70,7 @@ export const resetAdminPassword = internalAction({
   args: { password: v.string() },
   returns: v.null(),
   handler: async (ctx, { password }) => {
-    await ctx.runMutation(internal.setup.admin.applyPasswordReset, { passwordHash: await hashPassword(password), password });
+    await ctx.runMutation(internal.setup.admin.applyPasswordReset, { passwordHash: await hashPassword(password) });
     return null;
   },
 });

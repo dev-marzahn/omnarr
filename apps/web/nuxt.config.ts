@@ -31,17 +31,13 @@ export default defineNuxtConfig({
       convexUrl: '',
       // NUXT_PUBLIC_CONVEX_SITE_URL (OMNARR_CONVEX_SITE_URL): its HTTP actions, where Better Auth runs.
       convexSiteUrl: '',
-      // NUXT_PUBLIC_JELLYFIN_PUBLIC_URL (OMNARR_JELLYFIN_URL): Jellyfin as users' devices reach it.
-      jellyfinPublicUrl: '',
       streamUrl: '',
       streamPort: '3212',
       // NUXT_PUBLIC_WEB_URL (OMNARR_WEB_URL): only shown on first run's address step; the browser is already on it.
       webUrl: '',
-      // NUXT_PUBLIC_WEB_PORT, NUXT_PUBLIC_CONVEX_PORT, NUXT_PUBLIC_CONVEX_SITE_PORT, NUXT_PUBLIC_JELLYFIN_PORT: the published ports.
       webPort: '3000',
       convexPort: '3210',
       convexSitePort: '3211',
-      jellyfinPort: '8096',
       // NUXT_PUBLIC_OMNARR_VERSION: the release this build is, set by the release image build; empty in a development build.
       omnarrVersion: '',
     },

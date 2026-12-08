@@ -125,7 +125,7 @@ export type IssueButton = FixAction | 'openTimeline';
  * page for an Issue about a Unit.
  */
 export function issueActions(row: IssueRow, options: { onItem?: boolean } = {}): { primary?: FixAction; more: IssueButton[] } {
-  const [primary, ...rest] = row.fixActions;
+  const [primary, ...rest] = row.fixActions.filter((action) => action !== 'rerunJellyfinSetup');
   const more: IssueButton[] = rest.filter((action) => action !== 'dismiss');
   if (row.unit && !options.onItem) more.push('openTimeline');
   if (rest.includes('dismiss')) more.push('dismiss');

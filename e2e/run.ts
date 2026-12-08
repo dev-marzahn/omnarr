@@ -13,26 +13,12 @@ import { buildImages, BUILT_MARKER } from './image.ts';
 
 const here = dirname(fileURLToPath(import.meta.url));
 
-/**
- * Scenario → test file. `pipeline` is search, download, import, preparation
- * and publish over Usenet, with its failures; `jellyfin` is the Jellyfin
- * setup, setup outage and password push; `playback` is a direct play;
- * `torrents` is torrents in the direct layout; `vpn` is torrents with
- * gluetun and a test WireGuard server (it needs /dev/net/tun and NET_ADMIN
- * on the Docker host); `scan` is the library scan; `install` is install and
- * first run on the shipped compose files; `stackUpgrade` is an upgrade and a
- * downgrade, from an older commit built here (or E2E_FROM_VERSION's GitHub
- * release) to this build; `nyaa` is Nyaa against the fake Nyaa; `sites` is
- * site definitions against the fake definitions server and Star Site.
- */
 const SCENARIOS: Record<string, string> = {
   install: 'install.e2e.ts',
   pipeline: 'pipeline.e2e.ts',
-  jellyfin: 'jellyfin.e2e.ts',
   torrents: 'torrents.e2e.ts',
   vpn: 'vpn.e2e.ts',
   upgrade: 'upgrade.e2e.ts',
-  playback: 'playback.e2e.ts',
   scan: 'scan.e2e.ts',
   stackUpgrade: 'stackUpgrade.e2e.ts',
   nyaa: 'nyaa.e2e.ts',

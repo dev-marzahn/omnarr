@@ -1,9 +1,8 @@
 <!--
   Password, opened from the user menu. Calls Better Auth's
   /change-password with revokeOtherSessions: the admin's other omnarr
-  sessions are signed out and this one stays. The backend's hook pushes the
-  new password to Jellyfin. The warning that Jellyfin and the other browsers
-  sign out sits before the button; the result shows inline.
+  sessions are signed out and this one stays. The warning that the other
+  browsers sign out sits before the button; the result shows inline.
 -->
 <script setup lang="ts">
 import { BEFORE_CHANGE, changeErrorText, CHANGED, type PasswordFields, type PasswordProblems, passwordProblems } from '~/lib/password';
@@ -50,7 +49,7 @@ const FIELDS = [
     </template>
     <template #body>
       <PageBody>
-        <Section title="Change password" description="For omnarr and Jellyfin: both use the same username and password.">
+        <Section title="Change password">
           <UCard>
             <UForm id="password-form" :state="state" class="flex flex-col gap-4" @submit="onSubmit">
               <UFormField

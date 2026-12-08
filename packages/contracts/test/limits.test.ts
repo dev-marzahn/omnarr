@@ -43,8 +43,6 @@ describe('limitsFrom: the test-only overrides in OMNARR_TEST_LIMITS', () => {
       leaseMs: 60 * SECOND,
       heartbeatMs: 20 * SECOND,
       handshakeRetryMs: 60 * SECOND,
-      jellyfinReachableMs: 3 * MINUTE,
-      playbackPollMs: 30 * SECOND,
       backoffBaseMs: 30 * SECOND,
       setupLockMs: 15 * MINUTE,
       nyaaIntervalMs: 5 * SECOND,

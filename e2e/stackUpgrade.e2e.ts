@@ -27,6 +27,7 @@ import {
   compose,
   deploymentVariable,
   down,
+  freePort,
   logs,
   NEWZNAB_KEY,
   ports,
@@ -35,7 +36,7 @@ import {
   rows,
   secrets,
   setEnv,
-  setUpJellyfinThroughProduct,
+  startWorker,
   up,
   useRelease,
   waitFor,
@@ -79,7 +80,8 @@ beforeAll(async () => {
   to = toRelease();
   failing = failingBackend(to);
   useRelease(from);
-  d = await up();
+  const previousPort = await freePort();
+  d = await up({ env: { OMNARR_JELLYFIN_PORT: String(previousPort) } });
   // A library on the previous release: an indexer, a subscription, and S01E01 downloaded, imported and in Jellyfin.
   await action('api/indexers:create', { name: 'Newznab Main', url: 'http://newznab:4120/api', apiKey: NEWZNAB_KEY, priority: 10 });
   const { library } = await query('api/library:list', { kind: 'series' });
@@ -101,7 +103,16 @@ beforeAll(async () => {
       ...(moviesProfile.rungs === undefined ? {} : { rungs: moviesProfile.rungs }),
     },
   });
-  await setUpJellyfinThroughProduct(d);
+  startWorker('worker');
+  await waitFor(
+    'the previous release setup to finish',
+    async () => {
+      const s = await query('api/jellyfin:status');
+      return s.state === 'ready' ? s : undefined;
+    },
+    300_000,
+    500,
+  );
   const ready = await waitFor(
     'S01E01 to be ready on the previous release',
     async () => ((await unitE1())?.state === 'ready' ? await unitE1() : undefined),
@@ -136,7 +147,7 @@ describe('an upgrade with a migration', () => {
 
   test('this release reuses that export, migrates and turns healthy, and the worker connects with the matching version', async () => {
     useRelease(to);
-    compose(['up', '-d', '--wait'], ['test', 'worker']);
+    compose(['up', '-d', '--wait', '--remove-orphans'], ['test', 'worker']);
     expect(backups()).toEqual([exported]);
     expect(deploymentVariable(d.env, 'CONVEX_RELEASE_VERSION')).toBe(to.version);
     // An apply that succeeded clears the recorded backup.
@@ -168,6 +179,9 @@ describe('an upgrade with a migration', () => {
     expect(profilesAfter.Series?.target).toEqual(profilesBefore.Series?.target);
     expect(profilesAfter.Movies?.target).toEqual(profilesBefore.Movies?.target);
     expect(rows<{ state: string }>(d.env, 'renditions').filter((r) => r.state === 'pending')).toEqual([]);
+    expect(rows(d.env, 'jellyfinServer')).toEqual([]);
+    expect(rows(d.env, 'playbackReports')).toEqual([]);
+    expect(docker(['volume', 'ls', '-q', '--filter', `name=${volume('jellyfin-config')}`])).toBe(volume('jellyfin-config'));
     readGeneratedSecrets();
     expect({ workerToken: secrets.workerToken, betterAuthSecret: secrets.betterAuthSecret, instanceSecret: secrets.instanceSecret }).toEqual(before);
   });

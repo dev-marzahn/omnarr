@@ -1,9 +1,9 @@
 <!--
   An Issue's fixes: the first fix as the button, the others in "More fixes"
   with "Open timeline" and Dismiss last. The backend runs them through
-  issues.act; "Search and pick", "Set up Jellyfin again" and "Enter a
-  metadata key" are the web app's own. A fix with a confirm (`fixConfirm`)
-  opens it first; a refused fix shows its reason.
+  issues.act; "Search and pick" and "Enter a metadata key" are the web
+  app's own. A fix with a confirm (`fixConfirm`) opens it first; a refused
+  fix shows its reason.
 -->
 <script setup lang="ts">
 import { api } from '@omnarr/backend/api';
@@ -29,7 +29,6 @@ const confirmOpen = computed({
     if (!value) confirming.value = undefined;
   },
 });
-const rerunOpen = ref(false);
 
 async function run(action: FixAction) {
   confirming.value = undefined;
@@ -38,7 +37,6 @@ async function run(action: FixAction) {
     if (unit) await searchAndPick(unit);
     return;
   }
-  if (action === 'rerunJellyfinSetup') return (rerunOpen.value = true);
   if (action === 'enterMetadataKey') return navigateTo('/settings/metadata');
   running.value = action;
   try {
@@ -107,6 +105,5 @@ const more = computed(() => [
         </div>
       </template>
     </UModal>
-    <JellyfinRerunDialog v-model:open="rerunOpen" />
   </div>
 </template>

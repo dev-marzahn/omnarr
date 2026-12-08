@@ -1,18 +1,12 @@
 // The worker banner and the System page's wording.
-import type { ClientStatusRow, JellyfinStatus, StorageStatus, SystemStatus } from '@omnarr/contracts';
+import type { ClientStatusRow, StorageStatus, SystemStatus } from '@omnarr/contracts';
 import { describe, expect, test } from 'vite-plus/test';
 
 import {
   bannerOf,
   clientStatus,
   formatBytes,
-  jellyfinLibrariesLine,
-  jellyfinStateLabel,
-  jellyfinVersionLine,
   librarySizeView,
-  RERUN_PROMPT,
-  rerunErrorText,
-  setupStepRows,
   storageGroups,
   storageNotes,
   storageRows,
@@ -43,60 +37,12 @@ const worker = (overrides: Partial<NonNullable<SystemStatus['worker']>> = {}): N
   encoders: [],
   ...overrides,
 });
-const notSetUp: JellyfinStatus = { state: 'notSetUp', steps: [], pinned: false, libraries: [] };
 const status = (overrides: Partial<SystemStatus>): SystemStatus => ({
   indexers: [],
   clients: [],
   jobCounts: [],
-  jellyfin: notSetUp,
   release: { version: '0.1.0', check: { state: 'notYet' } },
   ...overrides,
-});
-
-describe("the System page's Jellyfin block", () => {
-  const ready: JellyfinStatus = {
-    state: 'ready',
-    steps: [],
-    version: '12.4.0',
-    pinned: true,
-    libraries: ['Series', 'Movies'],
-    lastSetupAt: Date.UTC(2026, 10, 18, 9, 30),
-  };
-
-  test.each([
-    ['notSetUp', 'Not set up'],
-    ['settingUp', 'Setting up'],
-    ['ready', 'Ready'],
-    ['blocked', 'Needs setup'],
-  ] as const)('the state %s reads "%s"', (state, label) => {
-    expect(jellyfinStateLabel(state)).toBe(label);
-  });
-
-  test('the version, and a warning when it is not the pinned release', () => {
-    expect(jellyfinVersionLine(ready)).toBe('Jellyfin 12.4.0');
-    expect(jellyfinVersionLine({ ...ready, version: '12.5.0', pinned: false })).toBe('Jellyfin 12.5.0 · not the pinned release');
-    expect(jellyfinVersionLine(notSetUp)).toBeUndefined();
-  });
-
-  test('the libraries, and the steps in checklist order with their state', () => {
-    expect(jellyfinLibrariesLine(ready)).toBe('Libraries: Series, Movies');
-    expect(jellyfinLibrariesLine(notSetUp)).toBe('No libraries yet');
-    expect(
-      setupStepRows([
-        { step: 'reachable', state: 'done' },
-        { step: 'apiKey', state: 'failed', reason: 'credentialsNeeded' },
-      ]),
-    ).toEqual([
-      { label: 'Jellyfin answers', state: 'done' },
-      { label: 'API key', state: 'failed', reason: "Jellyfin refused the password. Remove Jellyfin's config volume and re-run." },
-    ]);
-  });
-
-  test("the re-run dialog's wording, and its two refusals", () => {
-    expect(RERUN_PROMPT).toBe('Enter your platform password to set up Jellyfin again.');
-    expect(rerunErrorText('wrongPassword')).toBe('Wrong password');
-    expect(rerunErrorText('alreadyRunning')).toBe('Setup is already running');
-  });
 });
 
 describe('bannerOf: one banner at a time', () => {

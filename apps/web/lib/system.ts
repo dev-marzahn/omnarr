@@ -2,14 +2,9 @@
 // Kept in .ts so the type checker sees it.
 import {
   type ClientStatusRow,
-  type JellyfinSetupReason,
-  type JellyfinStatus,
   type LibrarySize,
   type NewerRelease,
   RENAMED_BETWEEN_AREAS,
-  type RerunSetupResponse,
-  type SetupStep,
-  type SetupStepState,
   STORAGE_AREAS,
   STORAGE_FIX,
   type StorageArea,
@@ -72,17 +67,6 @@ export function videoEncoders(encoders: readonly string[]): VideoEncoders[] {
   }));
 }
 
-// ---- Jellyfin ----
-
-const JELLYFIN_STATE: Record<JellyfinStatus['state'], string> = {
-  notSetUp: 'Not set up',
-  settingUp: 'Setting up',
-  ready: 'Ready',
-  blocked: 'Needs setup',
-};
-
-export const jellyfinStateLabel = (state: JellyfinStatus['state']): string => JELLYFIN_STATE[state];
-
 const DEVELOPMENT_VERSION = '0.0.0-dev';
 
 export type UpdateCheckLine = { text: string; icon: string; tone: 'muted' | 'warning' | 'primary'; url?: string };
@@ -126,42 +110,6 @@ export function updateCheckLines(release: SystemStatus['release']): UpdateCheckL
         },
       ];
   }
-}
-
-/** "Jellyfin 12.4.0", with a warning when it isn't the release omnarr pins. */
-export function jellyfinVersionLine(status: JellyfinStatus): string | undefined {
-  if (!status.version) return undefined;
-  return status.pinned ? `Jellyfin ${status.version}` : `Jellyfin ${status.version} · not the pinned release`;
-}
-
-export const jellyfinLibrariesLine = (status: JellyfinStatus): string =>
-  status.libraries.length ? `Libraries: ${status.libraries.join(', ')}` : 'No libraries yet';
-
-const STEP_LABEL: Record<SetupStep, string> = {
-  reachable: 'Jellyfin answers',
-  wizard: 'Startup wizard',
-  apiKey: 'API key',
-  libraries: 'Libraries',
-  branding: 'Server name and look',
-  testRefresh: 'First library scan',
-};
-
-const REASON_TEXT: Record<JellyfinSetupReason, string> = {
-  setupFailed: "Jellyfin didn't answer. Check that its container runs, then re-run.",
-  credentialsNeeded: "Jellyfin refused the password. Remove Jellyfin's config volume and re-run.",
-  keyRejected: "Jellyfin refused the platform's API key. Re-run to make a new one.",
-  libraryMissing: 'A library is missing in Jellyfin. Re-run to create it.',
-};
-
-/** The setup checklist's rows, in run order. */
-export const setupStepRows = (steps: SetupStepState[]) =>
-  steps.map(({ step, state, reason }) => ({ label: STEP_LABEL[step], state, ...(reason ? { reason: REASON_TEXT[reason] } : {}) }));
-
-/** The re-run dialog. */
-export const RERUN_PROMPT = 'Enter your platform password to set up Jellyfin again.';
-
-export function rerunErrorText(error: Extract<RerunSetupResponse, { error: unknown }>['error']): string {
-  return error === 'wrongPassword' ? 'Wrong password' : 'Setup is already running';
 }
 
 export type ClientStatus = {

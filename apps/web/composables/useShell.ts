@@ -35,26 +35,17 @@ export function usePageWorkKind(kind?: MaybeRefOrGetter<WorkKind | undefined>) {
   return state;
 }
 
-/** The Convex, auth and Jellyfin URLs this browser uses: configured, or this page's hostname with each port. */
 export function useUrls(): Urls {
   const config = useRuntimeConfig().public;
   return resolveUrls(
     {
       convexUrl: config.convexUrl,
       convexSiteUrl: config.convexSiteUrl,
-      jellyfinPublicUrl: config.jellyfinPublicUrl,
       streamUrl: config.streamUrl,
       convexPort: String(config.convexPort),
       convexSitePort: String(config.convexSitePort),
-      jellyfinPort: String(config.jellyfinPort),
       streamPort: String(config.streamPort),
     },
     window.location,
   );
-}
-
-/** `OMNARR_JELLYFIN_URL` when set, otherwise this browser's hostname with Jellyfin's port. */
-export function useJellyfinAddress() {
-  const urls = useUrls();
-  return computed(() => urls.jellyfin);
 }

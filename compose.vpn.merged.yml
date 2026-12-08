@@ -33,8 +33,6 @@ services:
       - nzbget-config:/nzbget-config
       - qbittorrent-config:/qbittorrent-config
       - gluetun-auth:/gluetun-auth
-      - jellyfin-config:/jellyfin-config
-      - jellyfin-cache:/jellyfin-cache
       - type: bind
         source: ${OMNARR_DATA_DIR:-./data}
         target: /data
@@ -66,12 +64,10 @@ services:
       OMNARR_WEB_URL: ${OMNARR_WEB_URL:-}
       OMNARR_CONVEX_URL: ${OMNARR_CONVEX_URL:-}
       OMNARR_CONVEX_SITE_URL: ${OMNARR_CONVEX_SITE_URL:-}
-      OMNARR_JELLYFIN_URL: ${OMNARR_JELLYFIN_URL:-}
       OMNARR_STREAM_URL: ${OMNARR_STREAM_URL:-}
       OMNARR_WEB_PORT: ${OMNARR_WEB_PORT:-3000}
       OMNARR_CONVEX_PORT: ${OMNARR_CONVEX_PORT:-3210}
       OMNARR_CONVEX_SITE_PORT: ${OMNARR_CONVEX_SITE_PORT:-3211}
-      OMNARR_JELLYFIN_PORT: ${OMNARR_JELLYFIN_PORT:-8096}
       OMNARR_SETUP_PASSWORD: ${OMNARR_SETUP_PASSWORD:-}
       OMNARR_UPDATE_CHECK: ${OMNARR_UPDATE_CHECK:-on}
       TMDB_API_TOKEN: ${TMDB_API_TOKEN:-}
@@ -92,7 +88,6 @@ services:
     environment:
       CONVEX_URL: http://backend:3210
       WORKER_TOKEN_FILE: /run/omnarr/secrets/worker_token
-      JELLYFIN_URL: http://jellyfin:8096
       QBITTORRENT_URL: http://gluetun:8080
       QBITTORRENT_PEER_PORT: ${OMNARR_PEER_PORT:-6881}
       # Where the worker downloads Prowlarr's site definitions; your own go in ./definitions.
@@ -144,12 +139,10 @@ services:
       NUXT_PUBLIC_WEB_URL: ${OMNARR_WEB_URL:-}
       NUXT_PUBLIC_CONVEX_URL: ${OMNARR_CONVEX_URL:-}
       NUXT_PUBLIC_CONVEX_SITE_URL: ${OMNARR_CONVEX_SITE_URL:-}
-      NUXT_PUBLIC_JELLYFIN_PUBLIC_URL: ${OMNARR_JELLYFIN_URL:-}
       NUXT_PUBLIC_STREAM_URL: ${OMNARR_STREAM_URL:-}
       NUXT_PUBLIC_WEB_PORT: ${OMNARR_WEB_PORT:-3000}
       NUXT_PUBLIC_CONVEX_PORT: ${OMNARR_CONVEX_PORT:-3210}
       NUXT_PUBLIC_CONVEX_SITE_PORT: ${OMNARR_CONVEX_SITE_PORT:-3211}
-      NUXT_PUBLIC_JELLYFIN_PORT: ${OMNARR_JELLYFIN_PORT:-8096}
       NUXT_PUBLIC_STREAM_PORT: ${OMNARR_STREAM_PORT:-3212}
     ports:
       - ${OMNARR_BIND_ADDRESS:-0.0.0.0}:${OMNARR_WEB_PORT:-3000}:3000
@@ -193,23 +186,6 @@ services:
       setup: {condition: service_completed_successfully}
       gluetun: {condition: service_started, restart: true}
     network_mode: service:gluetun
-
-  jellyfin:
-    image: jellyfin/jellyfin:12.4@sha256:fea863d0cd9ec445985d9c75fc6ed64e38a1d2766cf0c250a33d553f4fc1b771
-    restart: unless-stopped
-    user: ${PUID:-1000}:${PGID:-1000}
-    volumes:
-      - jellyfin-config:/config
-      - jellyfin-cache:/cache
-      - type: bind
-        source: ${OMNARR_DATA_DIR:-./data}
-        target: /data
-        read_only: true
-        bind: {create_host_path: true}
-    ports:
-      - ${OMNARR_BIND_ADDRESS:-0.0.0.0}:${OMNARR_JELLYFIN_PORT:-8096}:8096
-    depends_on:
-      setup: {condition: service_completed_successfully}
   gluetun:
     image: qmcgaw/gluetun:v3.41.3@sha256:fa19cc76b2af13d57a8d3dc3066f2ada061b1c761b8aecf989b3877c0486e027
     restart: unless-stopped
@@ -273,4 +249,3 @@ volumes:
   gluetun-auth:
   gluetun-data:
   jellyfin-config:
-  jellyfin-cache:

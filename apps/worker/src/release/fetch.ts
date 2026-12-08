@@ -23,7 +23,7 @@ export type FetchedFile =
   | { kind: 'magnet'; uri: string; infoHash: string };
 
 /** The hostnames that name a platform service on the internal network. */
-export const REFUSED_HOSTS: ReadonlySet<string> = new Set(['backend', 'worker', 'web', 'setup', 'nzbget', 'qbittorrent', 'gluetun', 'jellyfin']);
+export const REFUSED_HOSTS: ReadonlySet<string> = new Set(['backend', 'worker', 'web', 'setup', 'nzbget', 'qbittorrent', 'gluetun']);
 
 const MAX_REDIRECTS = 5;
 

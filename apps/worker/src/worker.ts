@@ -1,14 +1,12 @@
 // The worker's life: handshake, then the lease runtime and the heartbeat, and
 // shutdown. main.ts wires it to the environment.
-import { type Capabilities, DEFAULT_LIMITS, type JellyfinConnection, type Limits, type JobClass, type StorageArea, type StorageSpace } from '@omnarr/contracts';
+import { type Capabilities, DEFAULT_LIMITS, type Limits, type JobClass, type StorageArea, type StorageSpace } from '@omnarr/contracts';
 import type { GenericId } from 'convex/values';
 
 import { workerErrorCode, type WorkerBackend } from './convex.ts';
 import { startHeartbeat } from './runtime/heartbeat.ts';
 import { type JobHandler, LeaseRuntime } from './runtime/lease.ts';
-import { startPlaybackWatch } from './runtime/playbackWatch.ts';
 import type { Reconciler } from './runtime/reconcile.ts';
-import type { PlaybackTarget } from './targets/playbackTarget.ts';
 
 export type WorkerOptions = {
   backend: WorkerBackend;
@@ -22,13 +20,6 @@ export type WorkerOptions = {
   handlers: Partial<Record<JobClass, JobHandler>>;
   /** The download reconciler for a session (reconcile.ts); absent in tests that don't need one. */
   reconciler?: (sessionId: GenericId<'workerSessions'>) => Pick<Reconciler, 'startup' | 'pass'> & Partial<Pick<Reconciler, 'progressTick'>>;
-  /**
-   * Jellyfin's connection: each session subscribes and hands every
-   * value on, and runs the play poller on `target`. Absent without
-   * `JELLYFIN_URL`.
-   */
-  jellyfin?: { onConnection: (value: JellyfinConnection | null) => void; target?: Pick<PlaybackTarget, 'observe'> };
-  /** `handshakeRetryMs`, `heartbeatMs`, `progressMs` and the reconciler's, progress and play polls; the e2e lowers them (`OMNARR_TEST_LIMITS`). */
   limits?: Limits;
   log: (message: string) => void;
 };
@@ -76,36 +67,6 @@ export function startWorker(options: WorkerOptions): Worker {
     return undefined;
   };
 
-  /**
-   * Subscribes to Jellyfin's connection and resolves on its first value, or
-   * when the session ends first. The play poller runs on the session's latest
-   * value until the returned function stops both.
-   */
-  const watchJellyfin = async (sessionId: GenericId<'workerSessions'>, lost: Promise<void>): Promise<() => void> => {
-    const { jellyfin } = options;
-    if (!jellyfin) return () => {};
-    let latest: JellyfinConnection | null = null;
-    let first: () => void = () => {};
-    const arrived = new Promise<void>((resolve) => (first = resolve));
-    const unwatch = backend.watchJellyfinConnection(sessionId, (value) => {
-      latest = value;
-      jellyfin.onConnection(value);
-      first();
-    });
-    const stopPlays = jellyfin.target
-      ? startPlaybackWatch({ backend, sessionId, target: jellyfin.target, connection: () => latest, pollMs: limits.playbackPollMs, log })
-      : () => {};
-    await Promise.race([arrived, lost]);
-    return () => {
-      stopPlays();
-      unwatch();
-    };
-  };
-
-  /**
-   * One accepted session: the lease runtime and the heartbeat run until the
-   * backend refuses the session (it was upgraded, say) or the worker stops.
-   */
   const runSession = async (sessionId: GenericId<'workerSessions'>): Promise<void> => {
     log(`connected as session ${sessionId}`);
     const lost = new Promise<void>((resolve) => (endSession = resolve));
@@ -129,14 +90,6 @@ export function startWorker(options: WorkerOptions): Worker {
       clearInterval(poll);
       clearInterval(progressPoll);
     };
-    // The connection's first value comes before any claim, so `publish` never runs on a stale key.
-    const unwatchJellyfin = await watchJellyfin(sessionId, lost);
-    const stopSessionWatches = stopReconciler;
-    stopReconciler = () => {
-      stopSessionWatches();
-      unwatchJellyfin();
-    };
-    // stop() came while the session started, before these watches existed.
     if (stopped) return stopReconciler();
     const heartbeat = startHeartbeat({
       backend,

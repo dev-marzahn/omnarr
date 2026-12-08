@@ -66,12 +66,11 @@ describe('setup.createAdmin', () => {
     expect(accounts.page[0]!.password).not.toContain(request.password);
 
     expect(await settings()).toMatchObject({ adminUserId: user!._id, firstRun: { step: 'address' } });
-    const { libraries, profile, language, jobs, server } = await t.run(async (ctx) => ({
+    const { libraries, profile, language, jobs } = await t.run(async (ctx) => ({
       libraries: await ctx.db.query('libraries').collect(),
       profile: (await ctx.db.query('releaseProfiles').collect()).find((row) => row.shippedKey === 'web-1080p')!,
       language: (await ctx.db.query('metadataSettings').first())?.language,
       jobs: await ctx.db.query('jobs').collect(),
-      server: await ctx.db.query('jellyfinServer').first(),
     }));
     expect(libraries.map(({ kind, name, rootPath, defaultReleaseProfileId }) => ({ kind, name, rootPath, defaultReleaseProfileId }))).toEqual([
       { kind: 'series', name: 'Series', rootPath: '/data/library/series', defaultReleaseProfileId: profile._id },
@@ -79,14 +78,7 @@ describe('setup.createAdmin', () => {
     ]);
     expect(libraries[0]!.playbackProfileId).toBe(libraries[1]!.playbackProfileId);
     expect(language).toBe('de-DE');
-    expect(server).toMatchObject({ state: 'settingUp', ownerUserId: user!._id, locale: { uiCulture: 'de-DE' } });
-    expect(jobs).toHaveLength(1);
-    expect(jobs[0]!.payload).toMatchObject({
-      action: 'setupJellyfin',
-      mode: 'firstRun',
-      admin: { username: 'leon', password: request.password },
-      libraries: expect.any(Array),
-    });
+    expect(jobs).toHaveLength(0);
   });
 
   test('without an email, the synthetic one', async () => {

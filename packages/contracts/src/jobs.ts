@@ -6,7 +6,6 @@ import { z } from 'zod';
 import { LibraryKind } from './dto/library.ts';
 import { FailureCode } from './failures.ts';
 import { IndexerFailure, IndexerPage, IndexerRequest, IndexerTestResult } from './indexer.ts';
-import { OmnarrBrandingClaim, JellyfinLibraryItem, JellyfinLocale, SetupMode, SetupStepState } from './jellyfin.ts';
 import { ClientKind } from './kinds.ts';
 import { RungHeight } from './ladder.ts';
 import { NamedUnit, NamingContext, Sidecar } from './naming.ts';
@@ -245,26 +244,36 @@ export const MaintenancePayload = z.discriminatedUnion('action', [
     action: z.literal('checkLibraryFiles'),
     roots: z.array(z.object({ libraryId: zid('libraries'), path: z.string() })),
   }),
-  // Holds a plaintext password until the job ends. Never log it.
-  z.object({ class: z.literal('maintenance'), action: z.literal('pushJellyfinPassword'), username: z.string(), newPassword: z.string() }),
-  // Jellyfin's first-run setup or a re-run. Holds the admin's plaintext password until the job ends. Never log it.
-  z.object({
-    class: z.literal('maintenance'),
-    action: z.literal('setupJellyfin'),
-    mode: SetupMode,
-    admin: z.object({ username: z.string(), password: z.string() }),
-    locale: JellyfinLocale,
-    libraries: z.array(z.object({ libraryId: zid('libraries'), name: z.string(), kind: LibraryKind, rootPath: z.string() })),
-    /** Jellyfin's remote access setting; its default (true) for now. */
-    remoteAccess: z.boolean(),
-    /** Libraries without metadata or image fetchers: tests only. */
-    offline: z.literal(true).optional(),
-    webUrl: z.string().optional(),
-    brandingClaim: OmnarrBrandingClaim.optional(),
-  }),
 ]);
 export type MaintenancePayload = z.infer<typeof MaintenancePayload>;
 export type MaintenanceAction = MaintenancePayload['action'];
+
+const LegacyPushPasswordPayload = z.object({
+  class: z.literal('maintenance'),
+  action: z.literal('pushJellyfinPassword'),
+  username: z.string(),
+  newPassword: z.string(),
+});
+
+const LegacySetupPayload = z.object({
+  class: z.literal('maintenance'),
+  action: z.literal('setupJellyfin'),
+  mode: z.enum(['firstRun', 'rerun']),
+  admin: z.object({ username: z.string(), password: z.string() }),
+  locale: z.object({ uiCulture: z.string(), metadataCountry: z.string(), metadataLanguage: z.string() }),
+  libraries: z.array(z.object({ libraryId: zid('libraries'), name: z.string(), kind: LibraryKind, rootPath: z.string() })),
+  remoteAccess: z.boolean(),
+  offline: z.literal(true).optional(),
+  webUrl: z.string().optional(),
+  brandingClaim: z.object({ serverName: z.string().optional(), loginDisclaimer: z.string().optional(), customCss: z.string().optional() }).optional(),
+});
+
+const StoredMaintenancePayload = z.discriminatedUnion('action', [...MaintenancePayload.options, LegacyPushPasswordPayload, LegacySetupPayload]);
+
+export type LegacyJellyfinPayload = z.infer<typeof LegacyPushPasswordPayload> | z.infer<typeof LegacySetupPayload>;
+
+export const isLegacyJellyfinPayload = (payload: StoredJobPayload | undefined): payload is LegacyJellyfinPayload =>
+  payload?.class === 'maintenance' && (payload.action === 'setupJellyfin' || payload.action === 'pushJellyfinPassword');
 
 /**
  * One request of a definition indexer, relayed to the worker's
@@ -309,7 +318,7 @@ export const StoredJobPayload = z.discriminatedUnion('class', [
   PreparePayload,
   RungPayload,
   LegacyPublishPayload,
-  MaintenancePayload,
+  StoredMaintenancePayload,
   IndexerJobPayload,
 ]);
 export type StoredJobPayload = z.infer<typeof StoredJobPayload>;
@@ -356,19 +365,6 @@ export const MaintenanceResult = z.discriminatedUnion('action', [
     supported: z.number(),
     unsupported: z.number(),
     pending: z.number(),
-  }),
-  z.object({ class: z.literal('maintenance'), action: z.literal('pushJellyfinPassword'), pushed: z.boolean() }),
-  z.object({
-    class: z.literal('maintenance'),
-    action: z.literal('setupJellyfin'),
-    serverId: z.string(),
-    version: z.string(),
-    adminUserId: z.string(),
-    /** Only when the run made a new key. */
-    apiKey: z.string().optional(),
-    libraries: z.array(JellyfinLibraryItem),
-    brandingClaim: OmnarrBrandingClaim,
-    steps: z.array(SetupStepState),
   }),
 ]);
 

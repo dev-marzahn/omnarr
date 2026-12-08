@@ -1,7 +1,4 @@
-import type { CreateAdminResult, DownloadClientsDetail, FailureCode, FirstRunStep, ScanStatus, SystemStatus } from '@omnarr/contracts';
-
-import { type JellyfinAction, jellyfinActions } from './jellyfin';
-import { setupStepRows } from './system';
+import type { CreateAdminResult, DownloadClientsDetail, FirstRunStep, ScanStatus, SystemStatus } from '@omnarr/contracts';
 
 /** Each step's frame. */
 export const FRAME_PATH: Record<Exclude<FirstRunStep, 'done'>, string> = {
@@ -20,19 +17,13 @@ export const SETUP_ORDER = Object.keys(FRAME_PATH) as Exclude<FirstRunStep, 'don
 export type ChecklistLine = { key: string; label: string; state: 'done' | 'pending' | 'failed' | 'skipped'; detail?: string };
 export type Checklist = {
   lines: ChecklistLine[];
-  /** A worker of another version: its text, with no button. */
   mismatch?: string;
-  /** The fixes for the open Jellyfin Issues. */
-  actions: JellyfinAction[];
-  /** "Jellyfin didn't respond." while jellyfinUnavailable is open. */
-  jellyfinNote?: string;
 };
 
 const clientState = (config: 'applied' | 'pending' | 'failed' | undefined): ChecklistLine['state'] =>
   config === 'applied' ? 'done' : config === 'failed' ? 'failed' : 'pending';
 
-/** The finish step's lines, read live from system.status and downloadClients.get, and the open Jellyfin Issues' codes. */
-export function checklist(status: SystemStatus, clients: DownloadClientsDetail, jellyfinIssues: FailureCode[]): Checklist {
+export function checklist(status: SystemStatus, clients: DownloadClientsDetail): Checklist {
   const { worker } = status;
   const mismatch =
     worker && !worker.accepted
@@ -50,19 +41,10 @@ export function checklist(status: SystemStatus, clients: DownloadClientsDetail, 
     clients.torrents.enabled
       ? { key: 'qbittorrent', label: 'qBittorrent configured', state: clientState(qbittorrent?.config ?? clients.torrents.config) }
       : { key: 'qbittorrent', label: 'qBittorrent skipped', state: 'skipped' },
-    ...setupStepRows(status.jellyfin.steps).map((row, i) => ({
-      key: status.jellyfin.steps[i]!.step,
-      label: row.label,
-      state: row.state,
-      ...(row.reason ? { detail: row.reason } : {}),
-    })),
   ];
-  const actions = [...new Map(jellyfinIssues.flatMap(jellyfinActions).map((action) => [action.action, action])).values()];
   return {
     lines,
     ...(mismatch ? { mismatch } : {}),
-    actions,
-    ...(jellyfinIssues.includes('jellyfinUnavailable') ? { jellyfinNote: "Jellyfin didn't respond." } : {}),
   };
 }
 
@@ -85,7 +67,6 @@ const ended = (scan: ScanStatus) => scan.run?.trigger === 'firstRun' && ['ready'
 /** The finish step starts `scan.start('firstRun')` once, when no first-run scan exists. */
 export const shouldStartScan = (scan: ScanStatus): boolean => scan.run?.trigger !== 'firstRun';
 
-/** "Continue to omnarr": the worker is connected and the first-run scan has ended; an open Jellyfin Issue doesn't block it. */
 export const canContinue = (status: SystemStatus, scan: ScanStatus): boolean => Boolean(status.worker?.connected) && ended(scan);
 
 /** The finish step's `advance`: the existing-media step when the scan found untracked files, otherwise done. */
@@ -110,33 +91,22 @@ export function refusalText(result: Extract<CreateAdminResult, { error: unknown 
   }
 }
 
-/** The sign-in, first-run and password copy. */
 export const COPY = {
-  signInHint: 'Jellyfin uses the same username and password.',
   wrongCredentials: 'Wrong username or password.',
   rateLimited: 'Too many attempts. Try again in a few minutes.',
-  accountHint: 'You sign in to omnarr and to Jellyfin with this account.',
+  accountHint: 'The admin account for omnarr.',
   setupPasswordHint: "You'll find it on the server: run `docker compose logs setup`, or use the `OMNARR_SETUP_PASSWORD` you set in `.env`.",
   usenetHint: "You won't need to open NZBGet.",
-  passwordChangeJellyfin: 'Jellyfin will sign you out on every device. Sign in there again with the new password.',
   done: 'Setup complete. Your library is empty.',
 } as const;
 
-/** The address step's lines: each URL as configured, or this browser's address on its port. */
-export function addressLines(config: {
-  webUrl: string;
-  convexUrl: string;
-  convexSiteUrl: string;
-  jellyfinUrl: string;
-  ports: Record<'web' | 'convex' | 'convexSite' | 'jellyfin', string>;
-}) {
+export function addressLines(config: { webUrl: string; convexUrl: string; convexSiteUrl: string; ports: Record<'web' | 'convex' | 'convexSite', string> }) {
   const line = (label: string, url: string, port: string) => ({ label, value: url || `This browser's address on port ${port}` });
   return {
     lines: [
       line('Web app', config.webUrl, config.ports.web),
       line('Convex', config.convexUrl, config.ports.convex),
       line('Sign-in (auth)', config.convexSiteUrl, config.ports.convexSite),
-      line('Jellyfin', config.jellyfinUrl, config.ports.jellyfin),
     ],
     note: config.webUrl
       ? `Sign-in works only at ${config.webUrl}.`

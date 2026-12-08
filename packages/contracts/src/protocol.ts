@@ -4,11 +4,10 @@
 import { zid } from 'convex-helpers/server/zod4';
 import { z } from 'zod';
 
-import { FailureCode, JellyfinSetupReason } from './failures.ts';
-import { SetupStep } from './jellyfin.ts';
+import { FailureCode } from './failures.ts';
 import { ClientKind, ClientStage, ClientStatus, JobClass, JobPayload, JobResult } from './jobs.ts';
 import { STORAGE_AREAS, StorageArea } from './kinds.ts';
-import { ActivePlay, ProbeSummary } from './playback.ts';
+import { ProbeSummary } from './playback.ts';
 import { SeedGoal } from './seedGoal.ts';
 
 export const PROTOCOL_VERSION = 6;
@@ -119,23 +118,12 @@ export type ProgressRequest = z.infer<typeof ProgressRequest>;
 export const CompleteRequest = Lease.extend({ result: JobResult });
 export type CompleteRequest = z.infer<typeof CompleteRequest>;
 
-/** The structured reason for a failed Jellyfin setup or publish; the backend reads it only for `setupJellyfin` and `publish`. */
-export const FailureData = z.object({ reason: JellyfinSetupReason, step: SetupStep.optional() });
-export type FailureData = z.infer<typeof FailureData>;
-
-/** `cancelled` answers a cancellation from the heartbeat; every other value is a failure code. */
 export const FailRequest = Lease.extend({
   failureCode: z.union([FailureCode, z.literal('cancelled')]),
   detail: z.string(),
-  data: FailureData.optional(),
-  /** The job's uploaded log (a prepare job's `ffmpeg.log`), stored on the job. */
   artifactStorageId: zid('_storage').optional(),
 });
 export type FailRequest = z.infer<typeof FailRequest>;
-
-/** `jellyfin.setup.connection(sessionId)`. */
-export const JellyfinConnectionRequest = z.object({ sessionId: zid('workerSessions') });
-export type JellyfinConnectionRequest = z.infer<typeof JellyfinConnectionRequest>;
 
 export const ReleaseRequest = Lease;
 
@@ -176,10 +164,6 @@ export const FileCheckPageResponse = z.object({ files: z.array(CheckedFile), cur
 export type FileCheckPageResponse = z.infer<typeof FileCheckPageResponse>;
 export const FileCheckReportRequest = Lease.extend({ verdicts: z.array(CheckedFile.extend({ verdict: z.enum(['present', 'missing']) })) });
 export type FileCheckReportRequest = z.infer<typeof FileCheckReportRequest>;
-
-/** `jellyfin.playback.report(sessionId, plays)`: the poller's current set of plays, sent when it changes. */
-export const PlaybackReportRequest = z.object({ sessionId: zid('workerSessions'), plays: z.array(ActivePlay) });
-export type PlaybackReportRequest = z.infer<typeof PlaybackReportRequest>;
 
 /** `worker.artifactUploadUrl(jobId, leaseEpoch)`: a file-storage upload URL for a job's ffmpeg log or support bundle. */
 export const ArtifactUploadUrlRequest = Lease;

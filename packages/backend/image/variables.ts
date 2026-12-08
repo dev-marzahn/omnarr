@@ -20,8 +20,8 @@ export const MANAGED = [
 export type SecretFiles = { workerToken?: string; betterAuthSecret?: string; streamSigningSecret?: string; setupPassword?: string; tmdbToken?: string };
 
 const PLATFORM_URLS = ['OMNARR_WEB_URL', 'OMNARR_CONVEX_URL', 'OMNARR_CONVEX_SITE_URL'] as const;
-const URLS = [...PLATFORM_URLS, 'OMNARR_JELLYFIN_URL', 'OMNARR_STREAM_URL'] as const;
-const PORTS = ['OMNARR_WEB_PORT', 'OMNARR_CONVEX_PORT', 'OMNARR_CONVEX_SITE_PORT', 'OMNARR_JELLYFIN_PORT'] as const;
+const URLS = [...PLATFORM_URLS, 'OMNARR_STREAM_URL'] as const;
+const PORTS = ['OMNARR_WEB_PORT', 'OMNARR_CONVEX_PORT', 'OMNARR_CONVEX_SITE_PORT'] as const;
 
 /** An http(s) URL with no path, query or fragment, as its origin; otherwise undefined. */
 function originOf(text: string): string | undefined {

@@ -76,13 +76,6 @@ function probedVideo(path: string): { codec_name: string; width: number; height:
   return stream;
 }
 
-async function jellyfinLibraryLocations(): Promise<string[]> {
-  const [server] = rows<{ apiKey: string }>(d.env, 'jellyfinServer');
-  const response = await fetch(`${d.jellyfinUrl}/Library/VirtualFolders`, { headers: { authorization: `MediaBrowser Token="${server!.apiKey}"` } });
-  const folders = (await response.json()) as { Locations: string[] }[];
-  return folders.flatMap((folder) => folder.Locations);
-}
-
 const qualityButton = (page: Page) => page.locator('button').filter({ hasText: /^(Auto( \(\d+p\))?|\d+p)$/ });
 
 function partialFilePaths(page: Page): string[] {
@@ -109,19 +102,17 @@ test(
 );
 
 test(
-  'the 720p Rung is made from the 1080p Primary as H.264 under the ladder, outside the Jellyfin library',
+  'the 720p Rung is made from the 1080p Primary as H.264 under the ladder, outside the library',
   async (ctx) => {
     after(ctx, 'the Admin ticks', 'S01E01 is published');
     const version = await waitFor('the 720p Rung to be made', async () => rungVersionOf(published.unitId), RUNG_MS, 1_000);
     rung = { path: filePath(version.fileId), primaryPath: filePath(version.primaryFileId) };
 
     expect(rung.path.startsWith(`${LADDER_SEASON}/`)).toBe(true);
+    expect(rung.path.startsWith('/data/library/')).toBe(false);
     expect(rung.path.endsWith(' - 720p.mp4')).toBe(true);
     expect(probedVideo(rung.primaryPath)).toMatchObject({ codec_name: 'h264', height: 1080 });
     expect(probedVideo(rung.path)).toEqual({ codec_name: 'h264', width: 1280, height: 720 });
-    const locations = await jellyfinLibraryLocations();
-    expect(locations).not.toEqual([]);
-    expect(locations.filter((location) => rung.path.startsWith(`${location.replace(/\/+$/, '')}/`))).toEqual([]);
   },
   RUNG_MS + 60_000,
 );

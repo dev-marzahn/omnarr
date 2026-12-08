@@ -164,8 +164,6 @@ const actions = computed(() => {
     list.push({ label: prepareAllLabel(notInTarget.value), icon: 'i-lucide-wand-sparkles', onClick: () => (confirmPrepareAll.value = true) });
   return list;
 });
-// A series' Files and Blocklist tabs, and its "…": Open in Jellyfin once a publish has recorded the series' item,
-// Edit monitoring and Delete series… A movie reads both for its delete confirm.
 const { data: files } = useQuery(api.api.library.files, () => (work.value ? { workId: work.value.workId } : 'skip'));
 const { data: blocklist } = useQuery(api.api.library.blocklist, () => (work.value ? { workId: work.value.workId } : 'skip'));
 const editingMonitoring = ref(false);
@@ -185,16 +183,15 @@ const deleteFacts = computed(() => {
   };
 });
 
-// A movie's "…" mirrors it: Open in Jellyfin, its item's Prepare now and Search and pick, Edit monitoring, Delete movie….
 const menu = computed(() => {
   const w = work.value;
   if (!w) return [];
   const editMonitoring = () => (editingMonitoring.value = true);
   const onDelete = () => (deleting.value = true);
-  if (!isMovie.value) return workMenu('series', [], { editMonitoring, delete: onDelete });
+  if (!isMovie.value) return workMenu('series', { editMonitoring, delete: onDelete });
   const unit = movieUnit.value;
   if (!unit) return [];
-  return workMenu('movie', [], {
+  return workMenu('movie', {
     editMonitoring,
     delete: onDelete,
     ...(unit.state === 'notInTargetFormat' ? { prepareNow: () => (preparing.value = unit) } : {}),

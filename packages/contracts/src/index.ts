@@ -1,7 +1,6 @@
 export * from './dto/bundle.ts';
 export * from './dto/devices.ts';
 export * from './dto/issues.ts';
-export * from './dto/jellyfin.ts';
 export * from './dto/library.ts';
 export * from './dto/metadata.ts';
 export * from './dto/playback.ts';
@@ -18,7 +17,6 @@ export * from './downloadClients.ts';
 export * from './events.ts';
 export * from './failures.ts';
 export * from './indexer.ts';
-export * from './jellyfin.ts';
 export * from './jobs.ts';
 export * from './ladder.ts';
 export * from './library.ts';

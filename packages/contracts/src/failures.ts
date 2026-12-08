@@ -224,10 +224,6 @@ export const DEFAULT_LIMITS = {
   jobRetentionMs: 30 * DAY,
   backoffBaseMs: 30 * SECOND,
   backoffCapMs: 30 * MINUTE,
-  jellyfinSetupRetryMs: 30 * MINUTE,
-  jellyfinReachableMs: 3 * MINUTE,
-  playbackPollMs: 30 * SECOND,
-  playbackReportTtlMs: 90 * DAY,
   // Downloads: fetching releases, the VPN, seeding and the client's items.
   releaseFetchTimeoutMs: 30 * SECOND,
   nzbMaxBytes: 64 * 1024 * 1024,
@@ -261,7 +257,6 @@ export const DEFAULT_LIMITS = {
   fileMissingConfirmMs: HOUR,
   fileStatTimeoutMs: 10 * SECOND,
   fileMassMissingMin: 3,
-  jellyfinPollMs: 2 * SECOND,
   // Five wrong setup passwords lock admin creation this long.
   setupPasswordAttempts: 5,
   setupLockMs: 15 * MINUTE,
@@ -302,8 +297,6 @@ export const TEST_LIMIT_KEYS = [
   'leaseMs',
   'heartbeatMs',
   'handshakeRetryMs',
-  'jellyfinReachableMs',
-  'playbackPollMs',
   'backoffBaseMs',
   'setupLockMs',
   'nyaaIntervalMs',
@@ -337,10 +330,6 @@ export function limitsFrom(raw: string | undefined): Limits {
   }
   return { ...DEFAULT_LIMITS, ...(parsed as Partial<Record<TestLimitKey, number>>) };
 }
-
-/** Why Jellyfin can't be used, in a `jellyfinSetupNeeded` failure's `data.reason`. */
-export const JellyfinSetupReason = z.enum(['setupFailed', 'credentialsNeeded', 'keyRejected', 'libraryMissing']);
-export type JellyfinSetupReason = z.infer<typeof JellyfinSetupReason>;
 
 export type RetryPolicy = 'backoff' | 'diskWait' | 'vpnWait' | 'terminal';
 

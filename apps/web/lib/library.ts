@@ -101,18 +101,11 @@ export function unblockConfirm(entry: BlocklistEntry): { title: string; descript
 
 type MenuItem = { label: string; icon: string; to?: string; target?: string; color?: 'error'; onSelect?: () => void } | { type: 'separator' };
 
-/**
- * A Work's "…": Open in Jellyfin (once known), then a movie's own item
- * actions (Prepare now, Search and pick: its Work page is its item page),
- * Edit monitoring, a separator and "Delete series…" or "Delete movie…".
- */
 export function workMenu(
   kind: WorkKind,
-  jellyfin: MenuItem[],
   on: { editMonitoring: () => void; delete: () => void; prepareNow?: () => void; searchAndPick?: () => void },
 ): MenuItem[] {
   return [
-    ...jellyfin,
     ...(on.prepareNow ? [{ label: 'Prepare now', icon: 'i-lucide-wand-sparkles', onSelect: on.prepareNow }] : []),
     ...(on.searchAndPick ? [{ label: 'Search and pick', icon: 'i-lucide-list-checks', onSelect: on.searchAndPick }] : []),
     { label: 'Edit monitoring', icon: 'i-lucide-rss', onSelect: on.editMonitoring },
@@ -165,9 +158,9 @@ export function deleteWorkDialog(facts: DeleteWorkFacts) {
       ? {
           files: {
             title: `${files} in the library`,
-            description: 'They stay on disk and in Jellyfin unless you tick the box below. A later scan of untracked media can find them again.',
+            description: 'They stay on disk unless you tick the box below. A later scan of untracked media can find them again.',
           },
-          deleteFilesHelp: `Deletes the ${files} (${formatBytes(facts.sizeBytes)}) and refreshes Jellyfin, so ${movie ? 'the movie leaves' : 'the episodes leave'} Jellyfin too. Can't be undone.`,
+          deleteFilesHelp: `Deletes the ${files} (${formatBytes(facts.sizeBytes)}) from disk. Can't be undone.`,
         }
       : {}),
     ...(facts.blocklist > 0

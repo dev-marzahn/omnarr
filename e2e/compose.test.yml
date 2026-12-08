@@ -76,10 +76,6 @@ services:
     depends_on:
       webseed: { condition: service_started }
 
-  jellyfin:
-    volumes:
-      - e2e-data:/data:ro
-
   tmdb:
     profiles: [test]
     image: node:24-bookworm-slim

@@ -17,9 +17,6 @@
 //                        /run/omnarr/secrets): `nzbget_control_password`
 //                        `qbittorrent_control_password` and, in the VPN
 //                        layout, `gluetun_api_key`
-//   JELLYFIN_URL         Jellyfin's compose service address,
-//                        http://jellyfin:8096; its API key comes from
-//                        Convex, where Jellyfin's setup stores it
 //   QBITTORRENT_URL      qBittorrent's WebUI: http://qbittorrent:8080 in the
 //                        direct layout; unset, the worker has no
 //                        qBittorrent and torrent submits fail as unreachable
@@ -45,7 +42,7 @@
 // come from `downloadClients` through the reconciler.
 import { hostname } from 'node:os';
 
-import { type ClientKind, DEFAULT_DEFINITIONS_URL, DEFAULT_LIMITS, type JellyfinConnection, type Limits, limitsFrom } from '@omnarr/contracts';
+import { type ClientKind, DEFAULT_DEFINITIONS_URL, DEFAULT_LIMITS, type Limits, limitsFrom } from '@omnarr/contracts';
 
 import { capabilities, storageSpace, writeCheck } from './capabilities.ts';
 import type { DownloadClient } from './clients/downloadClient.ts';
@@ -54,7 +51,6 @@ import { nzbgetClient } from './clients/nzbget.ts';
 import { qbittorrentClient } from './clients/qbittorrent.ts';
 import { convexBackend } from './convex.ts';
 import { dataLayout } from './fs/layout.ts';
-import { jellyfinClient } from './jellyfin/client.ts';
 import { downloadSubmitHandler } from './jobs/downloadSubmit.ts';
 import { importHandler } from './jobs/import.ts';
 import { indexerHandler } from './jobs/indexer.ts';
@@ -169,9 +165,6 @@ if (process.env.QBITTORRENT_URL) {
 }
 const vpnDir = process.env.OMNARR_VPN_DIR || '/vpn';
 const runtime = new ClientRuntimeStore();
-// The current session's `jellyfin.setup.connection`, which the adapter reads on every call.
-let jellyfinConnection: JellyfinConnection | null = null;
-const jellyfin = process.env.JELLYFIN_URL ? jellyfinClient({ url: process.env.JELLYFIN_URL, connection: () => jellyfinConnection, limits }) : undefined;
 
 /** The engine's outside GET: sites and the definitions server. */
 const siteFetch = (url: string, init: RequestInit) => fetch(url, init);
@@ -199,7 +192,6 @@ const worker = startWorker({
       runtime,
       backend,
       probe,
-      ...(jellyfin ? { jellyfin } : {}),
       log,
       definitions: {
         backend,
@@ -213,8 +205,6 @@ const worker = startWorker({
       },
     }),
   },
-  // Each session also polls Jellyfin's plays through the adapter.
-  ...(jellyfin ? { jellyfin: { onConnection: (value: JellyfinConnection | null) => (jellyfinConnection = value), target: jellyfin } } : {}),
   reconciler: (sessionId) => new Reconciler({ backend, sessionId, clients, layout, runtime, peerPort, ...(vpn ? { vpn, vpnDir } : {}), limits, log }),
   limits,
   log,

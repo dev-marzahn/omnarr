@@ -14,7 +14,7 @@ import { join } from 'node:path';
 import { makeFunctionReference } from 'convex/server';
 import { afterAll, beforeAll, expect, test } from 'vite-plus/test';
 
-import { after, compose, dataFiles, dataFolders, down, rows, runInternal, setUpJellyfinThroughProduct, up, waitFor, type Deployment } from './stack.ts';
+import { after, compose, connectWorker, dataFiles, dataFolders, down, rows, runInternal, up, waitFor, type Deployment } from './stack.ts';
 
 // The backend's generated API isn't a dependency of this package, so calls go by name.
 // oxlint-disable-next-line typescript/no-explicit-any
@@ -58,7 +58,7 @@ afterAll(() => {
 });
 
 test('a Sonarr library is scanned, matched to TMDB and tracked where it is; files Jellyfin would misread move to library naming', async () => {
-  await setUpJellyfinThroughProduct(d);
+  await connectWorker(d);
   for (const folder of [`${FOLDER}/Season 1`, `${ROOT}/${ANIME.folder}`, `${ROOT}/${CLIP.folder}`])
     compose(['exec', '-T', 'worker', 'mkdir', '-p', folder], ['test', 'worker']);
   for (const episode of EPISODES) compose(['cp', episode.source, `worker:${FOLDER}/${episode.relPath}`], ['test', 'worker']);

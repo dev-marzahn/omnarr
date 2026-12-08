@@ -4,7 +4,6 @@
 import { api } from '@omnarr/backend/api';
 import {
   type ActiveDownload,
-  type ActivePlay,
   type ClientReportsRequest,
   type DesiredClientConfig,
   type DownloadProgressRequest,
@@ -26,7 +25,6 @@ import {
   type FailRequest,
   type HeartbeatRequest,
   type HeartbeatResponse,
-  type JellyfinConnection,
   type JobClass,
   type Lease,
   type LeasedJob,
@@ -67,10 +65,6 @@ export interface WorkerBackend {
   orphans(request: OrphansRequest): Promise<void>;
   desiredClients(request: { sessionId: GenericId<'workerSessions'> }): Promise<DesiredClientConfig[]>;
   reportClients(request: ClientReportsRequest): Promise<void>;
-  /** `jellyfin.setup.connection`: calls `onValue` with every new value. Returns an unsubscribe. */
-  watchJellyfinConnection(sessionId: GenericId<'workerSessions'>, onValue: (value: JellyfinConnection | null) => void): () => void;
-  /** `jellyfin.playback.report`:the plays running now, sent when the set changed. */
-  reportPlays(sessionId: GenericId<'workerSessions'>, plays: ActivePlay[]): Promise<void>;
   /** `imports.resolveFiles`: the Units each of an import's files holds. Fenced on the lease. */
   resolveFiles(request: ResolveFilesRequest): Promise<ResolveFilesResponse>;
   /** `scan.reportBatch`: a batch of found videos; answers the paths no `files` row holds. Fenced on the lease. */
@@ -182,13 +176,6 @@ export function convexBackend(options: {
     orphans: async (request) => void (await client.mutation(api.jobs.downloads.orphans, { ...call, ...request })),
     desiredClients: (request) => client.query(api.jobs.clients.desired, { ...call, ...request }),
     reportClients: async (request) => void (await client.mutation(api.jobs.clients.report, { ...call, ...request })),
-    watchJellyfinConnection: (sessionId, onValue) =>
-      resilientWatch((onResult, onError) => client.onUpdate(api.jellyfin.setup.connection, { ...call, sessionId }, onResult, onError), onValue, {
-        retryMs: WATCH_RETRY_MS,
-        log,
-        name: 'jellyfin/setup:connection',
-      }),
-    reportPlays: async (sessionId, plays) => void (await client.mutation(api.jellyfin.playback.report, { ...call, sessionId, plays })),
     resolveFiles: (request) => client.query(api.jobs.imports.resolveFiles, { ...call, ...request }),
     scanReportBatch: (request) => client.mutation(api.scan.report.reportBatch, { ...call, ...request }),
     scanRecordProbes: async (request) => void (await client.mutation(api.scan.report.recordProbes, { ...call, ...request })),

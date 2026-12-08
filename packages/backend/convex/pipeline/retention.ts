@@ -106,25 +106,6 @@ export const cleanUpRuns = internalMutation({
       }
     }
     if (cleaned === PAGE) await ctx.scheduler.runAfter(0, internal.pipeline.retention.cleanUpRuns, {});
-    // The daily run's last page goes on to the play reports.
-    else await ctx.scheduler.runAfter(0, internal.pipeline.retention.expirePlaybackReports, {});
-    return null;
-  },
-});
-
-/** Play reports that started more than 90 days ago, in pages. */
-export const expirePlaybackReports = internalMutation({
-  args: {},
-  returns: v.null(),
-  handler: async (ctx) => {
-    const cutoff = Date.now() - DEFAULT_LIMITS.playbackReportTtlMs;
-    const expired = await ctx.db
-      .query('playbackReports')
-      .withIndex('by_started', (q) => q.lt('startedAt', cutoff))
-      .take(PAGE);
-    for (const row of expired) await ctx.db.delete(row._id);
-    if (expired.length === PAGE) await ctx.scheduler.runAfter(0, internal.pipeline.retention.expirePlaybackReports, {});
-    // The daily run's last step: relay jobs no action is waiting on.
     else await ctx.scheduler.runAfter(0, internal.pipeline.retention.cleanUpRelayJobs, {});
     return null;
   },

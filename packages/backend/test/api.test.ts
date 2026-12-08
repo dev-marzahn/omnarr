@@ -36,12 +36,7 @@ async function publicFunctions(): Promise<[string, Registered][]> {
 /** Field names that hold a secret: keys, passwords, tokens, URLs that can carry an API key or passkey, and job payloads. */
 const SECRET_FIELDS = new Set(['apiKey', 'downloadUrl', 'magnetUrl', 'password', 'newPassword', 'passkey', 'workerToken', 'privateKey', 'secret', 'payload']);
 
-/**
- * Worker calls that hand secrets to the worker, which needs them: a leased
- * job's payload, the clients' desired config and Jellyfin's
- * API key.
- */
-const CARRIES_SECRETS = new Set(['jobs/queue:claim', 'jobs/clients:desired', 'jellyfin/setup:connection']);
+const CARRIES_SECRETS = new Set(['jobs/queue:claim', 'jobs/clients:desired']);
 
 /** Every object field name in a Convex validator's JSON. */
 function fieldNames(json: unknown, names = new Set<string>()): Set<string> {

@@ -98,7 +98,7 @@ jobs:
         # runner is a VM whose Docker gives both; if a run shows otherwise, it moves to a
         # self-hosted runner.
         # Every scenario runs on the root compose files; `install` checks the install and first run.
-        scenario: [install, pipeline, jellyfin, torrents, vpn, upgrade, playback, scan, player, ladder, tv]
+        scenario: [install, pipeline, torrents, vpn, upgrade, scan, player, ladder, tv]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:

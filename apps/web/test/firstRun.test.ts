@@ -1,4 +1,4 @@
-import type { DownloadClientsDetail, FailureCode, JellyfinStatus, ScanStatus, SystemStatus } from '@omnarr/contracts';
+import type { DownloadClientsDetail, ScanStatus, SystemStatus } from '@omnarr/contracts';
 import { describe, expect, test } from 'vite-plus/test';
 
 import { needsLoginTest } from '../lib/downloads';
@@ -14,13 +14,6 @@ import {
   usenetStepLeadingButton,
 } from '../lib/firstRun';
 
-const jellyfin = (overrides: Partial<JellyfinStatus> = {}): JellyfinStatus => ({
-  state: 'settingUp',
-  steps: (['reachable', 'wizard', 'apiKey', 'libraries', 'branding', 'testRefresh'] as const).map((step) => ({ step, state: 'pending' as const })),
-  pinned: true,
-  libraries: [],
-  ...overrides,
-});
 const worker = (overrides: Partial<NonNullable<SystemStatus['worker']>> = {}): NonNullable<SystemStatus['worker']> => ({
   workerId: 'w1',
   connected: true,
@@ -39,7 +32,6 @@ const status = (overrides: Partial<SystemStatus> = {}): SystemStatus => ({
   indexers: [],
   clients: [nzbget],
   jobCounts: [],
-  jellyfin: jellyfin(),
   release: { version: '0.1.0', check: { state: 'notYet' } },
   ...overrides,
 });
@@ -48,53 +40,26 @@ const clients = (torrents: boolean, torrentConfig: 'applied' | 'pending' = 'appl
 const states = (lines: { key: string; state: string }[]) => Object.fromEntries(lines.map((line) => [line.key, line.state]));
 
 describe('checklist', () => {
-  test("worker connected with its version, NZBGet configured, qBittorrent skipped, Jellyfin's six steps in order", () => {
-    const done = jellyfin({ state: 'ready', steps: jellyfin().steps.map((step) => ({ ...step, state: 'done' as const })) });
-    const { lines, actions, mismatch } = checklist(status({ jellyfin: done }), clients(false), []);
+  test('worker connected with its version, NZBGet configured, qBittorrent skipped', () => {
+    const { lines, mismatch } = checklist(status(), clients(false));
     expect(lines.map((line) => [line.key, line.label, line.state])).toEqual([
       ['worker', 'Worker connected · protocol v3', 'done'],
       ['nzbget', 'NZBGet configured', 'done'],
       ['qbittorrent', 'qBittorrent skipped', 'skipped'],
-      ['reachable', 'Jellyfin answers', 'done'],
-      ['wizard', 'Startup wizard', 'done'],
-      ['apiKey', 'API key', 'done'],
-      ['libraries', 'Libraries', 'done'],
-      ['branding', 'Server name and look', 'done'],
-      ['testRefresh', 'First library scan', 'done'],
     ]);
-    expect(actions).toEqual([]);
     expect(mismatch).toBeUndefined();
   });
 
   test('waiting: no worker yet, NZBGet and qBittorrent pending', () => {
-    const { lines } = checklist(status({ worker: undefined, clients: [{ ...nzbget, config: 'pending' }] }), clients(true, 'pending'), []);
+    const { lines } = checklist(status({ worker: undefined, clients: [{ ...nzbget, config: 'pending' }] }), clients(true, 'pending'));
     expect(states(lines)).toMatchObject({ worker: 'pending', nzbget: 'pending', qbittorrent: 'pending' });
     expect(lines.find((line) => line.key === 'worker')!.label).toBe('Waiting for the worker');
   });
 
-  test('a worker of another version: the protocolMismatch text and no button', () => {
-    const { lines, mismatch, actions } = checklist(status({ worker: worker({ accepted: false, connected: false, protocolVersion: 2 }) }), clients(false), []);
+  test('a worker of another version: the protocolMismatch text', () => {
+    const { lines, mismatch } = checklist(status({ worker: worker({ accepted: false, connected: false, protocolVersion: 2 }) }), clients(false));
     expect(states(lines).worker).toBe('failed');
     expect(mismatch).toBe('Worker runs protocol v2; this release needs v3. Update the worker image to the same release tag.');
-    expect(actions).toEqual([]);
-  });
-
-  test.each<[FailureCode, string]>([
-    ['jellyfinSetupNeeded', 'Set up Jellyfin again'],
-    ['jellyfinPasswordNotPushed', 'Set up Jellyfin again'],
-  ])('%s: the failed step with its reason, and "Set up Jellyfin again"', (code, label) => {
-    const steps = jellyfin().steps.map((step, i) =>
-      i < 2 ? { ...step, state: 'done' as const } : i === 2 ? { ...step, state: 'failed' as const, reason: 'credentialsNeeded' as const } : step,
-    );
-    const { lines, actions } = checklist(status({ jellyfin: jellyfin({ state: 'blocked', steps }) }), clients(false), [code]);
-    expect(lines.find((line) => line.key === 'apiKey')).toMatchObject({ state: 'failed', detail: expect.stringContaining('refused the password') });
-    expect(actions).toEqual([{ action: 'rerunJellyfinSetup', label }]);
-  });
-
-  test('jellyfinUnavailable: "Jellyfin didn\'t respond." with "Retry now" only', () => {
-    const { actions, jellyfinNote } = checklist(status(), clients(false), ['jellyfinUnavailable']);
-    expect(actions).toEqual([{ action: 'retryNow', label: 'Retry now' }]);
-    expect(jellyfinNote).toBe("Jellyfin didn't respond.");
   });
 });
 
@@ -133,11 +98,14 @@ describe('the first-run scan', () => {
 });
 
 describe('addressLines', () => {
-  const ports = { web: '3000', convex: '3210', convexSite: '3211', jellyfin: '8096' };
+  const ports = { web: '3000', convex: '3210', convexSite: '3211' };
   test("no web URL: each line is this browser's address on its port, and the note says how to use a domain", () => {
-    const { lines, note } = addressLines({ webUrl: '', convexUrl: '', convexSiteUrl: '', jellyfinUrl: '', ports });
-    expect(lines[0]).toEqual({ label: 'Web app', value: "This browser's address on port 3000" });
-    expect(lines[3]).toEqual({ label: 'Jellyfin', value: "This browser's address on port 8096" });
+    const { lines, note } = addressLines({ webUrl: '', convexUrl: '', convexSiteUrl: '', ports });
+    expect(lines).toEqual([
+      { label: 'Web app', value: "This browser's address on port 3000" },
+      { label: 'Convex', value: "This browser's address on port 3210" },
+      { label: 'Sign-in (auth)', value: "This browser's address on port 3211" },
+    ]);
     expect(note).toMatch(/^omnarr accepts sign-in from any address on port 3000\. To use a domain, set OMNARR_WEB_URL/);
   });
 
@@ -146,15 +114,9 @@ describe('addressLines', () => {
       webUrl: 'https://o.example.net',
       convexUrl: 'https://api.example.net',
       convexSiteUrl: 'https://auth.example.net',
-      jellyfinUrl: '',
       ports,
     });
-    expect(lines.map((line) => line.value)).toEqual([
-      'https://o.example.net',
-      'https://api.example.net',
-      'https://auth.example.net',
-      "This browser's address on port 8096",
-    ]);
+    expect(lines.map((line) => line.value)).toEqual(['https://o.example.net', 'https://api.example.net', 'https://auth.example.net']);
     expect(note).toBe('Sign-in works only at https://o.example.net.');
   });
 });

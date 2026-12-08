@@ -1,5 +1,5 @@
 // The sidebar: its items, the active one for a route, and the badges.
-import type { JellyfinStatus, SystemStatus } from '@omnarr/contracts';
+import type { SystemStatus } from '@omnarr/contracts';
 import { describe, expect, test } from 'vite-plus/test';
 
 import { activeNav, navBadges, sidebarItems } from '../lib/nav';
@@ -45,7 +45,6 @@ describe('the active sidebar item for a route', () => {
   });
 });
 
-const notSetUp: JellyfinStatus = { state: 'notSetUp', steps: [], pinned: false, libraries: [] };
 const worker = (overrides: Partial<NonNullable<SystemStatus['worker']>> = {}): NonNullable<SystemStatus['worker']> => ({
   workerId: 'w1',
   connected: true,
@@ -62,7 +61,6 @@ const status = (overrides: Partial<SystemStatus>): SystemStatus => ({
   indexers: [],
   clients: [],
   jobCounts: [],
-  jellyfin: notSetUp,
   release: { version: '0.1.0', check: { state: 'notYet' } },
   ...overrides,
 });

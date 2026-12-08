@@ -226,13 +226,12 @@ describe('redirects', () => {
 
 describe('refused hosts', () => {
   test('the platform services are one constant', () => {
-    expect([...REFUSED_HOSTS].sort()).toEqual(['backend', 'gluetun', 'jellyfin', 'nzbget', 'qbittorrent', 'setup', 'web', 'worker']);
+    expect([...REFUSED_HOSTS].sort()).toEqual(['backend', 'gluetun', 'nzbget', 'qbittorrent', 'setup', 'web', 'worker']);
   });
 
   test.each([
     'http://nzbget:6789/jsonrpc',
     'http://NZBGET/x',
-    'http://jellyfin.:8096/x',
     'http://127.0.0.1/x',
     'http://127.8.9.10:4120/getnzb/a.nzb',
     'http://[::1]/x',

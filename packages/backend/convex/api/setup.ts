@@ -36,7 +36,6 @@ export const createAdmin = setupAction({
       username,
       ...(email ? { email } : {}),
       passwordHash: await hashPassword(password),
-      password,
       locale,
     });
   },

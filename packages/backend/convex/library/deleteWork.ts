@@ -5,10 +5,6 @@
 // pages, its blocklist and metadata rows included, and its stored images through
 // `images.remove`. A torrent still seeding keeps its Grab and Download rows
 // until the Download is removed, which tolerates the missing Work.
-// With `deleteFiles`, the library files go first, by a `deleteLibraryFiles`
-// job that has Jellyfin forget the Work folder; it also removes the
-// Work's kept originals (its folder's originals/ twin) and the
-// folders the deletion emptied.
 //
 // No row is left behind: every search attempt a Unit's events name
 // goes, not only its last one, and the jobs and workflow records of what is
@@ -429,17 +425,12 @@ async function deleteUnit(ctx: MutationCtx, unit: Doc<'units'>, left: Leftovers,
   for (const table of ['issues', 'unitMetadata', 'unitMappings', 'externalIds'] as const) await deleteAll(ctx, await byUnit(table), budget);
 
   if (!(await deleteEventsAndAttempts(ctx, unitId, budget))) return false;
-  const playReports = () =>
-    ctx.db
-      .query('playbackReports')
-      .withIndex('by_unit_started', (q) => q.eq('unitId', unitId))
-      .take(PAGE_OF_ROWS);
   const watchStates = () =>
     ctx.db
       .query('watchStates')
       .withIndex('by_unit', (q) => q.eq('unitId', unitId))
       .take(PAGE_OF_ROWS);
-  if (!(await deleteInPages(ctx, playReports, budget)) || !(await deleteInPages(ctx, watchStates, budget))) return false;
+  if (!(await deleteInPages(ctx, watchStates, budget))) return false;
   await ctx.db.delete(unitId);
   budget.charge(1);
   return true;

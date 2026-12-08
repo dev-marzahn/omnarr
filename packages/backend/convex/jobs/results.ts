@@ -18,11 +18,10 @@ import { components, internal } from '../_generated/api';
 import type { Doc, Id } from '../_generated/dataModel';
 import type { MutationCtx } from '../_generated/server';
 import { recordProviderTest } from '../downloadClients/store';
-import { applySetupResult } from '../jellyfin/setup';
 import { recomputeUnits } from '../lib/derivedState';
 import { appendEvent } from '../lib/events';
 import { workerError } from '../lib/functions';
-import { raiseIssue, resolveSystemIssue } from '../lib/issues';
+import { raiseIssue } from '../lib/issues';
 import { transition, unitsOfGrab } from '../lib/stateMachine';
 import { checked, enqueueFileCheck } from '../library/missingFiles';
 import { moved, renamed } from '../library/naming';
@@ -256,12 +255,6 @@ export async function imported(ctx: MutationCtx, job: Doc<'jobs'>, result: Resul
 
 const pad = (n: number | undefined) => (n === undefined ? '??' : String(n).padStart(2, '0'));
 
-/**
- * A maintenance job's effect on its subject: a removed download is
- * `removed`; a provider test writes its outcome; a successful setup
- * goes into `jellyfinServer`, and a pushed password resolves
- * `jellyfinPasswordNotPushed`.
- */
 export async function maintenance(ctx: MutationCtx, job: Doc<'jobs'>, result: ResultOf<'maintenance'>): Promise<void> {
   if (result.action === 'testUsenetServer') return await recordProviderTest(ctx, job._id, result.outcome);
   if (job.payload?.class !== 'maintenance' || job.payload.action !== result.action) return;
@@ -273,15 +266,8 @@ export async function maintenance(ctx: MutationCtx, job: Doc<'jobs'>, result: Re
         await transition(ctx, 'download', download._id, 'removed', { kind: 'stageFinished', message: 'Removed from the download client.' });
       return;
     }
-    case 'pushJellyfinPassword':
-      await resolveSystemIssue(ctx, 'jellyfinPasswordNotPushed');
-      return;
-    // The bundle is the job's artifact: System links the newest one, and the artifact TTL deletes it after 14 days.
     case 'buildSupportBundle':
       if (result.action === 'buildSupportBundle') await ctx.db.patch(job._id, { artifactStorageId: result.storageId });
-      return;
-    case 'setupJellyfin':
-      if (result.action === 'setupJellyfin') await applySetupResult(ctx, result);
       return;
     case 'renameLibraryFile':
       if (result.action === 'renameLibraryFile') await renamed(ctx, job, result);

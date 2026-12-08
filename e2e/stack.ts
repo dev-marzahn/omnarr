@@ -57,9 +57,6 @@ export const E2E_LIMITS = {
   leaseMs: 15_000,
   heartbeatMs: 5_000,
   handshakeRetryMs: 2_000,
-  // Above a first start of Jellyfin 12.4, which up() and startJellyfin() wait out before any setup step runs.
-  jellyfinReachableMs: 20_000,
-  playbackPollMs: 2_000,
   backoffBaseMs: 1_000,
 } as const satisfies Partial<Record<TestLimitKey, number>>;
 export type E2ELimits = Partial<Record<TestLimitKey, number>>;
@@ -135,8 +132,8 @@ function ensureProjectDir(): string {
 }
 
 /** The host ports this stack publishes, on 127.0.0.1; free ones, picked by up(). */
-export const ports = { web: 0, convex: 0, convexSite: 0, jellyfin: 0, stream: 0 };
-const freePort = () =>
+export const ports = { web: 0, convex: 0, convexSite: 0, stream: 0 };
+export const freePort = () =>
   new Promise<number>((resolve, reject) => {
     const server = createServer();
     server.once('error', reject);
@@ -155,7 +152,7 @@ let dotEnv: Record<string, string> = {};
 export type ProjectImages = { backend: string; worker: string; web: string };
 type ShippedRelease = { dir: string; images: ProjectImages };
 const THIS_BUILD: ShippedRelease = { dir: root, images: { backend: BACKEND_IMAGE, worker: WORKER_IMAGE, web: WEB_IMAGE } };
-let shipped: ShippedRelease & { servesStream?: boolean } = { ...THIS_BUILD };
+let shipped: ShippedRelease & { servesStream?: boolean; servesLegacy?: boolean } = { ...THIS_BUILD };
 
 /**
  * stackUpgrade: the next compose calls run a release's files and images, as a user who
@@ -170,6 +167,7 @@ const composeServices = (dir: string): string[] =>
     .trim()
     .split('\n');
 const shipsStream = (): boolean => (shipped.servesStream ??= composeServices(shipped.dir).includes('stream'));
+const shipsLegacy = (): boolean => (shipped.servesLegacy ??= composeServices(shipped.dir).includes('jellyfin'));
 
 const composeEnv = (extra: Record<string, string> = {}): NodeJS.ProcessEnv => ({
   ...process.env,
@@ -185,7 +183,6 @@ const composeEnv = (extra: Record<string, string> = {}): NodeJS.ProcessEnv => ({
   OMNARR_WEB_PORT: String(ports.web),
   OMNARR_CONVEX_PORT: String(ports.convex),
   OMNARR_CONVEX_SITE_PORT: String(ports.convexSite),
-  OMNARR_JELLYFIN_PORT: String(ports.jellyfin),
   OMNARR_STREAM_PORT: String(ports.stream),
   OMNARR_DATA_DIR: 'e2e-data',
   OMNARR_SETUP_PASSWORD: secrets.setupPassword,
@@ -208,7 +205,11 @@ export type StackLayout = 'direct' | 'wireguard' | 'vpn';
 type DeployShape = { layout: StackLayout; deployFolder?: string };
 let deploy: DeployShape = { layout: 'direct' };
 
-const testOverrides = (): string[] => [join(here, 'compose.test.yml'), ...(shipsStream() ? [join(here, 'compose.stream.test.yml')] : [])];
+const testOverrides = (): string[] => [
+  join(here, 'compose.test.yml'),
+  ...(shipsStream() ? [join(here, 'compose.stream.test.yml')] : []),
+  ...(shipsLegacy() ? [join(here, 'compose.legacy.test.yml')] : []),
+];
 
 const LAYOUT_FILES: Record<StackLayout, () => string[]> = {
   direct: () => [join(shipped.dir, 'compose.yml'), ...testOverrides()],
@@ -411,10 +412,8 @@ export type Deployment = {
   /** With the admin key, for `rows()` and the test variables. */
   env: NodeJS.ProcessEnv;
   admin: AdminClient;
-  jellyfinUrl: string;
 };
 
-/** The platform admin first run creates, whose password the Jellyfin admin shares. */
 export const ADMIN = { username: 'admin', password: secrets.adminPassword };
 
 /**
@@ -642,7 +641,7 @@ async function bringUp(options: UpOptions): Promise<Deployment> {
   // A key tests may not lower, or a value above its default, fails here rather than in the worker's log.
   limitsFrom(testLimits);
   dotEnv = { ...options.env };
-  for (const key of ['web', 'convex', 'convexSite', 'jellyfin', 'stream'] as const) ports[key] = await freePort();
+  for (const key of ['web', 'convex', 'convexSite', 'stream'] as const) ports[key] = await freePort();
   const built = buildImages();
   if (built > 0) process.stderr.write(`STACK: images ${built.toFixed(1)} s\n`);
   timed('media', generateMedia);
@@ -652,25 +651,20 @@ async function bringUp(options: UpOptions): Promise<Deployment> {
   const url = `http://127.0.0.1:${ports.convex}`;
   const siteUrl = `http://127.0.0.1:${ports.convexSite}`;
   const webUrl = `http://127.0.0.1:${ports.web}`;
-  const jellyfinUrl = `http://127.0.0.1:${ports.jellyfin}`;
   // The admin key, derived inside the backend container, for `rows()` and the test variables only.
   const adminKey = compose(['exec', '-T', 'backend', './generate_admin_key.sh']).trim().split('\n').at(-1)!;
   const env = { ...process.env, CONVEX_SELF_HOSTED_URL: url, CONVEX_SELF_HOSTED_ADMIN_KEY: adminKey, CONVEX_DEPLOYMENT: '', CONVEX_DEPLOY_KEY: '' };
   lastEnv = env;
   readGeneratedSecrets();
 
-  // The test variables: the fakes, offline Jellyfin libraries and the lowered timers. No managed name,
-  // so the pre-push hook leaves them on every backend start.
   timed('test variables', () => setTestVariables(env));
   const admin = adminClient(url, siteUrl, webUrl);
-  const d: Deployment = { url, siteUrl, webUrl, env, admin, jellyfinUrl };
+  const d: Deployment = { url, siteUrl, webUrl, env, admin };
   if (options.firstRun === false) return d;
 
   // First run through the public functions, as the first-run page calls them.
   const firstRun = Date.now();
   options.beforeAdmin?.();
-  // It started with the stack; setup's reachable step allows only E2E_LIMITS' jellyfinReachableMs.
-  if (!options.beforeAdmin) await timed('Jellyfin answering', () => jellyfinAnswers(jellyfinUrl));
   await createAdmin(d);
   const { library: seriesLibrary } = await admin.query(makeFunctionReference<'query'>('api/library:list'), { kind: 'series' });
   const { devices } = await admin.query(makeFunctionReference<'query'>('api/playback:get'), { libraryId: seriesLibrary.libraryId });
@@ -715,8 +709,7 @@ function setTestVariables(env: NodeJS.ProcessEnv): void {
     TMDB_API_URL: 'http://tmdb:8000',
     // The fake serves the image CDN's /t/p/ paths too.
     TMDB_IMAGE_URL: 'http://tmdb:8000',
-    // Libraries without metadata or image fetchers, so Jellyfin needs no internet.
-    JELLYFIN_OFFLINE_LIBRARIES: '1',
+    ...(shipsLegacy() ? { JELLYFIN_OFFLINE_LIBRARIES: '1' } : {}),
     // Nyaa is the fake, never nyaa.si.
     NYAA_URL: 'http://nyaa:4140',
     // Sonarr's scene mappings are the fake, never services.sonarr.tv.
@@ -746,48 +739,19 @@ export async function createAdmin(d: Deployment, setupPassword = secrets.setupPa
   await d.admin.signIn(ADMIN.password);
 }
 
-/** Waits until Jellyfin answers `GET /System/Info/Public`: a first start of 12.4 (an empty /config) runs its migrations first. */
-export const jellyfinAnswers = (jellyfinUrl: string) =>
-  waitFor('Jellyfin to answer', async () => ((await fetch(`${jellyfinUrl}/System/Info/Public`)).ok ? true : undefined), 180_000, 500);
-
-type JellyfinStatus = { state: string; steps: { step: string; state: string; reason?: string }[]; version?: string };
-
-/** `api.jellyfin.status`, by name: the backend's generated API isn't a dependency of this package. */
-export const jellyfinStatus = (d: Deployment): Promise<JellyfinStatus> => d.admin.query(makeFunctionReference<'query'>('api/jellyfin:status'), {});
-
-/**
- * Starts the worker, which runs the Jellyfin setup the admin's creation enqueued, and waits until
- * Jellyfin is ready.
- */
-export async function setUpJellyfinThroughProduct(d: Deployment): Promise<JellyfinStatus> {
+export async function connectWorker(d: Deployment): Promise<void> {
   startWorker('worker');
-  return await waitFor(
-    'Jellyfin to be set up',
+  await waitFor(
+    'the worker to connect',
     async () => {
-      const status = await jellyfinStatus(d);
-      return status.state === 'ready' ? status : undefined;
+      const status = (await d.admin.query(makeFunctionReference<'query'>('api/system:status'), {})) as {
+        worker?: { connected: boolean; accepted: boolean };
+      };
+      return status.worker?.connected && status.worker.accepted ? status : undefined;
     },
-    300_000,
+    120_000,
     500,
   );
-}
-
-/** Stops and starts Jellyfin: the setup outage. */
-export const stopJellyfin = () => compose(['stop', 'jellyfin']);
-/** Resolves once Jellyfin answers, as its reachable step allows only E2E_LIMITS' jellyfinReachableMs. */
-export async function startJellyfin(d: Deployment): Promise<void> {
-  compose(['start', 'jellyfin']);
-  await jellyfinAnswers(d.jellyfinUrl);
-}
-
-/** Signs in to Jellyfin as the admin, as a user's device does; the HTTP status says whether the password works. */
-export async function jellyfinSignIn(d: Deployment, password: string): Promise<number> {
-  const response = await fetch(`${d.jellyfinUrl}/Users/AuthenticateByName`, {
-    method: 'POST',
-    headers: { 'content-type': 'application/json', authorization: 'MediaBrowser Client="omnarr-e2e", Device="e2e", DeviceId="omnarr-e2e", Version="1"' },
-    body: JSON.stringify({ Username: ADMIN.username, Pw: password }),
-  });
-  return response.status;
 }
 
 /** Starts (or restarts) a worker profile: `worker`, or `worker-old` for the old-worker tests. */
@@ -850,12 +814,7 @@ export const logs = (service: string) => compose(['logs', '--no-color', service]
 /** The same, each line with Docker's timestamp: the e2e measures job times from the worker's log. */
 export const timestampedLogs = (service: string) => compose(['logs', '--no-color', '--timestamps', service], ['test', 'worker', 'worker-old']);
 
-/**
- * The planted secrets, which no output may hold: the indexer key, the NNTP password,
- * this run's worker token, admin password and instance secret, Jellyfin's API key and the control
- * secrets setup-clients generated. The last two are read from the stack, and left out when it can't be.
- */
-export function plantedSecrets(env: NodeJS.ProcessEnv | undefined = lastEnv, readTimeoutMs?: number): string[] {
+export function plantedSecrets(): string[] {
   const tryRead = (read: () => string[]): string[] => {
     try {
       return read();
@@ -869,16 +828,18 @@ export function plantedSecrets(env: NodeJS.ProcessEnv | undefined = lastEnv, rea
       .map((line) => line.trim())
       .filter((line) => line.length >= 8),
   );
-  const jellyfinKey = env
-    ? tryRead(() => rows<{ apiKey?: string }>(env, 'jellyfinServer', undefined, readTimeoutMs).flatMap((row) => (row.apiKey ? [row.apiKey] : [])))
-    : [];
+  const env = lastEnv;
+  const jellyfinKey =
+    env && shipsLegacy()
+      ? tryRead(() => rows<{ apiKey?: string }>(env, 'jellyfinServer', undefined, DUMP_READ_TIMEOUT_MS).flatMap((row) => (row.apiKey ? [row.apiKey] : [])))
+      : [];
   const generated = [secrets.workerToken, secrets.instanceSecret].filter(Boolean);
   return [NEWZNAB_KEY, NNTP_PASS, NNTP_BACKUP_PASS, secrets.adminPassword, secrets.setupPassword, ...generated, ...jellyfinKey, ...controlSecrets];
 }
 
 /** What the failure dump scrubs: the planted secrets, and the values only the e2e itself holds. */
 const dumpSecrets = (env: NodeJS.ProcessEnv | undefined): string[] => [
-  ...plantedSecrets(env, DUMP_READ_TIMEOUT_MS),
+  ...plantedSecrets(),
   ...(secrets.betterAuthSecret ? [secrets.betterAuthSecret] : []),
   'test-tmdb-key',
   ...(env?.CONVEX_SELF_HOSTED_ADMIN_KEY ? [env.CONVEX_SELF_HOSTED_ADMIN_KEY] : []),
@@ -966,7 +927,18 @@ export async function down(): Promise<void> {
   const started = Date.now();
   spawnSync(
     'docker',
-    ['compose', '-p', PROJECT, ...composeFiles(), ...['test', 'worker', 'worker-old'].flatMap((p) => ['--profile', p]), 'down', '-v', '--timeout', '1'],
+    [
+      'compose',
+      '-p',
+      PROJECT,
+      ...composeFiles(),
+      ...['test', 'worker', 'worker-old'].flatMap((p) => ['--profile', p]),
+      'down',
+      '-v',
+      '--remove-orphans',
+      '--timeout',
+      '1',
+    ],
     {
       env: composeEnv(),
       stdio: 'ignore',

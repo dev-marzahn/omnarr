@@ -1,11 +1,4 @@
-// The pipeline on the real stack: backend image,
-// worker image, NZBGet downloading from the NNTP fake, and Jellyfin 12.4,
-// which the product sets up.
-//
 //   - an old worker is refused, keeps retrying, and no job moves;
-//   - Harbour Lights S01E01 is searched through the real search path,
-//     downloaded, imported, prepared to an MP4 with two sidecar subtitles
-//     at its TRaSH path, and visible in Jellyfin;
 //   - S01E02's best release is damaged: it fails repair, is blocklisted,
 //     and the next-best release is grabbed in a new run, with no Issue;
 //   - a second indexer answers with its API limit: the search still
@@ -34,6 +27,7 @@ import { afterAll, beforeAll, describe, expect, test } from 'vite-plus/test';
 import { GENERATED_MEDIA } from './fakes/usenet/catalogue.ts';
 import {
   after,
+  connectWorker,
   dataFiles,
   dataFolders,
   down,
@@ -51,7 +45,6 @@ import {
   rows,
   runInternal,
   sceneMappingRequests,
-  setUpJellyfinThroughProduct,
   startWorker,
   stopWorker,
   supervise,
@@ -185,13 +178,12 @@ describe('the pipeline on the real stack', () => {
     stopWorker('worker-old');
   });
 
-  test('a matching worker connects: the mismatch banner goes, and it sets Jellyfin 12.4 up through the product', async () => {
-    const jellyfin = await setUpJellyfinThroughProduct(d);
-    expect(jellyfin.version).toBe('12.4.0');
+  test('a matching worker connects and the mismatch banner goes', async () => {
+    await connectWorker(d);
     await waitFor('the banner to clear', async () => ((await status()).banner === undefined && (await status()).worker?.connected ? true : undefined));
   });
 
-  test('S01E01 is downloaded, imported, prepared to an MP4 with two sidecars at its TRaSH path, and ready in Jellyfin', async (ctx) => {
+  test('S01E01 is downloaded, imported, prepared to an MP4 with two sidecars at its TRaSH path, and ready', async (ctx) => {
     after(ctx, 'setup:', 'a matching worker connects');
     const e1 = await waitFor(
       'S01E01 to be ready',
@@ -466,7 +458,6 @@ describe('the pipeline on the real stack', () => {
     const { runs } = await query('api/units:timeline', { unitId: e3.unitId });
     expect(runs[0]).toMatchObject({ pickedBy: 'user', state: 'done', search: { trigger: 'interactive' } });
     expect(runs[0].stages.map((stage: { message: string }) => stage.message)).toContain('Imported as S01E03, as you chose.');
-    // Jellyfin reads the file as S01E03 (the check at publish): no Issue.
     expect(rows<{ unitId?: string; state: string }>(d.env, 'issues').filter((issue) => issue.unitId === e3.unitId && issue.state === 'open')).toEqual([]);
     // The slowest passing run: 18 s.
   }, 240_000);
@@ -624,11 +615,8 @@ describe('the pipeline on the real stack', () => {
       .split('\n')
       .map((line) => line.trim())
       .filter((line) => line.length >= 8);
-    const jellyfinKey = rows<{ apiKey?: string }>(d.env, 'jellyfinServer')[0]?.apiKey;
-    expect(jellyfinKey).toBeDefined();
-    // The one list, which the failure dump scrubs too (stack.ts).
-    const planted = plantedSecrets(d.env);
-    expect(planted).toEqual(expect.arrayContaining([jellyfinKey!, ...controlSecrets]));
+    const planted = plantedSecrets();
+    expect(planted).toEqual(expect.arrayContaining(controlSecrets));
     expect(controlSecrets.length).toBeGreaterThanOrEqual(2);
 
     const places: [string, string][] = [

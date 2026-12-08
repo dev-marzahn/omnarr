@@ -7,7 +7,7 @@ import { StreamClaims } from '@omnarr/contracts/stream';
 import { makeFunctionReference } from 'convex/server';
 import type { Browser, Page, Response } from 'playwright';
 
-import { ADMIN, NEWZNAB_KEY, ports, setUpJellyfinThroughProduct, waitFor, type Deployment } from './stack.ts';
+import { ADMIN, connectWorker, NEWZNAB_KEY, ports, waitFor, type Deployment } from './stack.ts';
 
 type Args = Record<string, unknown>;
 type SeriesLibrary = { library: { libraryId: string; defaultReleaseProfileId: string } };
@@ -49,7 +49,7 @@ export const unitsOf = async (d: Deployment, workId: string): Promise<DetailUnit
   (await adminCalls(d).query<{ units: DetailUnit[] }>('api/library:detail', { workId })).units;
 
 export async function publishFirstEpisode(d: Deployment): Promise<Published> {
-  await setUpJellyfinThroughProduct(d);
+  await connectWorker(d);
   await adminCalls(d).action('api/indexers:create', { name: 'Newznab Main', url: 'http://newznab:4120/api', apiKey: NEWZNAB_KEY, priority: 10 });
   const workId = await subscribeToSeasonOne(d, HARBOUR_LIGHTS);
   const unit = await waitFor(

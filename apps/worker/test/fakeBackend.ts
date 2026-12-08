@@ -2,14 +2,12 @@
 // runtime can be tested without a Convex backend.
 import {
   type ActiveDownload,
-  type ActivePlay,
   type ClientItemRef,
   type ClientStatusReport,
   type DesiredClientConfig,
   type ConnectResponse,
   type DownloadProgressRequest,
   type DownloadReport,
-  type JellyfinConnection,
   type JobClass,
   type JobPayload,
   type LeasedJob,
@@ -197,37 +195,6 @@ export class FakeBackend implements WorkerBackend {
   public async orphans(args: { items: ClientItemRef[] }) {
     this.record('orphans', args);
     this.orphanReports.push(args.items);
-  }
-
-  /** `jellyfin.setup.connection`: its subscribers, and whether the first value is held back. */
-  public jellyfinConnectionHeld = false;
-  public jellyfinConnection: JellyfinConnection | null = null;
-  private jellyfinListeners = new Set<(value: JellyfinConnection | null) => void>();
-  public get jellyfinWatchers(): number {
-    return this.jellyfinListeners.size;
-  }
-
-  public watchJellyfinConnection(sessionId: unknown, onValue: (value: JellyfinConnection | null) => void) {
-    this.record('watchJellyfinConnection', { sessionId });
-    this.jellyfinListeners.add(onValue);
-    if (!this.jellyfinConnectionHeld) queueMicrotask(() => onValue(this.jellyfinConnection));
-    return () => void this.jellyfinListeners.delete(onValue);
-  }
-
-  /** The backend's connection changed: every subscriber gets it. */
-  public pushJellyfinConnection(value: JellyfinConnection | null) {
-    this.jellyfinConnection = value;
-    for (const listener of this.jellyfinListeners) listener(value);
-  }
-
-  /** Every `jellyfin.playback.report` received, and the code to refuse the next ones with. */
-  public playReports: { sessionId: unknown; plays: ActivePlay[] }[] = [];
-  public reportPlaysError: string | undefined;
-
-  public async reportPlays(sessionId: unknown, plays: ActivePlay[]) {
-    this.record('reportPlays', { sessionId, plays });
-    if (this.reportPlaysError) throw new ConvexError({ code: this.reportPlaysError });
-    this.playReports.push({ sessionId, plays });
   }
 
   /** `imports.resolveFiles`: the test's answer per file (relPath → Unit IDs); a file it doesn't name resolves to nothing. */

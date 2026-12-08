@@ -15,7 +15,6 @@ import {
   OFFER_TTL_MS,
   SearchInteractiveRequest,
   SearchInteractiveResponse,
-  PlayRow,
   PrepareAllResponse,
   PreparationPlan,
   SearchNowRequest,
@@ -29,7 +28,6 @@ import {
   type TimelineSearchIndexer,
   type TimelineStage,
 } from '@omnarr/contracts';
-import { z } from 'zod';
 
 import { internal } from '../_generated/api';
 import type { Doc, Id } from '../_generated/dataModel';
@@ -432,26 +430,5 @@ export const searchNow = adminMutation({
       attempts: manual.attemptIds.length + upgrade.attemptIds.length,
       skippedAlreadySearching: manual.alreadySearching.length + upgrade.alreadySearching.length,
     };
-  },
-});
-
-/** The item page's "Plays": the Unit's last 10 plays, newest first. */
-export const plays = adminQuery({
-  args: TimelineRequest.shape,
-  returns: z.array(PlayRow),
-  handler: async (ctx, { unitId }) => {
-    const rows = await ctx.db
-      .query('playbackReports')
-      .withIndex('by_unit_started', (q) => q.eq('unitId', unitId))
-      .order('desc')
-      .take(10);
-    return rows.map((row) => ({
-      deviceName: row.deviceName,
-      client: row.client,
-      method: row.method,
-      reasons: row.reasons,
-      startedAt: row.startedAt,
-      ...(row.endedAt !== undefined ? { endedAt: row.endedAt } : {}),
-    }));
   },
 });

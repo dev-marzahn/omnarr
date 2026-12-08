@@ -13,7 +13,7 @@ import { makeFunctionReference } from 'convex/server';
 import { afterAll, beforeAll, describe, expect, test } from 'vite-plus/test';
 
 import { starTorrents, type SitesRequest } from './fakes/sites/server.ts';
-import { down, qbittorrentApi, rows, setUpJellyfinThroughProduct, sitesFake, up, waitFor, type Deployment } from './stack.ts';
+import { connectWorker, down, qbittorrentApi, rows, sitesFake, up, waitFor, type Deployment } from './stack.ts';
 
 // oxlint-disable-next-line typescript/no-explicit-any
 type Any = any;
@@ -40,7 +40,7 @@ const HASH = starTorrents()[0]!.torrent.infoHash;
 
 beforeAll(async () => {
   d = await up({ torrents: { seedGoal: { seedTimeMs: MINUTE } }, limits: { definitionMinIntervalMs: PACING_MS } });
-  await setUpJellyfinThroughProduct(d);
+  await connectWorker(d);
 }, 900_000);
 afterAll(() => {
   if (process.env.E2E_KEEP !== '1') return down();

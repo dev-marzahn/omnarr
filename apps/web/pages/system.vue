@@ -1,28 +1,20 @@
 <!--
   The System page: omnarr's running version (with room for a release-check
-  note), the worker and Jellyfin, the download clients and the VPN as one
-  line each, free space per filesystem with the storage warnings and the
-  library's size (system.librarySize, measured on open), indexer
-  health and the job queue, from system.status. "Support bundle" in the
-  header bar with the latest bundle's download and line, and the Jellyfin
-  card's fix from the open Jellyfin Issues.
+  note), the worker, the download clients and the VPN as one line each,
+  free space per filesystem with the storage warnings and the library's
+  size (system.librarySize, measured on open), indexer health and the job
+  queue, from system.status. "Support bundle" in the header bar with the
+  latest bundle's download and line.
 -->
 <script setup lang="ts">
 import { api } from '@omnarr/backend/api';
-import type { Id } from '@omnarr/backend/dataModel';
 import type { LibrarySize } from '@omnarr/contracts';
 
 import { VPN_KINDS } from '~/lib/downloads';
 import { HEALTH_LABEL } from '~/lib/indexers';
-import { actErrorMessage } from '~/lib/issues';
-import { jellyfinCardActions } from '~/lib/jellyfin';
 import {
   clientStatus,
-  jellyfinLibrariesLine,
-  jellyfinStateLabel,
-  jellyfinVersionLine,
   librarySizeView,
-  setupStepRows,
   storageGroups,
   storageNotes,
   storageWarnings,
@@ -48,31 +40,7 @@ const vpn = computed(() => {
   if (!runtime || runtime.state === 'off') return undefined;
   return { ...vpnLine(runtime), provider: VPN_KINDS.find((kind) => kind.value === vpnKind.value)?.label };
 });
-const jellyfin = computed(() => data.value?.jellyfin);
-const jellyfinColor = computed(() =>
-  jellyfin.value?.state === 'ready' ? ('success' as const) : jellyfin.value?.state === 'blocked' ? ('error' as const) : ('neutral' as const),
-);
-const jellyfinAddress = useJellyfinAddress();
-const rerunOpen = ref(false);
-
-// The Jellyfin card's fixes follow the open Jellyfin Issues.
-const { data: issues } = useQuery(api.api.issues.list, {});
-const jellyfinFixes = computed(() => (issues.value ? jellyfinCardActions(issues.value) : []));
-const act = useMutation(api.api.issues.act);
 const toast = useToast();
-const retrying = ref(false);
-async function onJellyfinFix(fix: ReturnType<typeof jellyfinCardActions>[number]) {
-  if (fix.action === 'rerunJellyfinSetup') return (rerunOpen.value = true);
-  retrying.value = true;
-  try {
-    for (const issueId of fix.issueIds) await act({ issueId: issueId as Id<'issues'>, action: 'retryNow' });
-    toast.add({ title: 'Publishing again', color: 'success', icon: 'i-lucide-rotate-cw' });
-  } catch (error) {
-    toast.add({ title: "Retry now didn't run", description: actErrorMessage(error), color: 'error', icon: 'i-lucide-triangle-alert' });
-  } finally {
-    retrying.value = false;
-  }
-}
 
 // "Support bundle" in the header bar: queue a build, then download the newest one.
 const buildBundle = useMutation(api.api.system.buildSupportBundle);
@@ -182,107 +150,54 @@ const card = { header: 'py-3 sm:py-3', body: 'p-0 sm:p-0' };
             </p>
           </div>
 
-          <div class="grid gap-4 sm:gap-6 lg:grid-cols-2">
-            <UCard :ui="{ header: card.header }">
-              <template #header>
-                <div class="flex items-center gap-2">
-                  <h2 class="text-sm font-semibold text-highlighted">Worker</h2>
-                  <UBadge size="sm" :color="workerState.color" variant="subtle" :label="workerState.label" />
-                </div>
-              </template>
-              <p v-if="!worker" class="text-sm text-muted">
-                No worker has connected yet. Check that the worker container is running: <code>docker compose ps worker</code>.
-              </p>
-              <dl v-else class="grid grid-cols-[8.5rem_minmax(0,1fr)] gap-y-1.5 text-sm">
-                <dt class="text-muted">Status</dt>
-                <dd>{{ workerLine(worker) }}</dd>
-                <dt class="text-muted">Last heartbeat</dt>
-                <dd class="tabular-nums">{{ time.format(worker.lastSeenAt) }}</dd>
-                <dt class="text-muted">Protocol</dt>
-                <dd>
-                  v{{ worker.protocolVersion }}
-                  <span v-if="worker.protocolVersion === worker.expectedVersion" class="text-muted">· matches</span>
-                  <span v-else class="text-error"
-                    >· this release needs v{{ worker.expectedVersion }}; the worker claims no jobs and tries again every 60 s</span
-                  >
-                </dd>
-                <dt class="text-muted">Worker ID</dt>
-                <dd class="truncate">{{ worker.workerId }}</dd>
-                <dt class="text-muted">ffmpeg</dt>
-                <dd class="min-w-0">
-                  {{ worker.ffmpegVersion }}
-                  <UCollapsible v-if="worker.encoders.length" class="mt-1">
-                    <UButton
-                      size="xs"
-                      color="neutral"
-                      variant="link"
-                      class="px-0"
-                      trailing-icon="i-lucide-chevron-down"
-                      :label="`Encoders (${worker.encoders.length})`"
-                    />
-                    <template #content>
-                      <ul class="mt-1 space-y-0.5 text-xs">
-                        <li v-for="group in encoders" :key="group.codec">
-                          <span class="inline-block w-12 text-muted">{{ group.codec }}</span>
-                          software {{ group.software.join(', ') || 'none' }} · hardware {{ group.hardware.join(', ') || 'none' }}
-                        </li>
-                      </ul>
-                      <p class="mt-1 text-xs text-dimmed break-words">{{ worker.encoders.join(', ') }}</p>
-                    </template>
-                  </UCollapsible>
-                </dd>
-              </dl>
-            </UCard>
-
-            <UCard v-if="jellyfin" :ui="{ header: card.header }">
-              <template #header>
-                <div class="flex items-center gap-2">
-                  <h2 class="text-sm font-semibold text-highlighted">Jellyfin</h2>
-                  <UBadge size="sm" :color="jellyfinColor" variant="subtle" :label="jellyfinStateLabel(jellyfin.state)" />
-                  <!-- The open Jellyfin Issues decide the button; none open, none shown. -->
-                  <span class="flex-1" />
+          <UCard :ui="{ header: card.header }">
+            <template #header>
+              <div class="flex items-center gap-2">
+                <h2 class="text-sm font-semibold text-highlighted">Worker</h2>
+                <UBadge size="sm" :color="workerState.color" variant="subtle" :label="workerState.label" />
+              </div>
+            </template>
+            <p v-if="!worker" class="text-sm text-muted">
+              No worker has connected yet. Check that the worker container is running: <code>docker compose ps worker</code>.
+            </p>
+            <dl v-else class="grid grid-cols-[8.5rem_minmax(0,1fr)] gap-y-1.5 text-sm">
+              <dt class="text-muted">Status</dt>
+              <dd>{{ workerLine(worker) }}</dd>
+              <dt class="text-muted">Last heartbeat</dt>
+              <dd class="tabular-nums">{{ time.format(worker.lastSeenAt) }}</dd>
+              <dt class="text-muted">Protocol</dt>
+              <dd>
+                v{{ worker.protocolVersion }}
+                <span v-if="worker.protocolVersion === worker.expectedVersion" class="text-muted">· matches</span>
+                <span v-else class="text-error">· this release needs v{{ worker.expectedVersion }}; the worker claims no jobs and tries again every 60 s</span>
+              </dd>
+              <dt class="text-muted">Worker ID</dt>
+              <dd class="truncate">{{ worker.workerId }}</dd>
+              <dt class="text-muted">ffmpeg</dt>
+              <dd class="min-w-0">
+                {{ worker.ffmpegVersion }}
+                <UCollapsible v-if="worker.encoders.length" class="mt-1">
                   <UButton
-                    v-for="fix in jellyfinFixes"
-                    :key="fix.action"
-                    size="sm"
+                    size="xs"
                     color="neutral"
-                    variant="outline"
-                    :icon="fix.action === 'retryNow' ? 'i-lucide-rotate-cw' : 'i-lucide-settings'"
-                    :label="fix.label"
-                    :loading="retrying && fix.action === 'retryNow'"
-                    @click="onJellyfinFix(fix)"
+                    variant="link"
+                    class="px-0"
+                    trailing-icon="i-lucide-chevron-down"
+                    :label="`Encoders (${worker.encoders.length})`"
                   />
-                </div>
-              </template>
-              <dl class="grid grid-cols-[8.5rem_minmax(0,1fr)] gap-y-1.5 text-sm">
-                <template v-if="jellyfinVersionLine(jellyfin)">
-                  <dt class="text-muted">Version</dt>
-                  <dd :class="jellyfin.pinned ? '' : 'text-warning'">{{ jellyfinVersionLine(jellyfin) }}</dd>
-                </template>
-                <dt class="text-muted">Libraries</dt>
-                <dd>{{ jellyfinLibrariesLine(jellyfin) }}</dd>
-                <template v-if="jellyfin.lastSetupAt">
-                  <dt class="text-muted">Last setup</dt>
-                  <dd class="tabular-nums">{{ time.format(jellyfin.lastSetupAt) }}</dd>
-                </template>
-                <dt class="text-muted">Address</dt>
-                <dd class="truncate">
-                  <code>{{ jellyfinAddress }}</code>
-                </dd>
-              </dl>
-              <ul v-if="jellyfin.state !== 'ready' && jellyfin.steps.length" class="mt-3 text-sm space-y-0.5">
-                <li v-for="row in setupStepRows(jellyfin.steps)" :key="row.label">
-                  <UIcon
-                    :name="row.state === 'done' ? 'i-lucide-check' : row.state === 'failed' ? 'i-lucide-x' : 'i-lucide-circle-dashed'"
-                    :class="row.state === 'failed' ? 'text-error' : 'text-muted'"
-                  />
-                  {{ row.label }}
-                  <span v-if="row.reason" class="text-error">· {{ row.reason }}</span>
-                </li>
-              </ul>
-              <JellyfinRerunDialog v-model:open="rerunOpen" />
-            </UCard>
-          </div>
+                  <template #content>
+                    <ul class="mt-1 space-y-0.5 text-xs">
+                      <li v-for="group in encoders" :key="group.codec">
+                        <span class="inline-block w-12 text-muted">{{ group.codec }}</span>
+                        software {{ group.software.join(', ') || 'none' }} · hardware {{ group.hardware.join(', ') || 'none' }}
+                      </li>
+                    </ul>
+                    <p class="mt-1 text-xs text-dimmed break-words">{{ worker.encoders.join(', ') }}</p>
+                  </template>
+                </UCollapsible>
+              </dd>
+            </dl>
+          </UCard>
 
           <UCard :ui="card">
             <template #header>

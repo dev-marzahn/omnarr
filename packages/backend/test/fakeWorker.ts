@@ -10,7 +10,6 @@ import {
   type ClientStatus,
   type ClientStatusReport,
   type DownloadReport,
-  type FailureData,
   type ImportPayload,
   type JobClass,
   type JobResult,
@@ -162,12 +161,8 @@ export async function fakeWorker(t: Backend, workerId = 'w1') {
   /** Completes a leased job with this result, as the worker's `job.complete` does. */
   const complete = (job: LeasedJob, result: JobResult) =>
     t.mutation(api.jobs.queue.complete, { ...worker, jobId: job.jobId, leaseEpoch: job.leaseEpoch, result });
-  const fail = (
-    job: LeasedJob,
-    failureCode: Parameters<typeof t.mutation<typeof api.jobs.queue.fail>>[1]['failureCode'],
-    detail = 'Failed.',
-    data?: FailureData,
-  ) => t.mutation(api.jobs.queue.fail, { ...worker, jobId: job.jobId, leaseEpoch: job.leaseEpoch, failureCode, detail, ...(data ? { data } : {}) });
+  const fail = (job: LeasedJob, failureCode: Parameters<typeof t.mutation<typeof api.jobs.queue.fail>>[1]['failureCode'], detail = 'Failed.') =>
+    t.mutation(api.jobs.queue.fail, { ...worker, jobId: job.jobId, leaseEpoch: job.leaseEpoch, failureCode, detail });
   const report = (reports: DownloadReport) => t.mutation(api.jobs.downloads.report, { ...worker, sessionId, reports });
   /** `imports.resolveFiles` for a leased import. */
   const resolveFiles = (job: LeasedJob, files: { relPath: string; sizeBytes: number }[]) =>

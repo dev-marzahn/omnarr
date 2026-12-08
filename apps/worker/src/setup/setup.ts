@@ -14,8 +14,6 @@ export type Mounts = {
   nzbgetConfig: string;
   qbittorrentConfig: string;
   gluetunAuth: string;
-  jellyfinConfig: string;
-  jellyfinCache: string;
   data: string;
   vpn: string;
   backups: string;
@@ -29,8 +27,6 @@ export const MOUNTS: Mounts = {
   nzbgetConfig: '/nzbget-config',
   qbittorrentConfig: '/qbittorrent-config',
   gluetunAuth: '/gluetun-auth',
-  jellyfinConfig: '/jellyfin-config',
-  jellyfinCache: '/jellyfin-cache',
   data: '/data',
   vpn: '/vpn',
   backups: '/backups',
@@ -123,7 +119,7 @@ export function runSetup(env: NodeJS.ProcessEnv, { mounts = MOUNTS, chown = chow
 
     // 5. Owners, after step 4 so they cover what it wrote.
     step = 'owners';
-    for (const dir of [mounts.nzbgetConfig, mounts.qbittorrentConfig, mounts.jellyfinConfig, mounts.jellyfinCache, mounts.vpn]) {
+    for (const dir of [mounts.nzbgetConfig, mounts.qbittorrentConfig, mounts.vpn]) {
       path = dir;
       for (const entry of walk(dir)) chown(entry, uid, gid);
     }

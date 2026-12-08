@@ -7,7 +7,6 @@
 //   (default 8080);
 // - a client may use `network_mode: service:<name>`, never `host`.
 //
-// Jellyfin's port is published on purpose: users open Jellyfin to watch.
 // `${VAR:-default}` resolves to its default, and `!reset` clears a key.
 //
 // Layouts: every compose file in the repository is checked alone in the direct
@@ -149,9 +148,8 @@ export function publishedWebUiPorts(compose: unknown, file: string, layout: Layo
   return violations;
 }
 
-/** The shipped files' published container ports, by compose key; qBittorrent's peer port only in the direct layout. */
-const SHIPPED_PORTS: Record<string, number[]> = { backend: [3210, 3211], web: [3000], stream: [3212], jellyfin: [8096] };
-const SHIPPED_RULE = 'only backend:3210, backend:3211, web:3000, stream:3212, jellyfin:8096 and the peer port are published';
+const SHIPPED_PORTS: Record<string, number[]> = { backend: [3210, 3211], web: [3000], stream: [3212] };
+const SHIPPED_RULE = 'only backend:3210, backend:3211, web:3000, stream:3212 and the peer port are published';
 
 /**
  * The rules for the root `compose.yml` and `compose.vpn.yml`: only the ports
