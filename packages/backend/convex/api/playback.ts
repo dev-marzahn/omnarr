@@ -7,7 +7,7 @@ import {
   DEVICE_TABLE,
   DEVICE_TABLE_VERSION,
   type DeviceCard,
-  DeviceId,
+  PlatformId,
   PlaybackDraftRequest,
   PlaybackProfileDetail,
   PlaybackRequest,
@@ -22,7 +22,7 @@ import { adminMutation, adminQuery } from '../lib/functions';
 import { applyDraft, setupDefaults as fillDefaults, previewChange as preview } from '../playback/profiles';
 
 /** The settings page's device cards: each device's own values, from the table. */
-const DEVICE_CARDS: DeviceCard[] = DeviceId.options.map((deviceId) => {
+const DEVICE_CARDS: DeviceCard[] = PlatformId.options.map((deviceId) => {
   const device = DEVICE_TABLE[deviceId];
   return {
     deviceId,

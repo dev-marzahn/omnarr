@@ -118,6 +118,7 @@ import type * as migrations_0005_definition_yaml_table from "../migrations/0005_
 import type * as migrations_0006_scene_mapping_seasons_and_filters from "../migrations/0006_scene_mapping_seasons_and_filters.js";
 import type * as migrations_0007_work_alias_part_season from "../migrations/0007_work_alias_part_season.js";
 import type * as migrations_0008_unit_first_playable from "../migrations/0008_unit_first_playable.js";
+import type * as migrations_0009_platform_devices from "../migrations/0009_platform_devices.js";
 import type * as migrations__generated from "../migrations/_generated.js";
 import type * as pipeline_backfill from "../pipeline/backfill.js";
 import type * as pipeline_blocklist from "../pipeline/blocklist.js";
@@ -285,6 +286,7 @@ declare const fullApi: ApiFromModules<{
   "migrations/0006_scene_mapping_seasons_and_filters": typeof migrations_0006_scene_mapping_seasons_and_filters;
   "migrations/0007_work_alias_part_season": typeof migrations_0007_work_alias_part_season;
   "migrations/0008_unit_first_playable": typeof migrations_0008_unit_first_playable;
+  "migrations/0009_platform_devices": typeof migrations_0009_platform_devices;
   "migrations/_generated": typeof migrations__generated;
   "pipeline/backfill": typeof pipeline_backfill;
   "pipeline/blocklist": typeof pipeline_blocklist;

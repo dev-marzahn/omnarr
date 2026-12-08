@@ -62,7 +62,7 @@ describe('releaseProfiles.list and get', () => {
     await seedLibraries();
     await t.run(async (ctx) => {
       const series = (await ctx.db.query('libraries').collect()).find((library) => library.kind === 'series')!;
-      await ctx.db.patch(series.playbackProfileId, { mode: 'devices', devices: ['jellyfinFireTv'], target: targetForDevices(['jellyfinFireTv']) });
+      await ctx.db.patch(series.playbackProfileId, { mode: 'devices', devices: ['fireTv'], target: targetForDevices(['fireTv']) });
     });
     const uhd = (await admin.query(api.api.releaseProfiles.get, { id: ids['uhd-2160p'] }))!;
     expect(uhd.targetWarnings.map((w) => w.message)).toEqual(['Most releases this profile prefers will need a full video transcode for Movies.']);

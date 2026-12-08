@@ -1,5 +1,5 @@
 import { heightClass, type PlayableSources, type PlaySource, type PlaySourceFormat } from '@omnarr/contracts';
-import { describe, expect, test } from 'vite-plus/test';
+import { afterEach, describe, expect, test, vi } from 'vite-plus/test';
 
 import { decodes, type DecodeSupport, mediaTypesOf, preparingHere } from '../lib/playerFormats';
 import { heightMenu, playableHeights, qualityLabel } from '../lib/playerHeights';
@@ -119,5 +119,29 @@ describe('the heights on offer', () => {
     expect(qualityLabel('auto', seven)).toBe('Auto (720p)');
     expect(qualityLabel(720, seven)).toBe('720p');
     expect(qualityLabel('auto', undefined)).toBe('Auto');
+  });
+});
+
+describe('decodesHere decides what plays from this device alone', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.resetModules();
+  });
+
+  test('only formats this device decodes are playable, regardless of any Platform', async () => {
+    const stubBrowser = (canPlay: (type: string) => boolean, hdr: boolean) => {
+      vi.resetModules();
+      vi.stubGlobal('MediaSource', { isTypeSupported: canPlay });
+      vi.stubGlobal('document', { createElement: () => ({ canPlayType: (type: string) => (canPlay(type) ? 'probably' : '') }) });
+      vi.stubGlobal('window', { matchMedia: () => ({ matches: hdr }) });
+    };
+
+    stubBrowser((type) => type.includes('avc1.'), false);
+    const { decodesHere: decodesOnOldTv } = await import('../lib/playerDevice');
+    expect(playableHeights(LADDER, decodesOnOldTv).map(({ label }) => label)).toEqual(['1080p', '720p', '480p']);
+
+    stubBrowser(() => true, true);
+    const { decodesHere: decodesOnHdrTv } = await import('../lib/playerDevice');
+    expect(playableHeights(LADDER, decodesOnHdrTv).map(({ label }) => label)).toEqual(['4K', '1080p', '720p', '480p']);
   });
 });

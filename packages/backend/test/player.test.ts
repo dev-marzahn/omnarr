@@ -562,6 +562,28 @@ describe('the heights a Unit plays at', () => {
     await mara.as.mutation(api.api.player.setWatched, { unitId: pilot, watched: true });
     expect(heightsOf((await mara.as.query(api.api.player.work, { workId }))?.nextPlayable)).toEqual({ heights: [2160, 720], rungDue: true });
   });
+
+  test("changing the library's ticked Platforms does not change what player.play offers", async () => {
+    await seedRung(1080);
+    await seedRung(720);
+    const before = await played();
+    await t.run(async (ctx) => {
+      const library = (await ctx.db.get((await ctx.db.get(workId))!.libraryId))!;
+      await ctx.db.patch(library.playbackProfileId, { devices: ['safari'] });
+    });
+    const afterSafari = await played();
+    await t.run(async (ctx) => {
+      const library = (await ctx.db.get((await ctx.db.get(workId))!.libraryId))!;
+      await ctx.db.patch(library.playbackProfileId, { devices: ['androidTv', 'fireTv'] });
+    });
+    const afterTv = await played();
+    const shape = (play: Awaited<ReturnType<typeof played>>) => ({
+      sources: play.sources.map(({ fileId, format }) => ({ fileId, format })),
+      rungDue: play.rungDue,
+    });
+    expect(shape(afterSafari)).toEqual(shape(before));
+    expect(shape(afterTv)).toEqual(shape(before));
+  });
 });
 
 describe('Watch state', () => {

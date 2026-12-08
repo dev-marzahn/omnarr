@@ -41,7 +41,7 @@ import {
   UsenetServers,
   VpnSettings,
   ClientStatus,
-  DeviceId,
+  PlatformId,
   DownloadState,
   FileVersionKind,
   RungHeight,
@@ -575,7 +575,7 @@ export default defineSchema({
   // One row per library. Optional until v1; the contract's parser fills the defaults.
   playbackProfiles: defineTable({
     name: v.string(),
-    devices: v.optional(v.array(zodToConvex(DeviceId))),
+    devices: v.optional(v.array(zodToConvex(PlatformId))),
     // Absent means `devices`.
     mode: v.optional(v.union(v.literal('devices'), v.literal('custom'))),
     // Absent only on rows the reference seed hasn't filled.

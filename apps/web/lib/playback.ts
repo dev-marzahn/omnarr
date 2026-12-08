@@ -7,7 +7,7 @@ import {
   type ChangePreview,
   DEFAULT_LIMITS,
   type DeviceCard,
-  DeviceId,
+  PlatformId,
   type PlanStep,
   type PlaybackDraft,
   type PlaybackProfileDetail,
@@ -137,9 +137,9 @@ export function deviceLines(card: DeviceCard): [string, string] {
 }
 
 /** Ticks or unticks a device, in the table's order. The last ticked device can't be unticked (devices mode needs one). */
-export function toggleDevice(devices: readonly DeviceId[], device: DeviceId, on: boolean): DeviceId[] {
+export function toggleDevice(devices: readonly PlatformId[], device: PlatformId, on: boolean): PlatformId[] {
   const next = on ? [...new Set([...devices, device])] : devices.filter((id) => id !== device);
-  return next.length ? DeviceId.options.filter((id) => next.includes(id)) : [...devices];
+  return next.length ? PlatformId.options.filter((id) => next.includes(id)) : [...devices];
 }
 
 // ---- The draft ----

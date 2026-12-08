@@ -6,10 +6,10 @@ import { z } from 'zod';
 
 import type { TargetAudioCodec, TargetContainer, TargetFormat, TargetHdr, TargetVideoCodec, TextSubtitleFormat } from './playback.ts';
 
-export const DeviceId = z.enum(['chrome', 'jellyfinAndroid', 'jellyfinFireTv']);
-export type DeviceId = z.infer<typeof DeviceId>;
+export const PlatformId = z.enum(['desktopBrowser', 'safari', 'androidPhone', 'androidTv', 'fireTv']);
+export type PlatformId = z.infer<typeof PlatformId>;
 
-export const DEVICE_TABLE_VERSION = 1;
+export const DEVICE_TABLE_VERSION = 2;
 
 export type DeviceCapabilities = {
   /** The device card's title. */
@@ -25,10 +25,10 @@ export type DeviceCapabilities = {
   textSubtitles: TextSubtitleFormat[];
 };
 
-export const DEVICE_TABLE: Record<DeviceId, DeviceCapabilities> = {
-  chrome: {
-    name: 'Chrome',
-    subtitle: 'Jellyfin web',
+export const DEVICE_TABLE: Record<PlatformId, DeviceCapabilities> = {
+  desktopBrowser: {
+    name: 'Desktop browser',
+    subtitle: 'Chrome, Edge and Firefox on a computer',
     containers: ['mp4'],
     video: [
       { codec: 'h264', maxBitDepth: 8 },
@@ -40,9 +40,23 @@ export const DEVICE_TABLE: Record<DeviceId, DeviceCapabilities> = {
     maxChannels: 2,
     textSubtitles: ['srt', 'ass'],
   },
-  jellyfinAndroid: {
-    name: 'Jellyfin Android app',
-    subtitle: 'Phones and tablets',
+  safari: {
+    name: 'Safari',
+    subtitle: 'Safari on a Mac, iPhone and iPad',
+    containers: ['mp4'],
+    video: [
+      { codec: 'h264', maxBitDepth: 8 },
+      { codec: 'hevc', maxBitDepth: 10 },
+    ],
+    maxHeight: null,
+    hdr: 'hdr10',
+    audio: ['aac', 'mp3', 'flac'],
+    maxChannels: 2,
+    textSubtitles: ['srt', 'ass'],
+  },
+  androidPhone: {
+    name: 'Android phone',
+    subtitle: 'Chrome on Android phones and tablets',
     containers: ['mp4'],
     video: [{ codec: 'h264', maxBitDepth: 8 }],
     maxHeight: 1080,
@@ -51,9 +65,23 @@ export const DEVICE_TABLE: Record<DeviceId, DeviceCapabilities> = {
     maxChannels: 2,
     textSubtitles: ['srt', 'ass'],
   },
-  jellyfinFireTv: {
-    name: 'Jellyfin on Fire TV',
-    subtitle: 'Fire TV Stick 4K',
+  androidTv: {
+    name: 'Android TV',
+    subtitle: 'The TV app on Android TV and Google TV',
+    containers: ['mp4', 'mkv'],
+    video: [
+      { codec: 'h264', maxBitDepth: 8 },
+      { codec: 'hevc', maxBitDepth: 10 },
+    ],
+    maxHeight: 2160,
+    hdr: 'hdr10',
+    audio: ['aac', 'ac3', 'eac3', 'mp3', 'opus', 'flac'],
+    maxChannels: 6,
+    textSubtitles: ['srt'],
+  },
+  fireTv: {
+    name: 'Fire TV',
+    subtitle: 'The TV app on Fire TV',
     containers: ['mp4', 'mkv'],
     video: [
       { codec: 'h264', maxBitDepth: 8 },
@@ -67,18 +95,12 @@ export const DEVICE_TABLE: Record<DeviceId, DeviceCapabilities> = {
   },
 };
 
-/** The devices first run ticks for both libraries. */
-export const DEFAULT_DEVICES: DeviceId[] = ['chrome', 'jellyfinAndroid'];
+export const DEFAULT_DEVICES: PlatformId[] = ['desktopBrowser', 'androidPhone'];
 
-/**
- * The target every ticked device plays.
- * `maxHeightOverride` replaces the derived cap; `null` removes it; absent
- * keeps the derived one.
- */
 export function targetForDevices(
-  devices: readonly DeviceId[],
+  devices: readonly PlatformId[],
   maxHeightOverride?: number | null,
-  table: Record<DeviceId, DeviceCapabilities> = DEVICE_TABLE,
+  table: Record<PlatformId, DeviceCapabilities> = DEVICE_TABLE,
 ): TargetFormat {
   const ticked = devices.map((id) => table[id]);
   const [first] = ticked;

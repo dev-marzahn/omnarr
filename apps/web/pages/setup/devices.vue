@@ -5,14 +5,14 @@
 -->
 <script setup lang="ts">
 import { api } from '@omnarr/backend/api';
-import { DEFAULT_DEVICES, type DeviceId } from '@omnarr/contracts';
+import { DEFAULT_DEVICES, type PlatformId } from '@omnarr/contracts';
 
 definePageMeta({ layout: 'setup', step: 'devices' });
 
 const { data: series } = useQuery(api.api.library.list, { kind: 'series' });
 const libraryId = computed(() => series.value?.library?.libraryId);
 const { data: detail } = useQuery(api.api.playback.get, () => (libraryId.value ? { libraryId: libraryId.value } : 'skip'));
-const devices = ref<DeviceId[]>([...DEFAULT_DEVICES]);
+const devices = ref<PlatformId[]>([...DEFAULT_DEVICES]);
 const language = ref(navigator.language || 'en-US');
 const setupDefaults = useMutation(api.api.playback.setupDefaults);
 const saveLanguage = useMutation(api.api.setup.saveLanguage);

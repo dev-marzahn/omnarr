@@ -4,13 +4,19 @@
   directly" the cards wait until "Reset to devices".
 -->
 <script setup lang="ts">
-import type { DeviceCard, DeviceId } from '@omnarr/contracts';
+import type { DeviceCard, PlatformId } from '@omnarr/contracts';
 
 import { deviceLines, toggleDevice } from '~/lib/playback';
 
 defineProps<{ cards: DeviceCard[]; disabled?: boolean }>();
-const devices = defineModel<DeviceId[]>({ required: true });
-const ICON: Record<DeviceId, string> = { chrome: 'i-lucide-monitor', jellyfinAndroid: 'i-lucide-smartphone', jellyfinFireTv: 'i-lucide-tv' };
+const devices = defineModel<PlatformId[]>({ required: true });
+const ICON: Record<PlatformId, string> = {
+  desktopBrowser: 'i-lucide-monitor',
+  safari: 'i-lucide-compass',
+  androidPhone: 'i-lucide-smartphone',
+  androidTv: 'i-lucide-tv',
+  fireTv: 'i-lucide-tv',
+};
 </script>
 
 <template>

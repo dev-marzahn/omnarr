@@ -139,7 +139,7 @@ describe('an anime episode arrives on RSS', () => {
     await subscribeStarLantern();
     await admin.mutation(api.api.playback.update, {
       libraryId: libraries.series,
-      draft: { mode: 'devices', devices: ['jellyfinFireTv'], keepOriginal: false, rungs: [] },
+      draft: { mode: 'devices', devices: ['fireTv'], keepOriginal: false, rungs: [] },
     });
     const indexerId = await seedIndexer(t, { rssHighWaterMark: `${Date.parse('2026-11-01T00:00:00Z')}:old` });
     serve([item('sl13', '[SubsPlease] Star Lantern - 13 (1080p HEVC 10bit AAC) [ABCD1234].mkv', '2026-11-15T10:00:00Z')]);

@@ -262,7 +262,7 @@ describe('first run to "Setup complete", interrupted once', () => {
     const { torrents } = await query('api/downloadClients:get');
     await mutation('api/downloadClients:saveTorrents', { input: { enabled: false, seedGoal: torrents.seedGoal } });
     await mutation('api/setup:advance', { step: 'devices' });
-    await mutation('api/playback:setupDefaults', { devices: ['chrome', 'jellyfinAndroid'] });
+    await mutation('api/playback:setupDefaults', { devices: ['desktopBrowser', 'androidPhone'] });
     await mutation('api/setup:advance', { step: 'metadata' });
     await mutation('api/setup:advance', { step: 'finish' });
 

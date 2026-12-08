@@ -5,7 +5,7 @@
 import {
   DEVICE_TABLE_VERSION,
   rungSizeBytes,
-  type DeviceId,
+  type PlatformId,
   type PlaybackDraft,
   type ProbeSummary,
   type RungHeight,
@@ -27,7 +27,6 @@ beforeEach(async () => {
   admin = await asAdmin(t);
 });
 
-/** The brief's default: Chrome and the Jellyfin Android app. */
 const DEFAULT_TARGET: TargetFormat = {
   containers: ['mp4'],
   video: { codecs: ['h264'], maxHeight: 1080, maxBitrateKbps: null, hdr: 'sdrOnly', maxBitDepth: { h264: 8, hevc: 8, av1: 8 } },
@@ -35,7 +34,6 @@ const DEFAULT_TARGET: TargetFormat = {
   subtitles: { mode: 'text', textFormats: ['srt', 'ass'] },
 };
 
-/** Jellyfin on Fire TV alone. */
 const FIRE_TV_TARGET: TargetFormat = {
   containers: ['mp4', 'mkv'],
   video: { codecs: ['h264', 'hevc'], maxHeight: 2160, maxBitrateKbps: null, hdr: 'hdr10', maxBitDepth: { h264: 8, hevc: 10, av1: 8 } },
@@ -43,7 +41,7 @@ const FIRE_TV_TARGET: TargetFormat = {
   subtitles: { mode: 'text', textFormats: ['srt'] },
 };
 
-const DEVICES: DeviceId[] = ['chrome', 'jellyfinAndroid'];
+const DEVICES: PlatformId[] = ['desktopBrowser', 'androidPhone'];
 
 const profiles = () => t.run((ctx) => ctx.db.query('playbackProfiles').collect());
 const library = (id: Id<'libraries'>) => t.run(async (ctx) => (await ctx.db.get(id))!);
@@ -90,7 +88,7 @@ describe('playback.setupDefaults', () => {
     expect((await library(series)).playbackProfileId).toBe(shared);
     const moviesProfileId = (await library(movies)).playbackProfileId;
     expect(moviesProfileId).not.toBe(shared);
-    const filled = { mode: 'devices', devices: DEVICES, target: DEFAULT_TARGET, deviceTableVersion: 1 };
+    const filled = { mode: 'devices', devices: DEVICES, target: DEFAULT_TARGET, deviceTableVersion: DEVICE_TABLE_VERSION };
     expect(await profileOf(series)).toMatchObject({ name: 'Series', ...filled });
     expect(await profileOf(movies)).toMatchObject({ name: 'Movies', ...filled });
     expect(await profiles()).toHaveLength(2);
@@ -102,10 +100,10 @@ describe('playback.setupDefaults', () => {
   test('a second run fills each library’s own row with the new devices', async () => {
     const libraries = await seedLibraries(t);
     const before = await Promise.all([profileOf(libraries.series), profileOf(libraries.movies)]);
-    await admin.mutation(api.api.playback.setupDefaults, { devices: ['jellyfinFireTv'] });
+    await admin.mutation(api.api.playback.setupDefaults, { devices: ['fireTv'] });
     const after = await Promise.all([profileOf(libraries.series), profileOf(libraries.movies)]);
     expect(after.map((profile) => profile._id)).toEqual(before.map((profile) => profile._id));
-    for (const profile of after) expect(profile).toMatchObject({ devices: ['jellyfinFireTv'], target: FIRE_TV_TARGET });
+    for (const profile of after) expect(profile).toMatchObject({ devices: ['fireTv'], target: FIRE_TV_TARGET });
     expect(await profiles()).toHaveLength(2);
   });
 });
@@ -144,8 +142,8 @@ describe('playback.update', () => {
   });
 
   test('changes only the library’s own profile, and saves "Keep the original"', async () => {
-    await update(devices({ devices: ['jellyfinFireTv'], keepOriginal: true, rungs: [] }));
-    expect(await profileOf(libraries.series)).toMatchObject({ devices: ['jellyfinFireTv'], target: FIRE_TV_TARGET, keepOriginal: true, rungs: [] });
+    await update(devices({ devices: ['fireTv'], keepOriginal: true, rungs: [] }));
+    expect(await profileOf(libraries.series)).toMatchObject({ devices: ['fireTv'], target: FIRE_TV_TARGET, keepOriginal: true, rungs: [] });
     expect(await profileOf(libraries.movies)).toMatchObject({ devices: DEVICES, target: DEFAULT_TARGET });
   });
 
@@ -432,7 +430,10 @@ describe('recomputeForTable (a device-table seed)', () => {
     });
     await t.run((ctx) => recomputeForTable(ctx));
     const [series, movies, current] = await t.run((ctx) => Promise.all([ctx.db.get(ids.series), ctx.db.get(ids.movies), ctx.db.get(ids.current)]));
-    expect(series).toMatchObject({ deviceTableVersion: 1, target: { ...DEFAULT_TARGET, video: { ...DEFAULT_TARGET.video, maxHeight: 720 } } });
+    expect(series).toMatchObject({
+      deviceTableVersion: DEVICE_TABLE_VERSION,
+      target: { ...DEFAULT_TARGET, video: { ...DEFAULT_TARGET.video, maxHeight: 720 } },
+    });
     expect(movies).toMatchObject({ deviceTableVersion: 0, target: stale });
     expect(current).toMatchObject({ target: stale });
   });
@@ -459,12 +460,12 @@ describe('playback.get', () => {
       derivedMaxHeight: 1080,
       keepOriginal: true,
       rungs: [],
-      deviceTableVersion: 1,
+      deviceTableVersion: DEVICE_TABLE_VERSION,
       devicesAvailable: [
         {
-          deviceId: 'chrome',
-          name: 'Chrome',
-          subtitle: 'Jellyfin web',
+          deviceId: 'desktopBrowser',
+          name: 'Desktop browser',
+          subtitle: 'Chrome, Edge and Firefox on a computer',
           containers: ['mp4'],
           videoCodecs: ['h264 8-bit', 'av1 10-bit'],
           maxHeight: null,
@@ -472,9 +473,19 @@ describe('playback.get', () => {
           maxChannels: 2,
         },
         {
-          deviceId: 'jellyfinAndroid',
-          name: 'Jellyfin Android app',
-          subtitle: 'Phones and tablets',
+          deviceId: 'safari',
+          name: 'Safari',
+          subtitle: 'Safari on a Mac, iPhone and iPad',
+          containers: ['mp4'],
+          videoCodecs: ['h264 8-bit', 'hevc 10-bit'],
+          maxHeight: null,
+          audioCodecs: ['aac', 'mp3', 'flac'],
+          maxChannels: 2,
+        },
+        {
+          deviceId: 'androidPhone',
+          name: 'Android phone',
+          subtitle: 'Chrome on Android phones and tablets',
           containers: ['mp4'],
           videoCodecs: ['h264 8-bit'],
           maxHeight: 1080,
@@ -482,9 +493,19 @@ describe('playback.get', () => {
           maxChannels: 2,
         },
         {
-          deviceId: 'jellyfinFireTv',
-          name: 'Jellyfin on Fire TV',
-          subtitle: 'Fire TV Stick 4K',
+          deviceId: 'androidTv',
+          name: 'Android TV',
+          subtitle: 'The TV app on Android TV and Google TV',
+          containers: ['mp4', 'mkv'],
+          videoCodecs: ['h264 8-bit', 'hevc 10-bit'],
+          maxHeight: 2160,
+          audioCodecs: ['aac', 'ac3', 'eac3', 'mp3', 'opus', 'flac'],
+          maxChannels: 6,
+        },
+        {
+          deviceId: 'fireTv',
+          name: 'Fire TV',
+          subtitle: 'The TV app on Fire TV',
           containers: ['mp4', 'mkv'],
           videoCodecs: ['h264 8-bit', 'hevc 10-bit'],
           maxHeight: 2160,
