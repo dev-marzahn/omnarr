@@ -4,7 +4,7 @@ import { StreamClaims } from '@omnarr/contracts/stream';
 import { makeFunctionReference } from 'convex/server';
 import type { Browser, Page, Response } from 'playwright';
 
-import { NEWZNAB_KEY, ports, setUpJellyfinThroughProduct, waitFor, type Deployment } from './stack.ts';
+import { ADMIN, NEWZNAB_KEY, ports, setUpJellyfinThroughProduct, waitFor, type Deployment } from './stack.ts';
 
 type Args = Record<string, unknown>;
 type SeriesLibrary = { library: { libraryId: string; defaultReleaseProfileId: string } };
@@ -66,6 +66,17 @@ export async function signedInViewer(browser: Browser, d: Deployment, viewer: Vi
   await page.getByLabel('Password', { exact: true }).fill(viewer.password);
   await page.getByRole('button', { name: 'Sign in' }).click();
   await page.waitForURL((url) => url.pathname === '/watch');
+  return page;
+}
+
+export async function signedInAdmin(browser: Browser, d: Deployment, viewport?: { width: number; height: number }): Promise<Page> {
+  const page = await browser.newPage({ baseURL: d.webUrl, ...(viewport ? { viewport } : {}) });
+  page.setDefaultTimeout(PAGE_MS);
+  await page.goto('/login');
+  await page.getByLabel('Username').fill(ADMIN.username);
+  await page.getByLabel('Password', { exact: true }).fill(ADMIN.password);
+  await page.getByRole('button', { name: 'Sign in' }).click();
+  await page.waitForURL((url) => url.pathname !== '/login');
   return page;
 }
 

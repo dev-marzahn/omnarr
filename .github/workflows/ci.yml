@@ -98,9 +98,11 @@ jobs:
         # runner is a VM whose Docker gives both; if a run shows otherwise, it moves to a
         # self-hosted runner.
         # Every scenario runs on the root compose files; `install` checks the install and first run.
-        scenario: [install, pipeline, jellyfin, torrents, vpn, upgrade, playback, scan, player, ladder]
+        scenario: [install, pipeline, jellyfin, torrents, vpn, upgrade, playback, scan, player, ladder, tv]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          fetch-depth: ${{ matrix.scenario == 'tv' && 0 || 1 }}
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
         with:
           bun-version: 1.4.4
@@ -108,7 +110,7 @@ jobs:
         with:
           node-version: 24
       - run: bun install --frozen-lockfile
-      - if: matrix.scenario == 'player' || matrix.scenario == 'ladder'
+      - if: matrix.scenario == 'player' || matrix.scenario == 'ladder' || matrix.scenario == 'tv'
         run: e2e/node_modules/.bin/playwright install --with-deps chromium
       - run: node e2e/run.ts ${{ matrix.scenario }}
       # A failed scenario leaves its stack's evidence, secrets scrubbed (e2e/dump.ts).

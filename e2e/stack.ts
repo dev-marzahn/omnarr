@@ -705,6 +705,10 @@ export function afterRestore(d: Deployment): void {
   setTestVariables(d.env);
 }
 
+export async function finishSetup(d: Deployment): Promise<void> {
+  await d.admin.mutation(makeFunctionReference<'mutation'>('api/setup:advance'), { step: 'done' });
+}
+
 /** The deployment's test variables, in one CLI call. */
 function setTestVariables(env: NodeJS.ProcessEnv): void {
   const variables = {
@@ -1013,5 +1017,27 @@ export const backups = (): string[] =>
     .split('\n')
     .filter(Boolean)
     .sort();
+
+export const exportSnapshot = (env: NodeJS.ProcessEnv, path: string): void => {
+  convex(['convex', 'export', '--path', path], env);
+};
+
+export const writeBackup = (name: string, sourcePath: string): void => {
+  execFileSync('docker', [
+    'run',
+    '--rm',
+    '--user',
+    '0:0',
+    '--entrypoint',
+    'cp',
+    '-v',
+    `${dirname(sourcePath)}:/src:ro`,
+    '-v',
+    `${ensureProjectDir()}/backups:/b`,
+    WORKER_IMAGE,
+    `/src/${basename(sourcePath)}`,
+    `/b/${name}`,
+  ]);
+};
 
 export { waitFor };

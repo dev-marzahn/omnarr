@@ -39,6 +39,7 @@ const SCENARIOS: Record<string, string> = {
   sites: 'sites.e2e.ts',
   player: 'player.e2e.ts',
   ladder: 'ladder.e2e.ts',
+  tv: 'tv.e2e.ts',
 };
 
 const asked = process.argv.slice(2);

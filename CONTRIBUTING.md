@@ -33,6 +33,8 @@ The `install` scenario (`node e2e/run.ts install`) checks the install and the fi
 
 The `stackUpgrade` scenario (`node e2e/run.ts stackUpgrade`) runs an upgrade with a migration and a downgrade by restore: it builds an older commit's images (`E2E_FROM_COMMIT`, default `62f05fc`, as `0.1.0-p1`), this checkout's as `0.2.0-p2`, and a fixture backend with a migration that fails on purpose from `HEAD`, so commit first. With `E2E_FROM_VERSION` it starts from that GitHub release's files and images instead, as the release workflow does.
 
+The `tv` scenario (`node e2e/run.ts tv`) runs the TV device-code sign-in, the "Who's watching?" Viewer picker and PIN screens with keyboard-only focus under the `OmnarrTV/` user agent, and the Platform ticks' migration from a restored backup of the previous release.
+
 ## Images and releases
 
 The project ships three images. Build them from the repository root:
