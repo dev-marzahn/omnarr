@@ -11,7 +11,6 @@ import { internal } from '../_generated/api';
 import type { Doc } from '../_generated/dataModel';
 import { internalMutation, type MutationCtx } from '../_generated/server';
 import { cancelJob } from '../jobs/queue';
-import { runPublishJobs } from './steps';
 import { workflow } from './workflow';
 
 const PAGE = 200;
@@ -75,11 +74,6 @@ async function deleteJob(ctx: MutationCtx, idempotencyKey: string): Promise<void
   for (const job of await jobsByKey(ctx, idempotencyKey)) await deleteEndedJob(ctx, job);
 }
 
-/** The run's publish job is keyed by its Publications, so it is found through them. */
-async function deletePublishJobs(ctx: MutationCtx, grab: Doc<'grabs'>): Promise<void> {
-  for (const job of await runPublishJobs(ctx, grab._id)) await deleteEndedJob(ctx, job);
-}
-
 /**
  * A finished Grab's jobs (its run jobs and the maintenance it enqueued) and
  * its workflow records go after 30 days. `workflowId` is cleared with them,
@@ -100,7 +94,6 @@ export const cleanUpRuns = internalMutation({
       for (const grab of grabs) {
         if ((await endedAt(ctx, grab)) > cutoff) continue;
         for (const cls of ['download.submit', 'import']) await deleteJob(ctx, `${grab._id}:${cls}`);
-        await deletePublishJobs(ctx, grab);
         await deleteJob(ctx, `cleanStaging:${grab._id}`);
         for (const download of await ctx.db
           .query('downloads')

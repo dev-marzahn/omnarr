@@ -76,7 +76,6 @@ export type RowActionKind =
   | 'cancelPreparation'
   | 'fix'
   | 'openIssue'
-  | 'jellyfin'
   | 'prepareNow'
   | 'openItem'
   | 'monitor'
@@ -90,7 +89,6 @@ const ACTION: Record<RowActionKind, RowAction> = {
   cancelPreparation: { kind: 'cancelPreparation', label: 'Cancel', icon: 'i-lucide-x' },
   fix: { kind: 'fix', label: 'Fix…', icon: 'i-lucide-wrench' },
   openIssue: { kind: 'openIssue', label: 'Open issue', icon: 'i-lucide-triangle-alert' },
-  jellyfin: { kind: 'jellyfin', label: 'Open in Jellyfin', icon: 'i-lucide-external-link' },
   prepareNow: { kind: 'prepareNow', label: 'Prepare now', icon: 'i-lucide-wand-sparkles' },
   openItem: { kind: 'openItem', label: 'Open', icon: 'i-lucide-arrow-right' },
   monitor: { kind: 'monitor', label: 'Monitor', icon: 'i-lucide-eye' },
@@ -100,17 +98,9 @@ const ACTION: Record<RowActionKind, RowAction> = {
 /** A grab state whose run the row can cancel, once it knows the Grab. */
 const GRAB_STATES: readonly UnitState[] = ['grabbed', 'downloading', 'repairUnpack'];
 
-/**
- * A Work page row's one visible action and its "…" menu: Search now, Search
- * and pick (when the last search left releases of unclear numbering),
- * Cancel, Fix…, Open issue, Open in Jellyfin, or none. Everything else the
- * row can do is in "…". Fix… and Open issue open the item, whose Timeline
- * tab holds the Issue with its fixes.
- */
 export function unitRowAction(unit: UnitRow): { primary?: RowAction; menu: RowAction[] } {
   const menu: RowActionKind[] = [];
   let primary: RowActionKind | undefined;
-  const inJellyfin = unit.jellyfinItemPath !== undefined;
 
   if (unit.state === 'failed') {
     primary = 'fix';
@@ -118,16 +108,14 @@ export function unitRowAction(unit: UnitRow): { primary?: RowAction; menu: RowAc
   } else if (unit.openIssue) {
     primary = 'openIssue';
     if (unit.state === 'notInTargetFormat') menu.push('prepareNow');
-    if (inJellyfin) menu.push('jellyfin');
   } else if (unit.state === 'wanted') {
     const unclear = (unit.lastSearch?.unclearCount ?? 0) > 0;
     primary = unclear ? 'searchAndPick' : 'searchNow';
     menu.push(unclear ? 'searchNow' : 'searchAndPick');
   } else if (unit.state === 'preparing') primary = 'cancelPreparation';
   else if (GRAB_STATES.includes(unit.state)) primary = !unit.cancelRequested && unit.download?.grabId ? 'cancelGrab' : undefined;
-  else if (unit.state === 'ready' || unit.state === 'notInTargetFormat') {
-    if (unit.state === 'notInTargetFormat') menu.push('prepareNow');
-    primary = inJellyfin ? 'jellyfin' : undefined;
+  else if (unit.state === 'notInTargetFormat') {
+    menu.push('prepareNow');
   }
   menu.push('openItem', unit.monitored ? 'stopMonitoring' : 'monitor');
   return { primary: primary ? ACTION[primary] : undefined, menu: menu.map((kind) => ACTION[kind]) };

@@ -198,7 +198,7 @@ describe('the Files tab', () => {
       }),
     ]);
     expect(rows.map((row) => [row.kind, row.origin, row.fit])).toEqual([
-      ['Prepared · waiting for Jellyfin', 'Prepared', { text: 'Fits the target', fits: true }],
+      ['Waiting for preparation', 'Prepared', { text: 'Fits the target', fits: true }],
       ['Kept original', 'Downloaded', { text: 'Kept outside the library for re-preparation', fits: false }],
     ]);
     expect(rows[0]?.sidecars).toEqual(['English · SRT', 'English forced · SRT', 'German SDH · ASS', 'Unknown language · SRT']);

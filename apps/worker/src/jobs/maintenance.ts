@@ -22,20 +22,13 @@ import { type CheckFilesDeps, checkLibraryFiles } from '../scan/checkFiles.ts';
 import { type ScanDeps, scanLibrary } from '../scan/walk.ts';
 import { type SyncDeps, syncDefinitions } from '../sites/sync.ts';
 import { type BundleDeps, buildSupportBundle } from '../supportBundle.ts';
-import type { PlaybackTarget } from '../targets/playbackTarget.ts';
 
 export type MaintenanceDeps = {
   layout: DataLayout;
   clients: Partial<Record<ClientKind, DownloadClient>>;
-  /** The typed NZBGet adapter, for its provider test. */
   nzbget?: NzbgetClient;
-  /** Its lock keeps a remove apart from a config apply. */
   runtime: ClientRuntimeStore;
-  /** The Jellyfin adapter for setup and the password push; absent without `JELLYFIN_URL`. */
   jellyfin?: Pick<JellyfinClient, 'setup' | 'pushPassword'>;
-  /** The playback target `deleteLibraryFiles` tells about deletions. */
-  target?: Pick<PlaybackTarget, 'forget'>;
-  /** Job IDs and codes only, never payloads. */
   log?: (message: string) => void;
   /** The support bundle's worker part. */
   bundle?: Omit<BundleDeps, 'backend'>;
@@ -231,10 +224,6 @@ export function maintenanceHandler(deps: MaintenanceDeps): JobHandler {
         const originals = payload.originalsFolder === undefined ? undefined : originalsWorkFolder(deps.layout, payload.originalsFolder);
         if (originals) await rm(originals, { recursive: true, force: true });
         await pruneEmpty(deps.layout, [...removedPaths.map((path) => toLocal(deps.layout, path)), ...(originals ? [originals] : [])]);
-        // A failed forget doesn't fail the deletion: Jellyfin's scheduled scan drops the item later.
-        await deps.target
-          ?.forget(payload.libraryId, payload.folders, signal)
-          .catch((error: unknown) => deps.log?.(`forget after deleteLibraryFiles failed: ${error instanceof JobFailure ? error.code : 'error'}`));
         return { class: 'maintenance', action: 'deleteLibraryFiles', removedPaths };
       }
       case 'setupJellyfin': {

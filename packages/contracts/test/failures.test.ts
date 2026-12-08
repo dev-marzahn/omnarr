@@ -184,14 +184,9 @@ describe('retryPolicy', () => {
     expect(retryPolicy(code)).toBe(policy);
   });
 
-  test('a publish job failing with jellyfinSetupNeeded waits for setup', () => {
-    expect(retryPolicy('jellyfinSetupNeeded', 'publish')).toBe('jellyfinSetupWait');
-  });
-
-  test('jellyfinSetupNeeded on any other job is terminal, like every system code', () => {
-    expect(retryPolicy('jellyfinSetupNeeded', 'maintenance')).toBe('terminal');
+  test('jellyfinSetupNeeded and jellyfinPasswordNotPushed are terminal, like every system code', () => {
     expect(retryPolicy('jellyfinSetupNeeded')).toBe('terminal');
-    expect(retryPolicy('jellyfinPasswordNotPushed', 'maintenance')).toBe('terminal');
+    expect(retryPolicy('jellyfinPasswordNotPushed')).toBe('terminal');
   });
 });
 
@@ -202,8 +197,6 @@ test('JellyfinSetupReason lists the four reasons', () => {
 test('the Jellyfin limits', () => {
   expect(DEFAULT_LIMITS).toMatchObject({
     jellyfinSetupRetryMs: 30 * 60_000,
-    publishWaitMs: 120_000,
-    publishPollMs: 2_000,
     jellyfinReachableMs: 3 * 60_000,
     playbackPollMs: 30_000,
     playbackReportTtlMs: 90 * 86_400_000,
@@ -302,7 +295,7 @@ test('storageUnavailable is raised at once and is terminal, like every system co
 });
 
 test('maxAttempts per class', () => {
-  expect(DEFAULT_LIMITS.maxAttempts).toEqual({ 'download.submit': 5, import: 5, publish: 5, prepare: 2, rung: 2, maintenance: 3, indexer: 1 });
+  expect(DEFAULT_LIMITS.maxAttempts).toEqual({ 'download.submit': 5, import: 5, prepare: 2, rung: 2, maintenance: 3, indexer: 1 });
 });
 
 test('indexer jobs run 4 at a time and are never retried; a definition waits at least 2 s', () => {

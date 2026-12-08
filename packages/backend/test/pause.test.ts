@@ -4,6 +4,7 @@ import { beforeEach, describe, expect, test } from 'vite-plus/test';
 
 import { internal } from '../convex/_generated/api';
 import type { Id } from '../convex/_generated/dataModel';
+import { WEBDL_PROBE } from './fakePrepare';
 import type { FakeWorker } from './fakeWorker';
 import { E1, pipelineHarness } from './harness';
 
@@ -28,16 +29,20 @@ async function pause() {
   await h.settle();
 }
 
-/** A published file of E1 from an earlier Grab, so the Unit is playable. */
 async function playable() {
   const unitId = (await h.unit(workId, 1, 1))._id;
   await h.t.run(async (ctx) => {
     const library = (await ctx.db.query('libraries').first())!;
-    const fileId = await ctx.db.insert('files', { path: '/data/library/series/old.mkv', sizeBytes: 1, inode: '1:9', origin: 'scan', role: 'source' });
+    const fileId = await ctx.db.insert('files', {
+      path: '/data/library/series/old.mkv',
+      sizeBytes: 1,
+      inode: '1:9',
+      probe: WEBDL_PROBE,
+      origin: 'scan',
+      role: 'source',
+    });
     await ctx.db.insert('fileUnits', { fileId, unitId });
-    const fileVersionId = await ctx.db.insert('fileVersions', { unitId, fileId, kind: 'primary', playbackProfileId: library.playbackProfileId, fits: true });
-    const jobId = (await ctx.db.query('jobs').first())!._id;
-    await ctx.db.insert('publications', { unitId, fileVersionId, jobId, generation: 0, target: 'jellyfin', state: 'visible' });
+    await ctx.db.insert('fileVersions', { unitId, fileId, kind: 'primary', playbackProfileId: library.playbackProfileId, fits: true });
   });
 }
 

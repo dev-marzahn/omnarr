@@ -31,7 +31,7 @@ import { type ObjectType, v } from 'convex/values';
 import { components, internal } from '../_generated/api';
 import type { Doc, Id } from '../_generated/dataModel';
 import { internalMutation, type MutationCtx, type QueryCtx } from '../_generated/server';
-import { applySetupFailure, blockFromPublish, isSetupJob, serverRow, stepOfProgress } from '../jellyfin/setup';
+import { applySetupFailure, isSetupJob, stepOfProgress } from '../jellyfin/setup';
 import { workerError, workerMutation, workerQuery } from '../lib/functions';
 import { raiseIssue, resolveSystemIssue } from '../lib/issues';
 import { limits } from '../lib/limits';
@@ -176,12 +176,16 @@ export const queue = workerQuery({
   handler: (ctx, { classes }) => queueCounts(ctx, classes),
 });
 
+function liveJobOf(job: Doc<'jobs'>): { class: JobClass; payload: JobPayload } | null {
+  if (!job.payload || job.class === 'publish' || job.payload.class === 'publish') return null;
+  return { class: job.class, payload: job.payload };
+}
+
 export const claim = workerMutation({
   args: ClaimRequest.shape,
   returns: ClaimResponse,
   handler: async (ctx, { sessionId, class: cls, max }) => {
     await acceptedSession(ctx, sessionId);
-    // Lowest priority first, oldest first within one.
     const queued = await ctx.db
       .query('jobs')
       .withIndex('by_status_class_priority', (q) => q.eq('status', 'queued').eq('class', cls))
@@ -189,15 +193,15 @@ export const claim = workerMutation({
     const leaseExpiresAt = Date.now() + limits().leaseMs;
     const leased: LeasedJob[] = [];
     for (const job of queued) {
-      // A queued job always has its payload; it's cleared only when the job ends.
-      if (!job.payload) continue;
-      if (await staleRename(ctx, job.payload)) {
+      const live = liveJobOf(job);
+      if (!live) continue;
+      if (await staleRename(ctx, live.payload)) {
         await finishJob(ctx, job, 'cancelled');
         continue;
       }
       const leaseEpoch = job.leaseEpoch + 1;
       await ctx.db.patch(job._id, { status: 'leased', leaseOwner: sessionId, leaseEpoch, leaseExpiresAt });
-      leased.push({ jobId: job._id, class: job.class, leaseEpoch, payload: job.payload });
+      leased.push({ jobId: job._id, class: live.class, leaseEpoch, payload: live.payload });
     }
     return leased;
   },
@@ -323,22 +327,12 @@ export const complete = workerMutation({
   },
 });
 
-const RUN_JOB_CLASSES = new Set<Doc<'jobs'>['class']>(['download.submit', 'import', 'publish']);
+const RUN_JOB_CLASSES = new Set<Doc<'jobs'>['class']>(['download.submit', 'import']);
 
-/** A failed attempt, as the `fail` hooks see it; `data` only for the jobs that send it. */
 type Failure = { job: Doc<'jobs'>; code: FailureCode; detail: string; data?: FailureData };
 
-/**
- * A run job that fails with a retryable code (any policy but
- * `terminal`) while its Grab has `cancelRequested` isn't retried: it ends
- * `cancelled` with its event, and `onRunComplete` ends the Grab cancelled.
- * A terminal code takes its usual path, which ends the run the same way.
- * Only run jobs: the clean-up a cancel enqueues (its `removeDownload`)
- * carries the Grab too, and must be retried.
- */
 async function cancelledGrab(ctx: MutationCtx, { job, code }: Failure): Promise<boolean> {
-  // With the job's class: a publish's `jellyfinSetupWait` is retryable, so a cancelled Grab's publish doesn't wait.
-  if (retryPolicy(code, job.class) === 'terminal' || !job.grabId || !job.workflowId || !RUN_JOB_CLASSES.has(job.class)) return false;
+  if (retryPolicy(code) === 'terminal' || !job.grabId || !job.workflowId || !RUN_JOB_CLASSES.has(job.class)) return false;
   const grab = await ctx.db.get(job.grabId);
   const cancelledOrDeleted = grab === null || grab.cancelRequested;
   if (!cancelledOrDeleted) return false;
@@ -346,45 +340,22 @@ async function cancelledGrab(ctx: MutationCtx, { job, code }: Failure): Promise<
   return true;
 }
 
-/**
- * The hooks `fail` runs in order before the retry policy; the first that
- * handles the failure ends it. The cancelled-Grab check is first,
- * before the Jellyfin ones.
- */
-/** A superseded password push that fails with a retryable code ends `cancelled`, so it is never retried. */
 async function supersededPush(ctx: MutationCtx, { job, code }: Failure): Promise<boolean> {
-  if (retryPolicy(code, job.class) === 'terminal' || !job.cancelRequested || !isPasswordPush(job)) return false;
+  if (retryPolicy(code) === 'terminal' || !job.cancelRequested || !isPasswordPush(job)) return false;
   await finishJob(ctx, job, 'cancelled');
   return true;
 }
 
-/**
- * A publish waits for Jellyfin's setup, counting no attempt; a successful setup wakes it.
- * Failed without a reason while setup is already done, it ran on the worker's connection from before
- * setup, which the setup's wake came too early for: it tries again after the backoff, still counting none.
- */
-async function setupWait(ctx: MutationCtx, { job, code, detail, data }: Failure): Promise<boolean> {
-  if (retryPolicy(code, job.class) !== 'jellyfinSetupWait') return false;
-  const staleConnection = !data && (await serverRow(ctx))?.state === 'ready';
-  const waitMs = staleConnection ? limits().backoffBaseMs : DEFAULT_LIMITS.jellyfinSetupRetryMs;
-  await wait(ctx, job, { availableAt: Date.now() + waitMs, attempt: job.attempt, failureCode: code, lastError: detail });
-  if (data) await blockFromPublish(ctx, data);
-  return true;
-}
-
-// The Jellyfin terminal ends (applySetupFailure, jellyfinPasswordNotPushed) run in finishJob, for a terminal fail and an expired lease alike.
-const FAIL_HOOKS: ((ctx: MutationCtx, failure: Failure) => Promise<boolean>)[] = [cancelledGrab, supersededPush, setupWait];
+const FAIL_HOOKS: ((ctx: MutationCtx, failure: Failure) => Promise<boolean>)[] = [cancelledGrab, supersededPush];
 
 export const fail = workerMutation({
   args: FailRequest.shape,
   returns: Ack,
   handler: async (ctx, { jobId, leaseEpoch, failureCode, detail, data: sent, artifactStorageId }) => {
     const leased = await fenced(ctx, jobId, leaseEpoch);
-    // The attempt's artifact, such as a failed prepare's ffmpeg log, on the job the hooks and applyEnd see; ttl.artifacts deletes it after 14 days.
     if (artifactStorageId) await ctx.db.patch(jobId, { artifactStorageId });
     const job = artifactStorageId ? { ...leased, artifactStorageId } : leased;
-    // The Jellyfin reason is read only for the jobs that send it.
-    const data = job.class === 'publish' || isSetupJob(job) ? sent : undefined;
+    const data = isSetupJob(job) ? sent : undefined;
     if (failureCode === 'cancelled') {
       await finishJob(ctx, job, 'cancelled');
       return null;
@@ -392,7 +363,7 @@ export const fail = workerMutation({
     for (const hook of FAIL_HOOKS) if (await hook(ctx, { job, code: failureCode, detail, ...(data ? { data } : {}) })) return null;
     const now = Date.now();
     const current = limits();
-    const policy = retryPolicy(failureCode, job.class);
+    const policy = retryPolicy(failureCode);
     if (policy === 'diskWait') {
       // Disk space is checked again in 30 minutes; the wait counts no attempt.
       await wait(ctx, job, { availableAt: now + DEFAULT_LIMITS.diskFullRetryMs, attempt: job.attempt, failureCode, lastError: detail });

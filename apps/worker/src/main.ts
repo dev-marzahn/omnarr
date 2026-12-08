@@ -60,7 +60,6 @@ import { importHandler } from './jobs/import.ts';
 import { indexerHandler } from './jobs/indexer.ts';
 import { maintenanceHandler } from './jobs/maintenance.ts';
 import { prepareHandler } from './jobs/prepare.ts';
-import { publishHandler } from './jobs/publish.ts';
 import { rungHandler } from './jobs/rung.ts';
 import { runChild } from './media/prepare.ts';
 import { probe } from './media/probe.ts';
@@ -193,7 +192,6 @@ const worker = startWorker({
     import: importHandler({ layout, probe, backend }),
     prepare: prepareHandler({ layout, probe, run: runChild, backend }),
     rung: rungHandler({ layout, probe, run: runChild, backend }),
-    ...(jellyfin ? { publish: publishHandler({ target: jellyfin }) } : {}),
     maintenance: maintenanceHandler({
       layout,
       clients,
@@ -201,7 +199,7 @@ const worker = startWorker({
       runtime,
       backend,
       probe,
-      ...(jellyfin ? { jellyfin, target: jellyfin } : {}),
+      ...(jellyfin ? { jellyfin } : {}),
       log,
       definitions: {
         backend,

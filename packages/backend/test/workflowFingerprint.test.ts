@@ -28,8 +28,6 @@ test("pipelineRun's step list matches the committed fingerprint", async () => {
   await h.settle();
   await w.importAll();
   await h.settle();
-  await w.publishAll();
-  await h.settle();
 
   const [grab] = await h.all('grabs');
   expect(grab!.state).toBe('done');

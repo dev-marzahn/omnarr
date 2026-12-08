@@ -1,24 +1,13 @@
 // Jellyfin's setup and connection in the backend:
 // startSetup, the setup job's result and failures, the publish wait, the
 // worker's connection, the admin's status and re-run.
-import {
-  DEFAULT_LIMITS,
-  JellyfinConnection,
-  JellyfinStatus,
-  type JobResult,
-  SetupStep,
-  SystemStatus,
-  type TargetReading,
-  Timeline,
-  UnitRow,
-} from '@omnarr/contracts';
+import { JellyfinConnection, JellyfinStatus, type JobResult, SetupStep, SystemStatus, Timeline, UnitRow } from '@omnarr/contracts';
 import { hashPassword } from 'better-auth/crypto';
 import { afterEach, beforeEach, describe, expect, test } from 'vite-plus/test';
 
 import { api, components, internal } from '../convex/_generated/api';
-import { enqueueJob } from '../convex/jobs/queue';
 import type { FakeWorker } from './fakeWorker';
-import { E1_RELEASES, pipelineHarness } from './harness';
+import { pipelineHarness } from './harness';
 import { capabilities, worker } from './setup';
 
 const h = pipelineHarness();
@@ -135,30 +124,6 @@ describe('a successful setup', () => {
     expect((await server())!.steps.every((s) => s.state === 'done')).toBe(true);
     expect((await jobs())[0]!.payload).toBeUndefined();
   });
-
-  test('wakes the publish jobs that wait for setup; the episode becomes visible', async () => {
-    const job = await toLeasedPublish();
-    await w.fail(job, 'jellyfinSetupNeeded', 'Jellyfin is not set up yet.');
-    await startSetup();
-    await completeSetup();
-    expect(await h.get(job.jobId)).toMatchObject({ status: 'queued' });
-
-    await w.publishAll();
-    await h.settle();
-    expect((await h.all('publications'))[0]!.state).toBe('visible');
-    expect((await h.all('grabs'))[0]!.state).toBe('done');
-  });
-
-  test("a publish that fails as not set up after setup is done (the worker's connection not updated yet) retries after the backoff, not 30 minutes", async () => {
-    await startSetup();
-    await completeSetup();
-    const job = await toLeasedPublish();
-    await w.fail(job, 'jellyfinSetupNeeded', "Jellyfin isn't set up yet.");
-    const row = await h.get(job.jobId);
-    expect(row).toMatchObject({ status: 'waiting', attempt: 0, failureCode: 'jellyfinSetupNeeded' });
-    expect(row!.availableAt! - Date.now()).toBeLessThanOrEqual(DEFAULT_LIMITS.backoffBaseMs);
-    expect((await server())!.state).toBe('ready');
-  });
 });
 
 const setupJob = async () => (await w.claim('maintenance')).find((j) => j.payload.class === 'maintenance' && j.payload.action === 'setupJellyfin')!;
@@ -217,39 +182,16 @@ describe('a setup that fails terminally', () => {
   });
 });
 
-describe('a publish that finds Jellyfin unusable (blockFromPublish)', () => {
-  test.each(['keyRejected', 'libraryMissing'] as const)('%s while ready blocks publishing with one Issue, and the job waits', async (reason) => {
-    await startSetup();
-    await completeSetup();
-    const job = await toLeasedPublish();
-    await w.fail(job, 'jellyfinSetupNeeded', 'Jellyfin refused the API key (POST /Items/x/Refresh).', { reason });
-
-    expect(await server()).toMatchObject({ state: 'blocked' });
-    expect(await h.get(job.jobId)).toMatchObject({ status: 'waiting', attempt: 0 });
-    const issues = await openIssues();
-    expect(issues).toEqual([expect.objectContaining({ failureCode: 'jellyfinSetupNeeded' })]);
-    expect(issues[0]!.detail).toContain(reason);
+test('data sent with another job is ignored', async () => {
+  await startSetup();
+  await completeSetup();
+  await h.t.mutation(internal.jobs.queue.enqueue, {
+    payload: { class: 'maintenance', action: 'cleanStaging', paths: ['/x'] },
+    idempotencyKey: 'cleanStaging:x',
   });
-
-  test('while not ready, the job only waits: no state change and no Issue', async () => {
-    await startSetup();
-    const job = await toLeasedPublish();
-    await w.fail(job, 'jellyfinSetupNeeded', 'Jellyfin refused the API key (POST /Items/x/Refresh).', { reason: 'keyRejected' });
-    expect(await server()).toMatchObject({ state: 'settingUp' });
-    expect(await openIssues()).toEqual([]);
-  });
-
-  test('data sent with another job is ignored', async () => {
-    await startSetup();
-    await completeSetup();
-    await h.t.mutation(internal.jobs.queue.enqueue, {
-      payload: { class: 'maintenance', action: 'cleanStaging', paths: ['/x'] },
-      idempotencyKey: 'cleanStaging:x',
-    });
-    const job = (await w.claim('maintenance')).find((j) => j.payload.class === 'maintenance' && j.payload.action === 'cleanStaging')!;
-    await w.fail(job, 'clientUnreachable', 'x', { reason: 'keyRejected' });
-    expect(await server()).toMatchObject({ state: 'ready' });
-  });
+  const job = (await w.claim('maintenance')).find((j) => j.payload.class === 'maintenance' && j.payload.action === 'cleanStaging')!;
+  await w.fail(job, 'clientUnreachable', 'x', { reason: 'keyRejected' });
+  expect(await server()).toMatchObject({ state: 'ready' });
 });
 
 describe('jellyfin.setup.connection', () => {
@@ -412,65 +354,6 @@ describe('api.jellyfin.rerunSetup', () => {
   });
 });
 
-describe('"Open in Jellyfin": jellyfinItemPath', () => {
-  async function published() {
-    await startSetup();
-    await completeSetup();
-    await toLeasedPublish().then((job) =>
-      w.complete(job, {
-        class: 'publish',
-        targetItemRefs: Object.fromEntries((job.payload.class === 'publish' ? job.payload.publicationIds : []).map((id) => [id, 'jf-item-1'])),
-      }),
-    );
-    await h.settle();
-    return (await h.all('units')).find((u) => u.tmdbSeason === 1 && u.tmdbEpisode === 1)!;
-  }
-
-  test("links the primary version's visible Publication, on the item page and the Work page", async () => {
-    const unit = await published();
-    const path = '/web/#/details?id=jf-item-1&serverId=srv1';
-    expect(await h.admin.query(api.api.units.timeline, { unitId: unit._id })).toMatchObject({ jellyfinItemPath: path });
-    const detail = await h.admin.query(api.api.library.detail, { workId: unit.workId });
-    expect(detail!.units.find((row) => row.unitId === unit._id)).toMatchObject({ jellyfinItemPath: path });
-  });
-
-  test("the series' own item, from the publish result, on the Work page", async () => {
-    await startSetup();
-    await completeSetup();
-    const job = await toLeasedPublish();
-    const ids = job.payload.class === 'publish' ? job.payload.publicationIds : [];
-    const unitOf = async () => (await h.all('units')).find((u) => u.tmdbSeason === 1 && u.tmdbEpisode === 1)!;
-    expect((await h.admin.query(api.api.library.detail, { workId: (await unitOf()).workId }))!.work).not.toHaveProperty('jellyfinItemPath');
-    await w.complete(job, {
-      class: 'publish',
-      targetItemRefs: Object.fromEntries(ids.map((id) => [id, 'jf-item-1'])),
-      seriesItemRefs: Object.fromEntries(ids.map((id) => [id, 'jf-series-1'])),
-    });
-    await h.settle();
-    const unit = await unitOf();
-    expect((await h.get(unit.workId))?.jellyfinItemRef).toBe('jf-series-1');
-    expect((await h.admin.query(api.api.library.detail, { workId: unit.workId }))!.work).toMatchObject({
-      jellyfinItemPath: '/web/#/details?id=jf-series-1&serverId=srv1',
-    });
-  });
-
-  test('is absent while the Publication is pending', async () => {
-    await startSetup();
-    await completeSetup();
-    await toLeasedPublish();
-    const unit = (await h.all('units')).find((u) => u.tmdbSeason === 1 && u.tmdbEpisode === 1)!;
-    expect(await h.admin.query(api.api.units.timeline, { unitId: unit._id })).not.toHaveProperty('jellyfinItemPath');
-  });
-
-  test("is absent for a version that isn't the primary", async () => {
-    const unit = await published();
-    await h.t.run(async (ctx) => {
-      for (const version of await ctx.db.query('fileVersions').collect()) await ctx.db.patch(version._id, { kind: 'original' });
-    });
-    expect(await h.admin.query(api.api.units.timeline, { unitId: unit._id })).not.toHaveProperty('jellyfinItemPath');
-  });
-});
-
 describe('system.status', () => {
   test('carries the Jellyfin status, without the key', async () => {
     await startSetup();
@@ -501,149 +384,3 @@ async function failSetupWith(reason: 'credentialsNeeded') {
   const job = await setupJob();
   await w.fail(job, 'jellyfinSetupNeeded', 'Jellyfin refused the admin sign-in.', { reason, step: 'apiKey' });
 }
-
-/** The Grab's run up to its publish job, which the worker has claimed. */
-async function toLeasedPublish() {
-  await h.indexer(E1_RELEASES);
-  await h.subscribe();
-  await w.submitAll();
-  await h.settle();
-  await w.completed(await h.activeDownload());
-  await h.settle();
-  await w.importAll();
-  await h.settle();
-  const [job] = await w.claim('publish');
-  return job!;
-}
-
-describe('publishing waits for setup', () => {
-  test('a publish failing with jellyfinSetupNeeded waits 30 min without counting an attempt, and raises nothing by itself', async () => {
-    const job = await toLeasedPublish();
-    await w.fail(job, 'jellyfinSetupNeeded', 'Jellyfin is not set up yet.');
-    const row = await h.get(job.jobId);
-    expect(row).toMatchObject({ status: 'waiting', attempt: 0, failureCode: 'jellyfinSetupNeeded' });
-    expect(row!.availableAt! - Date.now()).toBeGreaterThan(29 * 60_000);
-    expect((await h.all('publications'))[0]!.state).toBe('pending');
-    expect((await h.all('grabs'))[0]!.state).toBe('publishing');
-    expect(await openIssues()).toEqual([]);
-  });
-
-  test("a leased publish whose Grab was cancelled doesn't wait for setup: the cancelled-Grab check runs first", async () => {
-    const job = await toLeasedPublish();
-    await h.admin.mutation(api.api.units.cancelGrab, { grabId: (await h.all('grabs'))[0]!._id });
-    await w.fail(job, 'jellyfinSetupNeeded', 'Jellyfin is not set up yet.');
-    await h.settle();
-    expect(await h.get(job.jobId)).toMatchObject({ status: 'cancelled' });
-    expect((await h.all('grabs'))[0]!.state).toBe('cancelled');
-  });
-
-  test('a cancel of the Grab ends the waiting publish at once', async () => {
-    const job = await toLeasedPublish();
-    await w.fail(job, 'jellyfinSetupNeeded', 'Jellyfin is not set up yet.');
-    await h.admin.mutation(api.api.units.cancelGrab, { grabId: (await h.all('grabs'))[0]!._id });
-    await h.settle();
-    expect(await h.get(job.jobId)).toMatchObject({ status: 'cancelled' });
-    expect((await h.all('grabs'))[0]!.state).toBe('cancelled');
-  });
-});
-
-describe("the check at publish: Jellyfin's reading against the Unit", () => {
-  /** Completes the run's publish of S01E01 with what Jellyfin read. */
-  async function publishAs(reading: TargetReading) {
-    const job = await toLeasedPublish();
-    const ids = job.payload.class === 'publish' ? job.payload.publicationIds : [];
-    await w.complete(job, {
-      class: 'publish',
-      targetItemRefs: Object.fromEntries(ids.map((id) => [id, 'jf-item-1'])),
-      readings: Object.fromEntries(ids.map((id) => [id, reading])),
-    });
-    await h.settle();
-    const unit = (await h.all('units')).find((u) => u.tmdbSeason === 1 && u.tmdbEpisode === 1)!;
-    const detail = await h.admin.query(api.api.library.detail, { workId: unit.workId });
-    return { unit, row: detail!.units.find((r) => r.unitId === unit._id)!, publications: await h.all('publications'), issues: await openIssues() };
-  }
-
-  test('an episode Jellyfin numbers as its Unit is visible, and the run is done', async () => {
-    const { row, publications, issues } = await publishAs({ kind: 'episode', season: 1, episode: 1 });
-    expect(publications.map((p) => [p.state, p.targetItemRef])).toEqual([['visible', 'jf-item-1']]);
-    expect(issues).toEqual([]);
-    expect(row.state).not.toBe('failed');
-    expect((await h.all('grabs'))[0]!.state).toBe('done');
-  });
-
-  test('a double episode matches each of its Units by its range', async () => {
-    const { publications, issues } = await publishAs({ kind: 'episode', season: 1, episode: 1, episodeEnd: 2 });
-    expect(publications.map((p) => p.state)).toEqual(['visible']);
-    expect(issues).toEqual([]);
-  });
-
-  test('another season and episode: the Publication fails and one Issue says what Jellyfin read', async () => {
-    const { unit, row, publications, issues } = await publishAs({ kind: 'episode', season: 0, episode: 26 });
-    expect(publications.map((p) => [p.state, p.targetItemRef])).toEqual([['failed', undefined]]);
-    expect(issues.map((i) => [i.unitId, i.failureCode, i.class, i.fixActions, i.detail])).toEqual([
-      [
-        unit._id,
-        'jellyfinMisread',
-        'system',
-        ['moveToLibraryNaming', 'dismiss'],
-        'Jellyfin reads this file as S00E26, not S01E01; rename it to library naming.',
-      ],
-    ]);
-    expect(row.state).toBe('failed');
-  });
-
-  test("an episode filed under another folder's series fails, with the series in the Issue", async () => {
-    const { issues } = await publishAs({ kind: 'episode', season: 1, episode: 1, otherSeries: true });
-    expect(issues.map((i) => i.detail)).toEqual(['Jellyfin files this file under another series than Harbour Lights; rename it to library naming.']);
-  });
-
-  test('a movie Jellyfin lists as something other than a movie in the Movies library fails', async () => {
-    const { unitId, jobId } = await h.t.run(async (ctx) => {
-      const workId = await ctx.db.insert('works', {
-        libraryId: h.libraries.movies,
-        kind: 'movie',
-        title: 'Quiet Harbour',
-        year: 2020,
-        numberingScheme: 'standard',
-        releaseProfileId: h.libraries.releaseProfileId,
-        monitorNewUnits: false,
-        folder: 'Quiet Harbour (2020)',
-      });
-      const unitId = await ctx.db.insert('units', { workId, kind: 'movie', title: 'Quiet Harbour', monitored: true, derivedState: 'wanted' });
-      const library = (await ctx.db.get(h.libraries.movies))!;
-      const path = `${library.rootPath}/Quiet Harbour (2020)/quiet.harbour.mkv`;
-      const fileId = await ctx.db.insert('files', { path, sizeBytes: 1, inode: '2049:7', origin: 'scan', role: 'source', keepsName: true });
-      await ctx.db.insert('fileUnits', { fileId, unitId });
-      const fileVersionId = await ctx.db.insert('fileVersions', { unitId, fileId, kind: 'primary', playbackProfileId: library.playbackProfileId, fits: true });
-      const publicationId = await ctx.db.insert('publications', { unitId, fileVersionId, generation: 0, target: 'jellyfin', state: 'pending' });
-      const jobId = await enqueueJob(ctx, {
-        payload: {
-          class: 'publish',
-          publicationIds: [publicationId],
-          workFolderPath: `${library.rootPath}/Quiet Harbour (2020)`,
-          items: [{ publicationId, path }],
-          library: { libraryId: library._id, root: library.rootPath, kind: 'movies' },
-        },
-        idempotencyKey: `${publicationId}:publish:0`,
-      });
-      await ctx.db.patch(publicationId, { jobId });
-      return { unitId, jobId };
-    });
-    const job = (await w.claim('publish')).find((j) => j.jobId === jobId)!;
-    const [publicationId] = job.payload.class === 'publish' ? job.payload.publicationIds : [];
-    await w.complete(job, { class: 'publish', targetItemRefs: { [publicationId!]: 'jf-video' }, readings: { [publicationId!]: { kind: 'other' } } });
-    expect((await h.all('publications')).map((p) => p.state)).toEqual(['failed']);
-    expect((await openIssues()).map((i) => [i.unitId, i.detail])).toEqual([
-      [unitId, "Jellyfin doesn't list this file as a movie in the Movies library; rename it to library naming."],
-    ]);
-  });
-
-  test('a worker that sends no readings is taken at its word', async () => {
-    await startSetup();
-    await completeSetup();
-    const job = await toLeasedPublish();
-    const ids = job.payload.class === 'publish' ? job.payload.publicationIds : [];
-    await w.complete(job, { class: 'publish', targetItemRefs: Object.fromEntries(ids.map((id) => [id, 'jf-item-1'])) });
-    expect((await h.all('publications')).map((p) => p.state)).toEqual(['visible']);
-  });
-});

@@ -11,8 +11,7 @@ import { STORAGE_AREAS, StorageArea } from './kinds.ts';
 import { ActivePlay, ProbeSummary } from './playback.ts';
 import { SeedGoal } from './seedGoal.ts';
 
-/** Rises on any breaking change to this package. */
-export const PROTOCOL_VERSION = 5;
+export const PROTOCOL_VERSION = 6;
 
 /** The arguments every worker call carries. */
 export const WorkerCall = z.object({

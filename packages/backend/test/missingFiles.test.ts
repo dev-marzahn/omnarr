@@ -300,8 +300,6 @@ describe('a missing file that comes back', () => {
     expect((await file(fileId))!.missingSince).toBeUndefined();
     expect(await openIssues()).toEqual([]);
     expect((await unit())!.derivedState).toBe('ready');
-    const [publish] = await jobsOf('publish');
-    expect(publish!.payload).toMatchObject({ class: 'publish', items: [{ path: WEBDL_PATH }] });
   });
 });
 
@@ -355,9 +353,6 @@ describe('a new release for a missing file', () => {
       [fileId, 'alternate'],
       [freshId, 'primary'],
     ]);
-    const publications = await t.run((ctx) => ctx.db.query('publications').collect());
-    expect(publications.map((publication) => publication.fileVersionId)).toEqual([versions[1]!._id]);
-    expect(await jobsOf('publish')).toEqual([]);
     expect(await deletes()).toEqual([]);
     expect((await unit())!.derivedState).toBe('ready');
   });

@@ -21,12 +21,14 @@ export async function primaryVersionsOf(ctx: QueryCtx, unitId: Id<'units'>): Pro
   return (await libraryVersionsOf(ctx, unitId)).filter((version) => version.kind === 'primary');
 }
 
+export const isPlayableFile = (file: Doc<'files'> | null): file is Doc<'files'> => file !== null && file.missingSince === undefined && file.probe !== undefined;
+
 export async function primaryFileOf(ctx: QueryCtx, unitId: Id<'units'>): Promise<Doc<'files'> | null> {
   const newestFirst = (await libraryVersionsOf(ctx, unitId)).reverse();
   for (const version of newestFirst) {
     if (version.kind !== 'primary') continue;
     const file = await ctx.db.get(version.fileId);
-    if (file && file.missingSince === undefined) return file;
+    if (isPlayableFile(file)) return file;
   }
   return null;
 }

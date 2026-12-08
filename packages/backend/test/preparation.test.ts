@@ -379,7 +379,7 @@ describe('results.prepared', () => {
     w = await prepareWorker(t);
   });
 
-  test('replace: the output is staged with a pending Publication and one publish job; the source’s rows are gone; the Unit shows preparing until it is visible', async () => {
+  test('replace: the output becomes primary in place and probed; the source’s rows are gone; the Unit is ready', async () => {
     const { fileId } = await seedFile(t, { unitIds: [pilot] });
     await runDecide(fileId);
     const { result, payload } = await w.prepareNext();
@@ -397,21 +397,8 @@ describe('results.prepared', () => {
     });
     expect((await all('fileUnits')).map((link) => [link.fileId, link.unitId])).toEqual([[output!._id, pilot]]);
     const [version] = await all('fileVersions');
-    expect(version).toMatchObject({ unitId: pilot, fileId: output!._id, kind: 'staged', fits: true, playbackProfileId: payload.targetProfileId });
-    const [publication] = await all('publications');
-    expect(publication).toMatchObject({ unitId: pilot, fileVersionId: version!._id, state: 'pending', generation: 0 });
-
-    const publish = (await all('jobs')).find((job) => job.class === 'publish')!;
-    expect(publish).toMatchObject({ idempotencyKey: `${publication!._id}:publish:0`, status: 'queued' });
-    expect(publication!.jobId).toBe(publish._id);
-    expect(publish.payload).toEqual({
-      class: 'publish',
-      publicationIds: [publication!._id],
-      workFolderPath: '/data/library/series/Show (2019) [tmdbid-123]',
-      items: [{ publicationId: publication!._id, path: output!.path }],
-      library: { libraryId: libraries.series, root: '/data/library/series', kind: 'series' },
-    });
-    expect(await stateOf(pilot)).toBe('preparing');
+    expect(version).toMatchObject({ unitId: pilot, fileId: output!._id, kind: 'primary', fits: true, playbackProfileId: payload.targetProfileId });
+    expect(await stateOf(pilot)).toBe('ready');
   });
 
   test('keep: the source becomes the original under originals/, with no Publication; a later profile edit prepares from it', async () => {
@@ -435,15 +422,8 @@ describe('results.prepared', () => {
     const versions = await all('fileVersions');
     expect(versions.map((version) => [version.fileId === fileId ? 'source' : 'output', version.kind])).toEqual([
       ['source', 'original'],
-      ['output', 'staged'],
+      ['output', 'primary'],
     ]);
-    const publications = await all('publications');
-    expect(publications.map((publication) => publication.fileVersionId)).toEqual([versions[1]!._id]);
-    expect(await stateOf(film)).toBe('preparing');
-
-    // Published: the staged version is the primary, and the film is ready. A 720p cap then prepares the original again.
-    await w.publishAll();
-    expect((await get(versions[1]!._id))!.kind).toBe('primary');
     expect(await stateOf(film)).toBe('ready');
     await admin.mutation(api.api.playback.update, {
       libraryId: libraries.movies,
@@ -460,14 +440,13 @@ describe('results.prepared', () => {
       replacesPath: (await get(earlier))!.path,
     });
 
-    // The new output takes the earlier one's place: same name, so its rename replaced the file, and only its rows go.
     const [next] = await w.claim();
     await w.complete(next!, preparedResult(w.payloadOf(next!), { sidecarLanguages: [], originalPath: source.path, inode: '2049:901' }));
     expect(await get(earlier)).toBeNull();
     const after = await all('fileVersions');
     expect(after.map((version) => [version.fileId === fileId ? 'source' : version.fileId === earlier ? 'earlier' : 'new', version.kind])).toEqual([
       ['source', 'original'],
-      ['new', 'staged'],
+      ['new', 'primary'],
     ]);
     expect((await all('jobs')).filter((job) => job.class === 'maintenance')).toEqual([]);
   });
@@ -642,28 +621,12 @@ describe('a kept original that fits is restored', () => {
     expect((await all('fileUnits')).map((link) => link.fileId)).toEqual([originalId]);
     const [version, ...others] = await all('fileVersions');
     expect(others).toEqual([]);
-    expect(version).toMatchObject({ fileId: originalId, unitId: pilot, kind: 'staged', fits: true, playbackProfileId: payload.targetProfileId });
-    const [publication, ...morePublications] = await all('publications');
-    expect(morePublications).toEqual([]);
-    expect(publication).toMatchObject({ fileVersionId: version!._id, state: 'pending', generation: 0 });
+    expect(version).toMatchObject({ fileId: originalId, unitId: pilot, kind: 'primary', fits: true, playbackProfileId: payload.targetProfileId });
     const jobs = await all('jobs');
     expect(jobs.filter((j) => j.class === 'maintenance')).toEqual([]);
-    const publish = jobs.find((j) => j.class === 'publish')!;
-    expect(publish).toMatchObject({ idempotencyKey: `${publication!._id}:publish:0`, status: 'queued' });
-    expect(publish.payload).toEqual({
-      class: 'publish',
-      publicationIds: [publication!._id],
-      workFolderPath: '/data/library/series/Show (2019) [tmdbid-123]',
-      items: [{ publicationId: publication!._id, path: restoredPath }],
-      library: { libraryId: libraries.series, root: '/data/library/series', kind: 'series' },
-    });
     expect(await get(payload.renditionId)).toMatchObject({ state: 'done', outputFileId: originalId, encoder: 'copy' });
     const done = (await all('events')).find((event) => event.unitId === pilot && event.data?.to === 'done')!;
     expect(done.message).toBe("Original restored: the kept original fits the library's target.");
-    expect(await stateOf(pilot)).toBe('preparing');
-
-    await w.publishAll();
-    expect((await get(version!._id))!.kind).toBe('primary');
     expect(await stateOf(pilot)).toBe('ready');
   });
 
@@ -694,9 +657,6 @@ describe('a kept original that fits is restored', () => {
       (await all('jobs')).flatMap((j) =>
         j.payload?.class === 'rung' && !j.cancelRequested ? [[j.payload.sourceFileId, j.payload.sourcePath, j.payload.height]] : [],
       );
-    expect(await rungSources()).toEqual([]);
-
-    await w.publishAll();
     expect(await rungSources()).toEqual([[originalId, restoredPath, 720]]);
   });
 
@@ -706,7 +666,6 @@ describe('a kept original that fits is restored', () => {
       draft: { mode: 'devices', devices: DEFAULT_DEVICES, keepOriginal: true, rungs: [] },
     });
     const { originalId, primaryId } = await seedKeptOriginal(WEBDL_PROBE);
-    // The primary fits, so this one is "Prepare now".
     await runStart(originalId, 'manual');
     const [job] = await w.claim();
     const payload = w.payloadOf(job!);
@@ -717,7 +676,7 @@ describe('a kept original that fits is restored', () => {
     expect((await all('jobs')).filter((j) => j.class === 'maintenance')).toEqual([]);
     expect((await all('fileVersions')).map((version) => [version.fileId === originalId ? 'original' : 'new', version.kind])).toEqual([
       ['original', 'original'],
-      ['new', 'staged'],
+      ['new', 'primary'],
     ]);
   });
 
@@ -755,26 +714,12 @@ describe('a primary the tracked-file check found gone is never retired', () => {
 
   const OLD = `${SEASON_1}/Show (2019) - S01E02 [HDTV-720p][AAC 2.0][h264]-OLD.mp4`;
   const missing = (fileId: Id<'files'>) => t.run((ctx) => ctx.db.patch(fileId, { missingSince: 1, missingSeenAt: 0 }));
-  const publicationOf = async (fileId: Id<'files'>) => {
-    const version = (await all('fileVersions')).find((row) => row.fileId === fileId)!;
-    return (await all('publications')).find((row) => row.fileVersionId === version._id)!;
-  };
   const missingFileAOfEachKindARetireCanMeet: Record<string, () => Promise<Id<'files'>>> = {
     'the missing download itself': async () => (await seedFile(t, { unitIds: [pilot], path: OLD, fits: true })).fileId,
     'a scanned file (the user’s own)': async () =>
       (await seedFile(t, { unitIds: [pilot], path: OLD, origin: 'scan', keepsName: true, release: null, fits: true })).fileId,
-    'a misread one': async () => {
-      const { fileId } = await seedFile(t, { unitIds: [pilot], path: OLD, fits: true });
-      const { _id } = await publicationOf(fileId);
-      await t.run((ctx) => ctx.db.patch(_id, { state: 'failed', targetItemRef: undefined }));
-      return fileId;
-    },
-    'a pending one (its Publication not done)': async () => {
-      const { fileId } = await seedFile(t, { unitIds: [pilot], path: OLD, fits: true });
-      const { _id } = await publicationOf(fileId);
-      await t.run((ctx) => ctx.db.patch(_id, { state: 'pending', targetItemRef: undefined }));
-      return fileId;
-    },
+    'an unprobed one': async () => (await seedFile(t, { unitIds: [pilot], path: OLD, fits: true, probe: null })).fileId,
+    'a staged one': async () => (await seedFile(t, { unitIds: [pilot], path: OLD, kind: 'staged', fits: true })).fileId,
     'a kept original': async () => (await seedFile(t, { unitIds: [pilot], path: ORIGINAL_PATH, kind: 'original', published: false })).fileId,
   };
 
@@ -843,17 +788,13 @@ describe('an episode end to end: import, decide, prepare, record, publish, ready
     await h.settle();
     await w.importAll();
     await h.settle();
-    await w.publishAll();
-    await h.settle();
 
-    // Step 2: the run's finish decided the file needs audio, subtitle and remux, in group 0.
     const e1 = (await h.unit(showId, 1, 1))._id;
     expect((await h.get(e1))!.derivedState).toBe('preparing');
     const [rendition] = await h.all('renditions');
     expect(rendition).toMatchObject({ steps: ['audio', 'subtitle', 'remux'], reason: 'import', state: 'pending' });
     const source = (await h.all('files'))[0]!;
 
-    // Step 3: the worker prepares it and swaps it in.
     const p = await prepareWorker(h.t);
     const { result } = await p.prepareNext();
     if (result.noChange) throw new Error('expected an output');
@@ -861,15 +802,9 @@ describe('an episode end to end: import, decide, prepare, record, publish, ready
       '/data/library/series/Harbour Lights (2021) [tmdbid-900001]/Season 01/Harbour Lights (2021) - S01E01 [AMZN][WEBDL-1080p][AAC 2.0][h264]-GRP.mp4',
     );
     expect(await h.get(source._id)).toBeNull();
-    expect((await h.get(e1))!.derivedState).toBe('preparing');
-
-    // Step 4: the publish makes the staged MP4 the primary, visible: ready.
-    await w.publishAll();
-    await h.settle();
     const versions = await h.all('fileVersions');
     expect(versions.map((version) => [version.kind, version.fits])).toEqual([['primary', true]]);
     expect((await h.get(versions[0]!.fileId))!).toMatchObject({ path: result.outputPath, origin: 'prepared', sidecars: result.sidecars });
-    expect((await h.all('publications')).map((publication) => publication.state)).toEqual(['visible']);
     expect((await h.get(e1))!.derivedState).toBe('ready');
   });
 });

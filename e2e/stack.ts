@@ -850,32 +850,6 @@ export const logs = (service: string) => compose(['logs', '--no-color', service]
 /** The same, each line with Docker's timestamp: the e2e measures job times from the worker's log. */
 export const timestampedLogs = (service: string) => compose(['logs', '--no-color', '--timestamps', service], ['test', 'worker', 'worker-old']);
 
-/** Jellyfin's episodes, by path, read with the key setup stored. */
-export async function jellyfinItems(d: Deployment): Promise<{ Id: string; Path?: string; Type: string }[]> {
-  const [server] = rows<{ apiKey?: string }>(d.env, 'jellyfinServer');
-  const response = await fetch(`${d.jellyfinUrl}/Items?Recursive=true&Fields=Path&IncludeItemTypes=Episode`, {
-    headers: { authorization: `MediaBrowser Token="${server?.apiKey}"` },
-  });
-  return ((await response.json()) as { Items: { Id: string; Path?: string; Type: string }[] }).Items;
-}
-
-/** An episode or series as Jellyfin lists it, with the numbers it read from the path. */
-export type JellyfinListed = { Id: string; Path?: string; Type: string; ParentIndexNumber?: number; IndexNumber?: number; SeriesId?: string };
-
-/** Jellyfin's series and episodes, with their paths, numbers and series, read with the key setup stored. */
-export async function jellyfinSeriesItems(d: Deployment): Promise<{ series: JellyfinListed[]; episodes: JellyfinListed[] }> {
-  const [server] = rows<{ apiKey?: string }>(d.env, 'jellyfinServer');
-  const list = async (type: string) =>
-    (
-      (await (
-        await fetch(`${d.jellyfinUrl}/Items?Recursive=true&Fields=Path&IncludeItemTypes=${type}`, {
-          headers: { authorization: `MediaBrowser Token="${server?.apiKey}"` },
-        })
-      ).json()) as { Items: JellyfinListed[] }
-    ).Items;
-  return { series: await list('Series'), episodes: await list('Episode') };
-}
-
 /**
  * The planted secrets, which no output may hold: the indexer key, the NNTP password,
  * this run's worker token, admin password and instance secret, Jellyfin's API key and the control

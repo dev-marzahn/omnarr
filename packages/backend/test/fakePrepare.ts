@@ -118,32 +118,30 @@ export function seedUnit(t: Backend, workId: Id<'works'>, episode: number, title
 export type SeedFile = {
   unitIds: Id<'units'>[];
   path?: string;
-  probe?: ProbeSummary;
+  probe?: ProbeSummary | null;
   origin?: Doc<'files'>['origin'];
   role?: Doc<'files'>['role'];
   keepsName?: boolean;
-  /** The release title the file came from; none for a scanned file. */
   release?: string | null;
   kind?: FileVersionKind;
   fits?: boolean;
-  /** A `visible` Publication per version (a published primary); off for originals. */
   published?: boolean;
   sidecars?: Sidecar[];
   inode?: string;
 };
 
-/** A library file with its links, a version per Unit on its library's profile and, by default, a visible Publication. */
 export function seedFile(t: Backend, file: SeedFile): Promise<{ fileId: Id<'files'>; versionIds: Id<'fileVersions'>[] }> {
   return t.run(async (ctx) => {
     const unit = (await ctx.db.get(file.unitIds[0]!))!;
     const work = (await ctx.db.get(unit.workId))!;
     const library = (await ctx.db.get(work.libraryId))!;
     const release = file.release === undefined ? WEBDL_RELEASE : file.release;
+    const probe = file.probe === null ? undefined : (file.probe ?? WEBDL_PROBE);
     const fileId = await ctx.db.insert('files', {
       path: file.path ?? WEBDL_PATH,
       sizeBytes: 1_500_000_000,
       inode: file.inode ?? '2049:100',
-      probe: file.probe ?? WEBDL_PROBE,
+      ...(probe ? { probe } : {}),
       origin: file.origin ?? 'download',
       role: file.role ?? 'source',
       ...(release === null ? {} : { release: parseRelease(release, work.kind) }),
@@ -161,8 +159,6 @@ export function seedFile(t: Backend, file: SeedFile): Promise<{ fileId: Id<'file
         fits: file.fits ?? false,
       });
       versionIds.push(fileVersionId);
-      if (file.published ?? (file.kind ?? 'primary') === 'primary')
-        await ctx.db.insert('publications', { unitId, fileVersionId, generation: 0, target: 'jellyfin', state: 'visible', targetItemRef: `jf-${unitId}` });
     }
     return { fileId, versionIds };
   });
@@ -249,16 +245,6 @@ export async function prepareWorker(t: Backend, workerId = 'prepare-worker') {
         ...(artifactStorageId ? { artifactStorageId } : {}),
       }),
     heartbeat: () => t.mutation(api.jobs.worker.heartbeat, { ...worker, sessionId, storage: storageSpace() }),
-    /** Claims every queued publish and completes it: Jellyfin sees every file. */
-    async publishAll(): Promise<void> {
-      const jobs = await t.mutation(api.jobs.queue.claim, { ...worker, sessionId, class: 'publish', max: 10 });
-      for (const job of jobs) {
-        if (job.payload.class !== 'publish') continue;
-        const targetItemRefs = Object.fromEntries(job.payload.publicationIds.map((id) => [id, `jf-${id}`]));
-        await t.mutation(api.jobs.queue.complete, { ...worker, jobId: job.jobId, leaseEpoch: job.leaseEpoch, result: { class: 'publish', targetItemRefs } });
-      }
-    },
-    /** Claims the next prepare job and completes it as the real worker would. */
     async prepareNext(extra: Parameters<typeof preparedResult>[1] = {}): Promise<{ job: LeasedJob; payload: PreparePayload; result: PrepareResult }> {
       const [job] = await claim(1);
       if (!job) throw new Error('no prepare job queued');

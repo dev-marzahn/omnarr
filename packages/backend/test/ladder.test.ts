@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, test, vi } from 'vite-plus/tes
 import { api, internal } from '../convex/_generated/api';
 import type { Doc, Id } from '../convex/_generated/dataModel';
 import { unitSnapshot } from '../convex/lib/derivedState';
-import { publishAt, unitsRetitled } from '../convex/library/naming';
+import { unitsRetitled } from '../convex/library/naming';
 import { syncRungs } from '../convex/pipeline/ladder';
 import { decide, retireOldVersions } from '../convex/pipeline/preparation';
 import { playablePrimary } from '../convex/pipeline/upgrades';
@@ -122,9 +122,6 @@ describe('a Primary queues its Rungs', () => {
     expect(await rungRenditions()).toEqual([]);
 
     await w.prepareNext();
-    await settle();
-    expect(await rungRenditions()).toEqual([]);
-    await w.publishAll();
     await settle();
 
     const prepared = (await all('fileVersions')).find((version) => version.kind === 'primary')!.fileId;
@@ -296,17 +293,16 @@ describe('an upgrade', () => {
       probe: PREPARED_PROBE,
       kind: 'staged',
       fits: true,
-      published: false,
-    });
-    await t.run(async (ctx) => {
-      await ctx.db.insert('publications', { unitId: pilot, fileVersionId: versionIds[0]!, generation: 0, target: 'jellyfin', state: 'pending' });
-      await publishAt(ctx, upgrade, newPath, { waiting: true }, 'Publishing the upgrade.');
     });
     expect((await rungFiles()).map((file) => file.path)).toEqual([PILOT_720]);
     const oldRung = (await rungFiles())[0]!;
     expect((await get(old480._id))!.state).toBe('pending');
 
-    await w.publishAll();
+    await t.run(async (ctx) => {
+      await ctx.db.patch(versionIds[0]!, { kind: 'primary' });
+      await retireOldVersions(ctx, pilot, upgrade);
+      await syncRungs(ctx, upgrade, 'import');
+    });
     await settle();
 
     expect(await rungFiles()).toEqual([]);
@@ -381,7 +377,7 @@ describe('a title change renames the Primary', () => {
       job.payload?.class === 'rung' && job.status === 'queued' ? [[job.payload.sourcePath, job.payload.height, job.payload.outputPath]] : [],
     );
     const base = renamedTo.slice(SEASON_1.length + 1, -'.mp4'.length);
-    expect(queued.sort()).toEqual([
+    expect(queued.sort((a, b) => Number(a[1]) - Number(b[1]))).toEqual([
       [renamedTo, 480, `${LADDER_SEASON_1}/${base} - 480p.mp4`],
       [renamedTo, 720, `${LADDER_SEASON_1}/${base} - 720p.mp4`],
     ]);

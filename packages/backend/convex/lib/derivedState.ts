@@ -5,7 +5,7 @@ import { deriveUnitState, playsNow, type UnitSnapshot, type UnitState } from '@o
 
 import type { Doc, Id } from '../_generated/dataModel';
 import type { MutationCtx, QueryCtx } from '../_generated/server';
-import { libraryVersionsOf } from '../library/primary';
+import { isPlayableFile, libraryVersionsOf } from '../library/primary';
 import { pendingPreparationsOf } from './renditions';
 
 /** The state a Unit starts with: nothing exists for it yet but its own fields. */
@@ -48,25 +48,15 @@ export async function unitSnapshot(ctx: QueryCtx, unit: Doc<'units'>, now: numbe
     }
   }
 
-  const visible = new Set<Id<'fileVersions'>>();
-  const pending = new Set<Id<'fileVersions'>>();
-  const publications = await ctx.db
-    .query('publications')
-    .withIndex('by_unit', (q) => q.eq('unitId', unit._id))
-    .collect();
-  for (const publication of publications) {
-    // A re-publish (`pending` with the earlier item) still plays, so it counts as visible.
-    if (publication.state === 'visible' || (publication.state === 'pending' && publication.targetItemRef !== undefined)) visible.add(publication.fileVersionId);
-    // Rule 6 reads it for a `staged` version waiting for its publish.
-    if (publication.state === 'pending') pending.add(publication.fileVersionId);
-  }
   const versions = await libraryVersionsOf(ctx, unit._id);
+  const versionStates = await Promise.all(
+    versions.map(async (version) => {
+      const file = version.kind === 'primary' ? await ctx.db.get(version.fileId) : null;
+      return { kind: version.kind, fits: version.fits, visible: isPlayableFile(file) };
+    }),
+  );
 
   const attempt = unit.lastSearchAttemptId ? await ctx.db.get(unit.lastSearchAttemptId) : null;
-  for (const version of versions) {
-    const goneFromDiskWhateverJellyfinLastSaid = visible.has(version._id) && (await isMissing(ctx, version.fileId));
-    if (goneFromDiskWhateverJellyfinLastSaid) visible.delete(version._id);
-  }
 
   return {
     now,
@@ -77,12 +67,7 @@ export async function unitSnapshot(ctx: QueryCtx, unit: Doc<'units'>, now: numbe
       : undefined,
     hasOpenIssue: openIssue !== null,
     hasPendingRendition,
-    versions: versions.map((version) => ({
-      kind: version.kind,
-      fits: version.fits,
-      visible: visible.has(version._id),
-      ...(pending.has(version._id) ? { pendingPublication: true } : {}),
-    })),
+    versions: versionStates,
     lastSearchState: attempt?.state,
   };
 }

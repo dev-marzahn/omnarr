@@ -49,8 +49,6 @@ async function succeed() {
   await h.settle();
   await w.importAll();
   await h.settle();
-  await w.publishAll();
-  await h.settle();
 }
 
 describe('issues.list and issues.counts', () => {
@@ -178,30 +176,6 @@ describe('issues.act: the fix actions', () => {
     expect(grabs).toHaveLength(2);
     expect(grabs[1]).toMatchObject({ candidateId: failedGrab.candidateId, state: 'submitting' });
     expect((await list()).inProgress).toEqual([expect.objectContaining({ issueId: issue._id })]);
-  });
-
-  test('retryNow on jellyfinUnavailable publishes the recorded file again; the publish resolves the Issue', async () => {
-    await w.submitAll();
-    await h.settle();
-    await w.completed(await h.activeDownload());
-    await h.settle();
-    await w.importAll();
-    await h.settle();
-    for (let attempt = 0; attempt < DEFAULT_LIMITS.maxAttempts.publish; attempt++) {
-      const [job] = await w.claim('publish');
-      await w.fail(job!, 'jellyfinUnavailable');
-      await h.t.mutation(internal.jobs.queue.wake, { jobId: job!.jobId });
-    }
-    await h.settle();
-    const issue = await openIssue();
-    expect(issue.failureCode).toBe('jellyfinUnavailable');
-
-    await act(issue._id, 'retryNow');
-    expect((await h.all('publications'))[0]).toMatchObject({ state: 'pending', generation: 1 });
-    await w.publishAll();
-    await h.settle();
-    expect((await h.get(issue._id))!.state).toBe('resolved');
-    expect((await h.all('publications'))[0]!.state).toBe('visible');
   });
 
   test('retryNow on diskFull wakes the jobs waiting for space at once', async () => {

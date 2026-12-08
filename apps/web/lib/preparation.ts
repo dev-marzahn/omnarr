@@ -172,7 +172,7 @@ export function prepareAllToast(queued: number): { title: string; description?: 
 const KIND_ORDER: FileRow['kind'][] = ['primary', 'staged', 'original', 'alternate'];
 const KIND_LABEL: Record<FileRow['kind'], string> = {
   primary: 'In the library',
-  staged: 'Prepared · waiting for Jellyfin',
+  staged: 'Waiting for preparation',
   original: 'Kept original',
   alternate: 'Alternate version',
 };

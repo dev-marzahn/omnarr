@@ -9,7 +9,7 @@ import { DownloadClientsDetail } from '../downloadClients.ts';
 import { EventKind, EventStage } from '../events.ts';
 import { FailureCode } from '../failures.ts';
 import { IndexerRow } from '../indexer.ts';
-import { JobClass } from '../kinds.ts';
+import { StoredJobClass } from '../kinds.ts';
 import { IssueList } from './issues.ts';
 import { SystemStatus } from './system.ts';
 
@@ -17,7 +17,7 @@ import { SystemStatus } from './system.ts';
 export const JobRow = z
   .object({
     jobId: zid('jobs'),
-    class: JobClass,
+    class: StoredJobClass,
     /** A maintenance job's action. */
     action: z.string().optional(),
     status: z.enum(['queued', 'waiting', 'leased', 'done', 'failed', 'cancelled']),

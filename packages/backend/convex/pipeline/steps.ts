@@ -195,93 +195,6 @@ export const startImport = internalMutation({
   },
 });
 
-/**
- * A `publish` job's idempotency key: `${publicationId}:publish:${generation}`
- * of the lowest Publication ID in string order. Undefined for no Publications.
- */
-export function publishKey(publications: { _id: Id<'publications'>; generation: number }[]): string | undefined {
-  const [lowest] = [...publications].sort((a, b) => (a._id < b._id ? -1 : a._id > b._id ? 1 : 0));
-  return lowest && `${lowest._id}:publish:${lowest.generation}`;
-}
-
-/** A run's publish jobs: keyed by their Publications, so they are found through the Grab's Units' Publications. */
-export async function runPublishJobs(ctx: QueryCtx, grabId: Id<'grabs'>): Promise<Doc<'jobs'>[]> {
-  const found = new Map<Id<'jobs'>, Doc<'jobs'>>();
-  const rows = await ctx.db
-    .query('grabUnits')
-    .withIndex('by_grab', (q) => q.eq('grabId', grabId))
-    .collect();
-  for (const { unitId } of rows)
-    for (const publication of await ctx.db
-      .query('publications')
-      .withIndex('by_unit', (q) => q.eq('unitId', unitId))
-      .collect()) {
-      const job = publication.jobId && !found.has(publication.jobId) ? await ctx.db.get(publication.jobId) : null;
-      if (job?.grabId === grabId) found.set(job._id, job);
-    }
-  return [...found.values()];
-}
-
-/** Enqueues the publish of the Grab's new primary versions, with a Publication (`pending`) per Unit. */
-export const startPublish = internalMutation({
-  args: { grabId: v.id('grabs') },
-  returns: v.object({ jobId: v.id('jobs') }),
-  handler: async (ctx, { grabId }) => {
-    const { grab, work, library } = await runContext(ctx, grabId);
-    const versions: { unitId: Id<'units'>; fileVersionId: Id<'fileVersions'>; path: string }[] = [];
-    const rows = await ctx.db
-      .query('grabUnits')
-      .withIndex('by_grab', (q) => q.eq('grabId', grabId))
-      .collect();
-    for (const row of rows) {
-      if (row.outcome !== 'imported') continue;
-      const unitVersions = await ctx.db
-        .query('fileVersions')
-        .withIndex('by_unit', (q) => q.eq('unitId', row.unitId))
-        .collect();
-      for (const version of unitVersions) {
-        const file = await ctx.db.get(version.fileId);
-        // An upgrade's fitting file is `staged` until Jellyfin sees it; a held one waits for its preparation.
-        const publishable = version.kind === 'primary' || (version.kind === 'staged' && version.fits);
-        if (publishable && file?.candidateId === grab.candidateId) versions.push({ unitId: row.unitId, fileVersionId: version._id, path: file.path });
-      }
-    }
-    // The Publications come first: the job's payload and key name them.
-    const items = [];
-    for (const version of versions) {
-      const publicationId = await ctx.db.insert('publications', {
-        unitId: version.unitId,
-        fileVersionId: version.fileVersionId,
-        generation: 0,
-        target: 'jellyfin',
-        state: 'pending',
-      });
-      items.push({ publicationId, path: version.path });
-    }
-    const publicationIds = items.map((item) => item.publicationId);
-    const jobId = await enqueueJob(ctx, {
-      payload: {
-        class: 'publish',
-        publicationIds,
-        workFolderPath: workFolder(library, work),
-        items,
-        library: { libraryId: library._id, root: library.rootPath, kind: library.kind },
-      },
-      idempotencyKey: publishKey(publicationIds.map((id) => ({ _id: id, generation: 0 }))) ?? `${grabId}:publish`,
-      grabId,
-      ...(grab.workflowId ? { workflowId: grab.workflowId } : {}),
-    });
-    for (const publicationId of publicationIds) await ctx.db.patch(publicationId, { jobId });
-    if (grab.cancelRequested) await cancelJob(ctx, jobId);
-    return { jobId };
-  },
-});
-
-/**
- * The run's last step: the Grab is `done`, its Units are free, the
- * Issues its success settles are resolved, and preparation is decided for
- * each new file. `grabUnits` outcomes were written at import.
- */
 export const finish = internalMutation({
   args: { grabId: v.id('grabs') },
   returns: v.null(),
@@ -294,7 +207,6 @@ export const finish = internalMutation({
     for (const row of rows) {
       const unit = await ctx.db.get(row.unitId);
       if (unit?.activeGrabId === grabId) await ctx.db.patch(row.unitId, { activeGrabId: undefined });
-      // Transient, bad-release, pipelineError and unknownClientFailure Issues.
       await resolveIssuesForUnit(
         ctx,
         row.unitId,
@@ -302,7 +214,9 @@ export const finish = internalMutation({
           issue.class === 'transient' || issue.class === 'badRelease' || issue.failureCode === 'pipelineError' || issue.failureCode === 'unknownClientFailure',
       );
     }
-    if (grab.state === 'publishing') await transition(ctx, 'grab', grabId, 'done', { kind: 'stageFinished', message: 'Done.' });
+    if (grab.state === 'importing' || grab.state === 'publishing') {
+      await transition(ctx, 'grab', grabId, 'done', { kind: 'stageFinished', message: 'In the library.' });
+    }
     const files = new Set<Id<'files'>>();
     for (const row of rows) {
       if (row.outcome !== 'imported') continue;

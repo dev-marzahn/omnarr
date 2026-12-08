@@ -36,15 +36,12 @@ const TIER1_HEVC = release('s1e1-hevc', 'Harbour.Lights.S01E01.1080p.WEB-DL.AAC2
 
 const fitting = (name: string) => () => [{ relPath: `${name}.mp4`, sizeBytes: 1_000_000 }];
 
-/** Runs the Unit's running Grab to its end: the client accepts and finishes it, the worker imports and publishes. */
 async function runGrab(options: Parameters<FakeWorker['importAll']>[0] = { probe: FITTING_PROBE }) {
   await w.submitAll();
   await h.settle();
   await w.completed(await h.activeDownload());
   await h.settle();
   await w.importAll(options);
-  await h.settle();
-  await w.publishAll();
   await h.settle();
 }
 
@@ -113,7 +110,7 @@ describe('an upgrade to a better release', () => {
     expect(timeline.runs[0]).toMatchObject({ grabId: grab._id, kind: 'upgrade' });
   });
 
-  test('a fitting upgrade file becomes the primary once published, and the old file is deleted', async () => {
+  test('a fitting upgrade file becomes the primary in place and probed, and the old file is deleted', async () => {
     const [old] = await versions();
     list(TIER1);
     await searchNow();
@@ -122,11 +119,6 @@ describe('an upgrade to a better release', () => {
     await w.completed(await h.activeDownload());
     await h.settle();
     await w.importAll({ probe: FITTING_PROBE, files: fitting('Harbour.Lights.S01E01.1080p.WEB-DL.AAC2.0.H.264-TIERONE') });
-    await h.settle();
-    // Until Jellyfin sees the new file, the old one is still the one that plays.
-    expect((await unit()).derivedState).toBe('ready');
-    expect(await versions()).toContainEqual({ kind: 'primary', fits: true, path: old!.path });
-    await w.publishAll();
     await h.settle();
 
     const now = await versions();
@@ -222,19 +214,16 @@ describe('an upgrade file that needs preparation waits under staging/held', () =
     await h.settle();
     const [job] = await w.importAll({ probe: WEB_DL_PROBE });
     await h.settle();
-    await w.publishAll();
-    await h.settle();
     return { old: old!, job: job! };
   }
 
-  test('the import holds the file as a staged source with no Publication, the old file stays the primary, and a prepare starts from it', async () => {
+  test('the import holds the file as a staged source, the old file stays the primary, and a prepare starts from it', async () => {
     const { old, job } = await heldUpgrade();
 
     expect(job.payload).toMatchObject({ holdUnlessFits: expect.any(Object) });
     const now = await versions();
     expect(now).toContainEqual({ kind: 'primary', fits: true, path: old.path });
     expect(now).toContainEqual({ kind: 'staged', fits: false, path: expect.stringMatching(`^/data/staging/held/${job.jobId}/`) });
-    expect(await h.all('publications')).toHaveLength(1);
     const prepare = (await h.all('jobs')).find((row) => row.class === 'prepare')!;
     expect(prepare.payload).toMatchObject({
       sourcePath: expect.stringMatching('^/data/staging/held/'),
@@ -244,12 +233,10 @@ describe('an upgrade file that needs preparation waits under staging/held', () =
     expect((await grabs()).at(-1)).toMatchObject({ kind: 'upgrade', state: 'done' });
   });
 
-  test('the prepared upgrade swaps in: it becomes the primary once published, and the old file and the held source are gone', async () => {
+  test('the prepared upgrade swaps in: it becomes the primary once prepared, and the old file and the held source are gone', async () => {
     await heldUpgrade();
     const p = await prepareWorker(h.t);
     await p.prepareNext();
-    await h.settle();
-    await p.publishAll();
     await h.settle();
 
     const now = await versions();
@@ -434,7 +421,7 @@ describe("an episode's release that also holds the next episode", () => {
   /** The paths of the files a Unit is linked to. */
   const filesOf = async (target: Doc<'units'>) =>
     Promise.all((await h.all('fileUnits')).filter((link) => link.unitId === target._id).map(async (link) => (await h.get(link.fileId))!.path));
-  const visibleOf = async (target: Doc<'units'>) => (await h.all('publications')).filter((p) => p.unitId === target._id && p.state === 'visible');
+  const visibleOf = async (target: Doc<'units'>) => (await h.all('fileVersions')).filter((v) => v.unitId === target._id && v.kind === 'primary');
 
   beforeEach(async () => {
     e2 = await h.unit(workId, 1, 2);

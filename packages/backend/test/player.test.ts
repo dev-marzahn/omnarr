@@ -86,8 +86,28 @@ const stateOf = async (unitId: Id<'units'>) => (await mara.as.query(api.api.play
 async function preparingFirstImport(season: number, episode: number): Promise<Id<'units'>> {
   const unitId = await seedUnit(t, workId, episode, 'First import', season);
   const path = `${SEASON_1}/Show - S0${season}E0${episode}.mkv`;
-  const { versionIds } = await seedFile(t, { unitIds: [unitId], kind: 'staged', path, inode: `2049:${season}0${episode}` });
-  await t.run((ctx) => ctx.db.insert('publications', { unitId, fileVersionId: versionIds[0]!, generation: 0, target: 'jellyfin', state: 'pending' }));
+  const { fileId } = await seedFile(t, { unitIds: [unitId], kind: 'staged', path, inode: `2049:${season}0${episode}` });
+  await t.run(async (ctx) => {
+    const library = (await ctx.db.query('libraries').first())!;
+    const jobId = await ctx.db.insert('jobs', {
+      class: 'prepare',
+      status: 'queued',
+      attempt: 0,
+      maxAttempts: 2,
+      leaseEpoch: 0,
+      idempotencyKey: `preparing:${fileId}`,
+      protocolVersion: 6,
+      cancelRequested: false,
+    });
+    await ctx.db.insert('renditions', {
+      sourceFileId: fileId,
+      jobId,
+      playbackProfileId: library.playbackProfileId,
+      steps: ['video'],
+      reason: 'import',
+      state: 'pending',
+    });
+  });
   return unitId;
 }
 
@@ -909,8 +929,6 @@ describe('the home', () => {
     await t.run(async (ctx) => {
       for (const version of await ctx.db.query('fileVersions').collect())
         if (version.unitId === pilot && version._id !== upgrade.versionIds[0]) await ctx.db.delete(version._id);
-      for (const publication of await ctx.db.query('publications').collect())
-        if (publication.unitId === pilot && publication.fileVersionId !== upgrade.versionIds[0]) await ctx.db.delete(publication._id);
     });
     await settleUnitStates(t);
     expect((await t.run((ctx) => ctx.db.get(pilot)))?.firstPlayableAt).toBe(yearAgo);

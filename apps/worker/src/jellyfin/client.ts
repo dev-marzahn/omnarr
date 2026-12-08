@@ -13,7 +13,6 @@ import {
   type MaintenancePayload,
   type SetupStep,
   type SetupStepState,
-  type TargetReading,
 } from '@omnarr/contracts';
 
 import { JobFailure } from '../runtime/lease.ts';
@@ -135,7 +134,7 @@ export function jellyfinClient(options: JellyfinOptions): JellyfinClient {
       } catch (error) {
         if (!(error instanceof CallError) || now() >= deadline) setupFailure('reachable', error);
       }
-      await sleep(limits.publishPollMs, signal);
+      await sleep(limits.jellyfinPollMs, signal);
     }
   }
 
@@ -297,129 +296,16 @@ export function jellyfinClient(options: JellyfinOptions): JellyfinClient {
     };
   }
 
-  // ---- publish and forget ----
-
-  /** The ready connection's key, or `jellyfinSetupNeeded` with no reason: the job waits for setup without calling Jellyfin. */
   function readyKey(): { authorization: string; connection: JellyfinConnection } {
     const connection = options.connection();
     if (connection?.state !== 'ready' || !connection.apiKey) throw new JobFailure('jellyfinSetupNeeded', "Jellyfin isn't set up yet.");
     return { authorization: tokenAuth(connection.apiKey), connection };
   }
 
-  /** Jellyfin's errors as failures. `onLibrary` marks a call that names the library item, where 12.4's 404 (refresh) or 400 (listing) means it is gone. */
-  const publishFailure = (error: unknown, onLibrary = false): never => {
+  const callFailure = (error: unknown): never => {
     if (!(error instanceof CallError)) throw error;
     if (error.status === 401 || error.status === 403) throw new JobFailure('jellyfinSetupNeeded', error.detail, { reason: 'keyRejected' });
-    if (onLibrary && (error.status === 404 || error.status === 400)) throw new JobFailure('jellyfinSetupNeeded', error.detail, { reason: 'libraryMissing' });
     throw new JobFailure('jellyfinUnavailable', error.detail);
-  };
-
-  function libraryItemOf(connection: JellyfinConnection, libraryId: string): string {
-    const item = connection.libraries.find((library) => library.libraryId === libraryId)?.itemId;
-    if (!item) throw new JobFailure('jellyfinSetupNeeded', 'Jellyfin has no library item for this library; re-run the setup.', { reason: 'libraryMissing' });
-    return item;
-  }
-
-  /** An item as 12.4 lists it; an episode carries its numbers without being asked (fixtures/jellyfin/items-episodes.json). */
-  type Listed = { Id: string; Path?: string; Type?: string; SeriesId?: string; ParentIndexNumber?: number; IndexNumber?: number; IndexNumberEnd?: number };
-  async function list(
-    parentId: string,
-    type: 'Series' | 'Episode' | 'Movie,Video',
-    authorization: string,
-    signal: AbortSignal,
-    onLibrary: boolean,
-  ): Promise<Listed[]> {
-    try {
-      const response = await call('GET', '/Items', {
-        query: { ParentId: parentId, Recursive: 'true', IncludeItemTypes: type, Fields: 'Path' },
-        authorization,
-        signal,
-      });
-      return (await readJson<{ Items?: Listed[] }>(response, 'GET /Items')).Items ?? [];
-    } catch (error) {
-      return publishFailure(error, onLibrary);
-    }
-  }
-
-  const refresh = (itemId: string, authorization: string, signal: AbortSignal, onLibrary: boolean) =>
-    refreshItem(itemId, authorization, signal).catch((error: unknown) => publishFailure(error, onLibrary));
-
-  /** The series folder a file under a series root is in: the root's child that holds it. */
-  const seriesFolderOf = (root: string, path: string): string => `${root}/${path.slice(root.length + 1).split('/')[0]}`;
-
-  /** What Jellyfin made of a file: its type, and for an episode its numbers and whether its series is the Work folder's. */
-  const readingOf = (item: Listed, otherSeries: boolean): TargetReading => {
-    if (item.Type === 'Movie') return { kind: 'movie' };
-    if (item.Type !== 'Episode') return { kind: 'other' };
-    return {
-      kind: 'episode',
-      ...(item.ParentIndexNumber == null ? {} : { season: item.ParentIndexNumber }),
-      ...(item.IndexNumber == null ? {} : { episode: item.IndexNumber }),
-      ...(item.IndexNumberEnd == null ? {} : { episodeEnd: item.IndexNumberEnd }),
-      ...(otherSeries ? { otherSeries: true as const } : {}),
-    };
-  };
-
-  const publish: PlaybackTarget['publish'] = async ({ items, workFolderPath, library }, signal) => {
-    const { authorization, connection } = readyKey();
-    const libraryItem = libraryItemOf(connection, library.libraryId);
-    const movies = library.kind === 'movies';
-    // Each episode is looked for under its own folder's series, normally the Work folder's.
-    // Movies are listed with plain videos, so a file Jellyfin didn't take for a movie is seen.
-    const folders = movies ? [] : [...new Set(items.map((item) => seriesFolderOf(library.root, item.path)))];
-    const seriesIds = new Map<string, string>();
-    const findSeries = (listed: Listed[]) => {
-      for (const folder of folders) {
-        const id = listed.find((series) => series.Path === folder)?.Id;
-        if (id) seriesIds.set(folder, id);
-      }
-    };
-    // A known series is refreshed alone; a new series and every movie need the library item.
-    // 12.4's library-item refresh never indexes the first content of a library created empty, so a library
-    // that lists nothing yet gets one /Library/Refresh (fixtures/jellyfin/README.md).
-    const present = await list(libraryItem, movies ? 'Movie,Video' : 'Series', authorization, signal, true);
-    findSeries(present);
-    if (!movies && seriesIds.size === folders.length) for (const id of new Set(seriesIds.values())) await refresh(id, authorization, signal, false);
-    else if (present.length === 0) await call('POST', '/Library/Refresh', { authorization, signal }).catch((error: unknown) => publishFailure(error));
-    else await refresh(libraryItem, authorization, signal, true);
-
-    const refs: Record<string, string> = {};
-    const readings: Record<string, TargetReading> = {};
-    const seriesRefs: Record<string, string> = {};
-    const deadline = now() + limits.publishWaitMs;
-    for (;;) {
-      const listed: { item: Listed; folder?: string }[] = [];
-      if (movies) listed.push(...(await list(libraryItem, 'Movie,Video', authorization, signal, true)).map((item) => ({ item })));
-      else {
-        if (seriesIds.size < folders.length) findSeries(await list(libraryItem, 'Series', authorization, signal, true));
-        for (const [folder, id] of seriesIds) listed.push(...(await list(id, 'Episode', authorization, signal, false)).map((item) => ({ item, folder })));
-      }
-      // 12.4 can list a new episode before it has numbered it (recorded in the scan e2e), so one without
-      // an episode number is waited for too; at the deadline it is reported as Jellyfin has it.
-      const unsettled: string[] = [];
-      for (const { publicationId, path } of items) {
-        const found = listed.find(({ item }) => item.Path === path);
-        if (!found) continue;
-        refs[publicationId] = found.item.Id;
-        readings[publicationId] = readingOf(found.item, found.folder !== undefined && found.folder !== workFolderPath);
-        // The series the episode is filed under (12.4 lists SeriesId with every episode), or the movie itself.
-        const seriesRef = movies ? found.item.Id : (found.item.SeriesId ?? (found.folder ? seriesIds.get(found.folder) : undefined));
-        if (seriesRef) seriesRefs[publicationId] = seriesRef;
-        if (found.item.Type === 'Episode' && found.item.IndexNumber == null) unsettled.push(publicationId);
-      }
-      const missing = items.find((item) => !(item.publicationId in refs));
-      if (!missing && (unsettled.length === 0 || now() >= deadline)) return { refs, readings, seriesRefs };
-      // The usual cause is a name Jellyfin doesn't match, so the detail says so.
-      if (missing && now() >= deadline)
-        throw new JobFailure('jellyfinUnavailable', `Jellyfin didn't list ${missing.path} within 2 minutes; check the folder and file names.`);
-      await sleep(limits.publishPollMs, signal);
-    }
-  };
-
-  /** A library refresh drops the deleted series or movie; Jellyfin's scheduled scan catches what it misses. */
-  const forget: PlaybackTarget['forget'] = async (libraryId, _folders, signal) => {
-    const { authorization, connection } = readyKey();
-    await refresh(libraryItemOf(connection, libraryId), authorization, signal, true);
   };
 
   // ---- plays ----
@@ -441,7 +327,7 @@ export function jellyfinClient(options: JellyfinOptions): JellyfinClient {
     try {
       sessions = await getJson<Session[]>('/Sessions', { query: { activeWithinSeconds: '600' }, authorization, signal });
     } catch (error) {
-      return publishFailure(error);
+      return callFailure(error);
     }
     const plays: ActivePlay[] = [];
     for (const session of sessions) {
@@ -486,8 +372,6 @@ export function jellyfinClient(options: JellyfinOptions): JellyfinClient {
 
   return {
     setup,
-    publish,
-    forget,
     observe,
     pushPassword,
     readWatchState() {

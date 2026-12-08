@@ -65,8 +65,8 @@ import {
   JellyfinLibraryItem,
   JellyfinLocale,
   JellyfinState,
-  JobClass,
-  JobPayload,
+  StoredJobClass,
+  StoredJobPayload,
   SetupStepState,
   LibraryKind,
   MappingSource,
@@ -413,9 +413,8 @@ export default defineSchema({
   // Worker and observability
 
   jobs: defineTable({
-    class: zodToConvex(JobClass),
-    // Internal only. Cleared on terminal completion or terminal failure.
-    payload: v.optional(zodToConvex(JobPayload)),
+    class: zodToConvex(StoredJobClass),
+    payload: v.optional(zodToConvex(StoredJobPayload)),
     status: v.union(v.literal('queued'), v.literal('waiting'), v.literal('leased'), v.literal('done'), v.literal('failed'), v.literal('cancelled')),
     attempt: v.number(),
     maxAttempts: v.number(),

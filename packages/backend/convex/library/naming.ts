@@ -3,16 +3,13 @@
 // `libraryFileName`, the only function that names a library file.
 import { folderTitle, type JobResult, libraryFileName, type NamedUnit, type NamingContext, sidecarName, workFolderName } from '@omnarr/contracts';
 import { qualityOf } from '@omnarr/scoring';
-import { zid, zodToConvex, zodToConvexFields } from 'convex-helpers/server/zod4';
-import { z } from 'zod';
 
 import type { Doc, Id } from '../_generated/dataModel';
-import { internalMutation, type MutationCtx, type QueryCtx } from '../_generated/server';
+import type { MutationCtx, QueryCtx } from '../_generated/server';
 import { enqueueJob } from '../jobs/queue';
+import { recomputeUnits } from '../lib/derivedState';
 import { pendingPreparationsOf } from '../lib/renditions';
-import { transition } from '../lib/stateMachine';
 import { syncRungs } from '../pipeline/ladder';
-import { publishKey } from '../pipeline/steps';
 
 /** The folder of a path, without its trailing slash. */
 export const folderOf = (path: string): string => path.slice(0, path.lastIndexOf('/'));
@@ -195,38 +192,14 @@ export async function moveToLibraryNaming(ctx: MutationCtx, fileId: Id<'files'>)
   return true;
 }
 
-/**
- * The `moveToLibraryNaming` fix of a `jellyfinMisread` Issue, which
- * `issues.act` runs: the Unit's primary file, when it still keeps its
- * scanned name, is moved to library naming, and the move's result publishes
- * it again. A library-named file has nothing to move (`queued: 0`).
- */
-export const moveUnitToLibraryNaming = internalMutation({
-  args: zodToConvexFields({ unitId: zid('units') }),
-  returns: zodToConvex(z.object({ queued: z.number() })),
-  handler: async (ctx, { unitId }) => ({ queued: await moveUnitFiles(ctx, unitId) }),
-});
-
-/** `moveUnitToLibraryNaming`'s body, which `issues.act` calls: how many moves it enqueued. */
-export async function moveUnitFiles(ctx: MutationCtx, unitId: Id<'units'>): Promise<number> {
-  const versions = await ctx.db
-    .query('fileVersions')
-    .withIndex('by_unit', (q) => q.eq('unitId', unitId))
-    .collect();
-  let queued = 0;
-  for (const version of versions) {
-    const file = version.kind === 'primary' ? await ctx.db.get(version.fileId) : null;
-    if (file?.keepsName && (await moveToLibraryNaming(ctx, file._id))) queued += 1;
-  }
-  return queued;
+async function syncAndRecompute(ctx: MutationCtx, fileId: Id<'files'>): Promise<void> {
+  await syncRungs(ctx, fileId, 'retry');
+  await recomputeUnits(
+    ctx,
+    (await unitsOfFile(ctx, fileId)).map((unit) => unit._id),
+  );
 }
 
-/**
- * `results.maintenance` for `renameLibraryFile`: the file's new path
- * and sidecars, each of its `visible` Publications reset to `pending` with
- * the next generation (keeping its `targetItemRef`, so the Unit keeps its
- * state), and one publish job for them.
- */
 export async function renamed(
   ctx: MutationCtx,
   job: Doc<'jobs'>,
@@ -235,81 +208,19 @@ export async function renamed(
   if (job.payload?.class !== 'maintenance' || job.payload.action !== 'renameLibraryFile') return;
   const { fileId, from, sidecars: moves } = job.payload;
   const file = await ctx.db.get(fileId);
-  // A file replaced or moved while the rename was leased keeps its row as it is (the claim drops a queued one).
   if (file?.path !== from) return;
   const to = new Map(moves.map((move) => [move.from, move.to]));
   await ctx.db.patch(fileId, {
     path: result.path,
     ...(file.sidecars ? { sidecars: file.sidecars.map((sidecar) => ({ ...sidecar, path: to.get(sidecar.path) ?? sidecar.path })) } : {}),
   });
-  await publishAt(ctx, fileId, result.path, { visible: true });
-  await syncRungs(ctx, fileId, 'retry');
+  await syncAndRecompute(ctx, fileId);
 }
 
-/**
- * `results.maintenance` for `moveLibraryFile`: the file's library path and
- * the sidecars that moved with it, and it is library-named from now on, so
- * the title-change renames apply to it and them. Its
- * Publications are published from the Work folder: the import's, which
- * waited for the move, and a `visible` or `failed` one when a fix moved it.
- */
 export async function moved(ctx: MutationCtx, job: Doc<'jobs'>, result: Extract<JobResult, { class: 'maintenance'; action: 'moveLibraryFile' }>) {
   if (job.payload?.class !== 'maintenance' || job.payload.action !== 'moveLibraryFile') return;
   const { fileId } = job.payload;
   if (!(await ctx.db.get(fileId))) return;
   await ctx.db.patch(fileId, { path: result.path, keepsName: undefined, ...(result.sidecars?.length ? { sidecars: result.sidecars } : {}) });
-  await publishAt(ctx, fileId, result.path, { visible: true, failed: true, waiting: true });
-  await syncRungs(ctx, fileId, 'retry');
-}
-
-/**
- * Publishes a file at its new path: its Publications in the chosen states go
- * `pending` with the next generation (a `visible` one keeps its
- * `targetItemRef`, so the Unit keeps its state), a `pending` one with no job
- * yet (`waiting`) as it is, and one publish job takes them. The
- * "Retry now" on `jellyfinUnavailable` publishes a `failed` one again.
- */
-export async function publishAt(
-  ctx: MutationCtx,
-  fileId: Id<'files'>,
-  path: string,
-  from: { visible?: boolean; failed?: boolean; waiting?: boolean },
-  message = 'Publishing the renamed file.',
-): Promise<void> {
-  const versions = await ctx.db
-    .query('fileVersions')
-    .withIndex('by_file', (q) => q.eq('fileId', fileId))
-    .collect();
-  const reset: Doc<'publications'>[] = [];
-  for (const version of versions) {
-    const publications = await ctx.db
-      .query('publications')
-      .withIndex('by_unit', (q) => q.eq('unitId', version.unitId))
-      .filter((q) => q.eq(q.field('fileVersionId'), version._id))
-      .collect();
-    for (const publication of publications) {
-      if (publication.state === 'pending' && publication.jobId === undefined && from.waiting) reset.push(publication);
-      if ((publication.state === 'visible' && from.visible) || (publication.state === 'failed' && from.failed)) {
-        await ctx.db.patch(publication._id, { generation: publication.generation + 1 });
-        await transition(ctx, 'publication', publication._id, 'pending', { kind: 'stageStarted', message });
-        reset.push({ ...publication, generation: publication.generation + 1 });
-      }
-    }
-  }
-  const key = publishKey(reset);
-  const unit = versions[0] && (await ctx.db.get(versions[0].unitId));
-  const work = unit && (await ctx.db.get(unit.workId));
-  const library = work && (await ctx.db.get(work.libraryId));
-  if (!key || !work || !library) return;
-  const jobId = await enqueueJob(ctx, {
-    payload: {
-      class: 'publish',
-      publicationIds: reset.map((publication) => publication._id),
-      workFolderPath: await workFolderPathOf(ctx, library, work),
-      items: reset.map((publication) => ({ publicationId: publication._id, path })),
-      library: { libraryId: library._id, root: library.rootPath, kind: library.kind },
-    },
-    idempotencyKey: key,
-  });
-  for (const publication of reset) await ctx.db.patch(publication._id, { jobId });
+  await syncAndRecompute(ctx, fileId);
 }

@@ -35,7 +35,6 @@ import { internal } from '../_generated/api';
 import type { Doc, Id } from '../_generated/dataModel';
 import type { QueryCtx } from '../_generated/server';
 import { issueRow } from '../issues/rows';
-import { jellyfinItemPath, jellyfinServerId } from '../jellyfin/links';
 import { recomputeUnits } from '../lib/derivedState';
 import { adminMutation, adminQuery } from '../lib/functions';
 import { pendingPreparationsOf } from '../lib/renditions';
@@ -292,7 +291,6 @@ export const timeline = adminQuery({
       });
     }
     const last = unit.lastSearchAttemptId && !runAttempts.has(unit.lastSearchAttemptId) ? await ctx.db.get(unit.lastSearchAttemptId) : null;
-    const itemPath = await jellyfinItemPath(ctx, unitId, await jellyfinServerId(ctx));
     const active = await downloadOf(ctx, unit.activeGrabId ? await ctx.db.get(unit.activeGrabId) : null);
     const preparation = await preparationOf(ctx, unitId);
     const { posterUrl } = await workImages(ctx, work._id);
@@ -312,7 +310,6 @@ export const timeline = adminQuery({
         : {}),
       ...(seeding ? { seeding: { ...seedingOf(seeding.download), releaseTitle: seeding.releaseTitle } } : {}),
       files: await filesOf(ctx, unit, work),
-      ...(itemPath ? { jellyfinItemPath: itemPath } : {}),
       unitId,
       workId: work._id,
       workTitle: work.title,

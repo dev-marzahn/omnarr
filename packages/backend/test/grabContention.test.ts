@@ -11,9 +11,8 @@ import '../convex/pipeline/steps';
 import { DEFAULT_LIMITS } from '@omnarr/contracts';
 import { beforeEach, describe, expect, test, vi } from 'vite-plus/test';
 
-// Fault injection: no outside input makes a mutation run out of conflict retries, so the publish step throws as one does.
 const { contention, OCC } = vi.hoisted(() => ({
-  contention: { publishFailures: 0 },
+  contention: { importFailures: 0 },
   OCC: 'Documents read from or written to the "workerSessions" table changed while this mutation was being run and on every subsequent retry.',
 }));
 
@@ -21,12 +20,12 @@ vi.mock('../convex/jobs/queue', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../convex/jobs/queue')>();
   return {
     ...actual,
-    enqueueJob: (...args: Parameters<typeof actual.enqueueJob>) => {
-      if (args[1].payload.class === 'publish' && contention.publishFailures > 0) {
-        contention.publishFailures--;
+    enqueueWith: (...args: Parameters<typeof actual.enqueueWith>) => {
+      if (args[1].class === 'import' && contention.importFailures > 0) {
+        contention.importFailures--;
         throw new Error(OCC);
       }
-      return actual.enqueueJob(...args);
+      return actual.enqueueWith(...args);
     },
   };
 });
@@ -41,19 +40,16 @@ let w: FakeWorker;
 let workId: Id<'works'>;
 
 beforeEach(async () => {
-  contention.publishFailures = 0;
+  contention.importFailures = 0;
   await h.indexer(E1_RELEASES);
   workId = await h.subscribe();
   w = await h.worker();
 });
 
-/** Downloads and imports the run's release; the run then starts its publish step. */
-async function throughImport() {
+async function throughDownload() {
   await w.submitAll();
   await h.settle();
   await w.completed(await h.activeDownload());
-  await h.settle();
-  await w.importAll();
   await h.settle();
 }
 
@@ -75,12 +71,12 @@ const jobsOf = async (cls: string) => (await h.all('jobs')).filter((job) => job.
 const openIssues = async () => (await h.all('issues')).filter((issue) => issue.state === 'open');
 
 describe('a run whose step runs out of conflict retries', () => {
-  test('restarts from that step after a backoff and publishes, without a second download, import or publish', async () => {
-    contention.publishFailures = 1;
-    await throughImport();
+  test('restarts from that step after a backoff and imports, without a second download or import', async () => {
+    contention.importFailures = 1;
+    await throughDownload();
 
     const [grab] = await h.all('grabs');
-    expect(grab).toMatchObject({ state: 'publishing', runRestarts: 1 });
+    expect(grab).toMatchObject({ state: 'importing', runRestarts: 1 });
     expect(await openIssues()).toEqual([]);
     expect((await h.all('events')).filter((event) => event.grabId === grab!._id && event.kind === 'retry')).toEqual([
       expect.objectContaining({
@@ -89,42 +85,39 @@ describe('a run whose step runs out of conflict retries', () => {
       }),
     ]);
 
-    await w.publishAll();
+    await w.importAll();
     await h.settle();
     expect((await h.get(grab!._id))!.state).toBe('done');
     expect(await h.all('downloads')).toHaveLength(1);
     expect(await h.all('importJobs')).toHaveLength(1);
-    // The failed attempt's Publication rolled back with it.
-    expect(await h.all('publications')).toHaveLength(1);
-    expect(await jobsOf('publish')).toHaveLength(1);
+    expect(await jobsOf('import')).toHaveLength(1);
     expect((await h.unit(workId, 1, 1)).activeGrabId).toBeUndefined();
   });
 
   test('past its restarts fails with pipelineError carrying the error', async () => {
-    contention.publishFailures = DEFAULT_LIMITS.runRestarts + 1;
-    await throughImport();
+    contention.importFailures = DEFAULT_LIMITS.runRestarts + 1;
+    await throughDownload();
 
     const [grab] = await h.all('grabs');
     expect(grab).toMatchObject({ state: 'failed', failureCode: 'pipelineError', runRestarts: DEFAULT_LIMITS.runRestarts });
     expect(await openIssues()).toEqual([expect.objectContaining({ failureCode: 'pipelineError', grabId: grab!._id, detail: `The run failed: ${OCC}` })]);
     expect(await h.all('downloads')).toHaveLength(1);
-    expect(await h.all('importJobs')).toHaveLength(1);
-    expect(await jobsOf('publish')).toHaveLength(0);
+    expect(await h.all('importJobs')).toHaveLength(0);
+    expect(await jobsOf('import')).toHaveLength(0);
     expect((await h.unit(workId, 1, 1)).activeGrabId).toBeUndefined();
   });
 
   test('a restart the migrations package refuses fails the Grab with the run error and frees its Unit', async () => {
     const [grab] = await h.all('grabs');
-    // A record whose migrations edited the history (its args, unchanged here): restart({ from }) throws for it.
     await h.t.run((ctx) =>
       ctx.runMutation(components.workflowMigrations.runs.save, {
         workflowId: grab!.workflowId!,
-        applied: [],
+        applied: ['remove-publish-step'],
         overlay: [{ op: 'workflowArgs', args: { grabId: grab!._id } }],
       }),
     );
-    contention.publishFailures = 1;
-    await throughImport();
+    contention.importFailures = 1;
+    await throughDownload();
 
     expect(await h.get(grab!._id)).toMatchObject({ state: 'failed', failureCode: 'pipelineError', runRestarts: 1 });
     expect(await openIssues()).toEqual([expect.objectContaining({ failureCode: 'pipelineError', detail: `The run failed: ${OCC}` })]);

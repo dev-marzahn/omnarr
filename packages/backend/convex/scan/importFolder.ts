@@ -16,12 +16,10 @@ import { internal } from '../_generated/api';
 import type { Doc, Id } from '../_generated/dataModel';
 import { internalMutation, internalQuery, type ActionCtx, type MutationCtx } from '../_generated/server';
 import { subscribeWork } from '../api/library';
-import { enqueueJob } from '../jobs/queue';
 import { recomputeUnits } from '../lib/derivedState';
-import { moveToLibraryNaming, workFolderOf, workFolderPathOf } from '../library/naming';
+import { moveToLibraryNaming, workFolderOf } from '../library/naming';
 import { syncRungs } from '../pipeline/ladder';
 import { startSearch } from '../pipeline/search';
-import { publishKey } from '../pipeline/steps';
 import { targetOf } from '../playback/target';
 import { hasPrimary, recount } from './match';
 import { isTracked, stemOf } from './report';
@@ -95,7 +93,6 @@ export async function importFolderOf(
     await ctx.db.patch(workId, { folder });
   else if (work.folder === undefined && items.length > 0) await ctx.db.patch(workId, { folder: await workFolderOf(ctx, work) });
   const workFolder = (await ctx.db.get(workId))!.folder;
-  const publications: { _id: Id<'publications'>; generation: number; path: string }[] = [];
   const importedFiles: Id<'files'>[] = [];
   const moving: Id<'files'>[] = [];
   const touched: Id<'units'>[] = [];
@@ -130,27 +127,17 @@ export async function importFolderOf(
     if (moves) moving.push(fileId);
     for (const [i, unitId] of unitIds.entries()) {
       await ctx.db.insert('fileUnits', { fileId, unitId, ...(unitIds.length > 1 ? { part: i + 1 } : {}) });
-      const fileVersionId = await ctx.db.insert('fileVersions', { unitId, fileId, kind: 'primary', playbackProfileId: library.playbackProfileId, fits });
-      const publicationId = await ctx.db.insert('publications', { unitId, fileVersionId, generation: 0, target: 'jellyfin', state: 'pending' });
-      if (!moves) publications.push({ _id: publicationId, generation: 0, path: item.path });
+      await ctx.db.insert('fileVersions', {
+        unitId,
+        fileId,
+        kind: 'primary',
+        playbackProfileId: library.playbackProfileId,
+        fits,
+      });
       touched.push(unitId);
     }
     await ctx.db.patch(item._id, { status: 'imported', match: { ...item.match!, workId, unitIds } });
     imported += 1;
-  }
-  if (publications.length > 0) {
-    // Jellyfin already lists the files; publish finds their items, and checks they are under the Work folder's series.
-    const jobId = await enqueueJob(ctx, {
-      payload: {
-        class: 'publish',
-        publicationIds: publications.map((p) => p._id),
-        workFolderPath: await workFolderPathOf(ctx, library, (await ctx.db.get(workId))!),
-        items: publications.map((p) => ({ publicationId: p._id, path: p.path })),
-        library: { libraryId, root: library.rootPath, kind: library.kind },
-      },
-      idempotencyKey: publishKey(publications)!,
-    });
-    for (const publication of publications) await ctx.db.patch(publication._id, { jobId });
   }
   for (const fileId of importedFiles) await syncRungs(ctx, fileId, 'import');
   for (const fileId of moving) await moveToLibraryNaming(ctx, fileId);

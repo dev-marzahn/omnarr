@@ -12,7 +12,7 @@ import { z } from 'zod';
 import { internal } from '../_generated/api';
 import type { Doc, Id } from '../_generated/dataModel';
 import { internalMutation, type MutationCtx, type QueryCtx } from '../_generated/server';
-import { isMissing } from '../lib/derivedState';
+import { isPlayableFile, libraryVersionsOf } from '../library/primary';
 import { targetOf } from '../playback/target';
 
 const DAY = 86_400_000;
@@ -33,16 +33,11 @@ export const CurrentRelease = z.object({
 });
 export type CurrentRelease = z.infer<typeof CurrentRelease>;
 
-/** The Unit's `primary` version whose Publication is visible (or a re-publish, which still plays), if any. */
 export async function playablePrimary(ctx: QueryCtx, unitId: Id<'units'>): Promise<Doc<'fileVersions'> | null> {
-  const publications = await ctx.db
-    .query('publications')
-    .withIndex('by_unit', (q) => q.eq('unitId', unitId))
-    .collect();
-  for (const publication of publications) {
-    if (publication.state !== 'visible' && !(publication.state === 'pending' && publication.targetItemRef !== undefined)) continue;
-    const version = await ctx.db.get(publication.fileVersionId);
-    if (version?.kind === 'primary' && !(await isMissing(ctx, version.fileId))) return version;
+  for (const version of await libraryVersionsOf(ctx, unitId)) {
+    if (version.kind !== 'primary') continue;
+    const file = await ctx.db.get(version.fileId);
+    if (isPlayableFile(file)) return version;
   }
   return null;
 }

@@ -418,15 +418,11 @@ async function deleteUnit(ctx: MutationCtx, unit: Doc<'units'>, left: Leftovers,
     await deleteFileLink(ctx, fileId, unitId, left, budget);
   }
   if (budget.spent) return false;
-  const byUnit = <T extends 'fileVersions' | 'publications' | 'issues' | 'unitMetadata' | 'unitMappings' | 'externalIds'>(table: T) =>
+  const byUnit = <T extends 'fileVersions' | 'issues' | 'unitMetadata' | 'unitMappings' | 'externalIds'>(table: T) =>
     ctx.db
       .query(table as 'fileVersions')
       .withIndex('by_unit', (q) => q.eq('unitId', unitId))
       .collect() as unknown as Promise<Doc<T>[]>;
-  // A publish job, the run's or a prepared file's, is found through its Publications: read once, deleted after their jobs.
-  const publications = await byUnit('publications');
-  for (const publication of publications) await deleteJob(ctx, left, publication.jobId, budget);
-  await deleteAll(ctx, publications, budget);
   const versions = await byUnit('fileVersions');
   await deleteAll(ctx, versions, budget);
   for (const version of versions) if (version.kind === 'rung') await deleteRungRowOnceNoUnitHasIt(ctx, version.fileId, budget);

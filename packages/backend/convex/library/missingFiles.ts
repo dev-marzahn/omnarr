@@ -21,7 +21,7 @@ import { limits } from '../lib/limits';
 import { pendingPreparationsOf } from '../lib/renditions';
 import { ladderRootOf } from '../pipeline/fileContext';
 import { dropRungsUnder, replaceMissingRung, syncRungs } from '../pipeline/ladder';
-import { filesUnder, publishAt } from './naming';
+import { filesUnder } from './naming';
 
 type CheckPayload = Extract<Doc<'jobs'>['payload'] & {}, { action: 'checkLibraryFiles' }>;
 type CheckResult = Extract<z.infer<typeof MaintenanceResult>, { action: 'checkLibraryFiles' }>;
@@ -145,12 +145,6 @@ async function demoteToUnpublishedAlternate(ctx: MutationCtx, unitId: Id<'units'
     .collect();
   for (const version of versions) {
     if (version.unitId !== unitId || version.kind !== 'primary') continue;
-    for (const publication of await ctx.db
-      .query('publications')
-      .withIndex('by_unit', (q) => q.eq('unitId', unitId))
-      .filter((q) => q.eq(q.field('fileVersionId'), version._id))
-      .collect())
-      await ctx.db.delete(publication._id);
     await ctx.db.patch(version._id, { kind: 'alternate' });
   }
 }
@@ -185,7 +179,6 @@ async function markFoundAndPublishAgainOrKeepAsAlternate(ctx: MutationCtx, file:
     if (!(await anotherPrimaryMissing(ctx, unitId, file._id))) await resolveIssuesForUnit(ctx, unitId, ['fileMissing']);
     await appendEvent(ctx, { unitId, stage: 'system', kind: 'stageFinished', message: `${nameOf(file.path)} is back on disk.` });
   }
-  await publishAt(ctx, file._id, file.path, { visible: true, failed: true }, 'Publishing the file again: it is back on disk.');
   await syncRungs(ctx, file._id, 'retry');
   await recomputeUnits(ctx, unitIds);
 }

@@ -34,17 +34,6 @@ export const isSetupJob = (job: Doc<'jobs'>): boolean =>
   job.class === 'maintenance' &&
   (job.payload ? job.payload.class === 'maintenance' && job.payload.action === 'setupJellyfin' : job.idempotencyKey.startsWith('setupJellyfin:'));
 
-/**
- * A publish got 401 or 403 with the stored key, or 404 on the library item
- *: while Jellyfin is `ready`, publishing is blocked with one Issue.
- * Otherwise the job only waits.
- */
-export async function blockFromPublish(ctx: MutationCtx, data: FailureData): Promise<void> {
-  if (data.reason !== 'keyRejected' && data.reason !== 'libraryMissing') return;
-  const row = await serverRow(ctx);
-  if (row?.state === 'ready') await block(ctx, row, data.reason, undefined);
-}
-
 /** The `setupJellyfin` job that is queued, waiting or leased, if one is: two never run at once. */
 export async function liveSetupJob(ctx: QueryCtx): Promise<Doc<'jobs'> | null> {
   const rows = await ctx.db
@@ -112,12 +101,6 @@ export async function applySetupResult(ctx: MutationCtx, result: SetupResult): P
     lastSetupAt: Date.now(),
   });
   await resolveSystemIssue(ctx, 'jellyfinSetupNeeded');
-  const waiting = await ctx.db
-    .query('jobs')
-    .withIndex('by_status_class', (q) => q.eq('status', 'waiting').eq('class', 'publish'))
-    .filter((q) => q.eq(q.field('failureCode'), 'jellyfinSetupNeeded'))
-    .collect();
-  for (const job of waiting) await ctx.db.patch(job._id, { status: 'queued', availableAt: undefined });
 }
 
 const FAILURE_TEXT: Record<JellyfinSetupReason, string> = {

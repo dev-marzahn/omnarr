@@ -15,7 +15,7 @@ import { LanguageCode } from './release.ts';
 import { SeedGoal } from './seedGoal.ts';
 import { SiteSettings } from './sites.ts';
 
-export { ClientKind, JOB_CLASSES, JobClass } from './kinds.ts';
+export { ClientKind, JOB_CLASSES, JobClass, StoredJobClass } from './kinds.ts';
 
 /** A Unit a Grab expects to find in its download. */
 export const UnitRef = z.object({
@@ -155,17 +155,13 @@ export const RungResult = z
   .strict();
 export type RungResult = z.infer<typeof RungResult>;
 
-export const PublishPayload = z.object({
+export const LegacyPublishPayload = z.object({
   class: z.literal('publish'),
   publicationIds: z.array(zid('publications')),
-  /** The Work's folder under its library root, as in `ImportPayload`. */
   workFolderPath: z.string(),
-  /** The file each Publication makes visible, so the worker can look up the target's item for it. */
   items: z.array(z.object({ publicationId: zid('publications'), path: z.string() })),
-  /** The library the Work is in; the adapter finds the target's library item by `libraryId`. */
   library: z.object({ libraryId: zid('libraries'), root: z.string(), kind: LibraryKind }),
 });
-export type PublishPayload = z.infer<typeof PublishPayload>;
 
 export const LibraryRootState = z.enum(['available', 'missing', 'empty', 'otherDevice', 'unreadable', 'mostMissing']);
 export type LibraryRootState = z.infer<typeof LibraryRootState>;
@@ -302,11 +298,21 @@ export const JobPayload = z.discriminatedUnion('class', [
   ImportPayload,
   PreparePayload,
   RungPayload,
-  PublishPayload,
   MaintenancePayload,
   IndexerJobPayload,
 ]);
 export type JobPayload = z.infer<typeof JobPayload>;
+
+export const StoredJobPayload = z.discriminatedUnion('class', [
+  DownloadSubmitPayload,
+  ImportPayload,
+  PreparePayload,
+  RungPayload,
+  LegacyPublishPayload,
+  MaintenancePayload,
+  IndexerJobPayload,
+]);
+export type StoredJobPayload = z.infer<typeof StoredJobPayload>;
 
 export const ImportedFile = z.object({
   path: z.string(),
@@ -366,37 +372,12 @@ export const MaintenanceResult = z.discriminatedUnion('action', [
   }),
 ]);
 
-/**
- * What the playback target made of a published file, which
- * `results.published` compares with the Unit: an episode with the season and
- * episode it read, a movie, or something else.
- */
-export const TargetReading = z.object({
-  kind: z.enum(['episode', 'movie', 'other']),
-  season: z.number().optional(),
-  episode: z.number().optional(),
-  /** A multi-episode file's last episode. */
-  episodeEnd: z.number().optional(),
-  /** An episode filed under the series of another folder than the Work's. */
-  otherSeries: z.literal(true).optional(),
-});
-export type TargetReading = z.infer<typeof TargetReading>;
-
 export const JobResult = z.discriminatedUnion('class', [
   z.object({ class: z.literal('download.submit'), clientRef: z.string() }),
   z.object({ class: z.literal('import'), files: z.array(ImportedFile) }),
   PrepareResult,
   RungResult,
-  z.object({
-    class: z.literal('publish'),
-    targetItemRefs: z.record(zid('publications'), z.string()),
-    /** Absent from a worker that predates the check: the files are taken as read right. */
-    readings: z.record(zid('publications'), TargetReading).optional(),
-    /** Each file's series item, or the movie's own item: the Work's "Open in Jellyfin". Absent from an older worker. */
-    seriesItemRefs: z.record(zid('publications'), z.string()).optional(),
-  }),
   MaintenanceResult,
-  // A search or RSS answer is `outcome`; a connection test's is `test`.
   z.object({ class: z.literal('indexer'), outcome: IndexerPageResult.optional(), test: z.lazy(() => IndexerTestResult).optional() }).strict(),
 ]);
 export type JobResult = z.infer<typeof JobResult>;
