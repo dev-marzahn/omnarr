@@ -10,7 +10,7 @@ const text = computed(() => (props.subject ? unitSentence(props.subject, props.s
 </script>
 
 <template>
-  <div v-if="badge" class="flex w-full items-center gap-3 rounded-lg bg-elevated px-4 py-3 text-sm text-highlighted" role="status">
+  <div v-if="badge" class="tv-wait-block flex w-full items-center gap-3 rounded-lg bg-elevated px-4 py-3 text-sm text-highlighted" role="status">
     <UIcon :name="badge.icon" class="size-5 shrink-0" :class="badge.color === 'secondary' ? 'text-secondary' : 'text-muted'" />
     <span>{{ text }}</span>
   </div>

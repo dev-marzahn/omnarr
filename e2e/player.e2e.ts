@@ -8,6 +8,7 @@ import { afterAll, beforeAll, expect, test } from 'vite-plus/test';
 import { after, down, exec, rows, up, waitFor, type Deployment } from './stack.ts';
 import {
   adminCalls,
+  approveOnPhone,
   claimsOf,
   fileTokenOf,
   isFileResponse,
@@ -16,6 +17,8 @@ import {
   pausedOnceItPlays,
   publishFirstEpisode,
   PUBLISHED_MS,
+  readDeviceCode,
+  saveShot,
   seriesLibrary,
   signedInViewer,
   streamOrigin,
@@ -32,6 +35,8 @@ const VIEWER = newViewer();
 const LAMPLIGHT_FERRY = '900011';
 const PAUSED_AT_SECONDS = 1.5;
 const SAVED_TOLERANCE_SECONDS = 0.25;
+const TV_MIN_FONT_PX = 24;
+const TV_SAFE_Y_PX = 54;
 
 let d: Deployment;
 let browser: Browser;
@@ -61,6 +66,49 @@ const recordFirstPlayingTime = (page: Page) =>
 
 const firstPlayingTime = async (page: Page): Promise<number> =>
   Number(await page.waitForFunction(() => document.documentElement.dataset.firstPlayingAt).then((handle) => handle.jsonValue()));
+
+async function assertMinTvTextSize(page: Page, screen: string, minPx = TV_MIN_FONT_PX): Promise<void> {
+  const offenders = await page.evaluate((min) => {
+    const found: { text: string; fontSize: number; tag: string }[] = [];
+    const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+    let node: Node | null;
+    while ((node = walker.nextNode())) {
+      const text = node.textContent?.trim() ?? '';
+      if (!text) continue;
+      const el = node.parentElement;
+      if (!el) continue;
+      const style = getComputedStyle(el);
+      if (style.display === 'none' || style.visibility === 'hidden') continue;
+      const fontSize = parseFloat(style.fontSize);
+      if (fontSize > 0 && fontSize < min - 0.1) {
+        found.push({ text: text.slice(0, 60), fontSize, tag: el.tagName });
+      }
+    }
+    return found;
+  }, minPx);
+  expect(offenders, `${screen} has text smaller than ${minPx}px`).toEqual([]);
+}
+
+async function assertBackdropFailureHidden(page: Page, screen: 'title' | 'episode', url: string): Promise<void> {
+  const backdropSrc = await page.locator(`[data-tv-screen="${screen}"] > [aria-hidden="true"] img`).getAttribute('src');
+  expect(backdropSrc, `${screen} screen has no backdrop image to abort`).toBeTruthy();
+  await page.route(backdropSrc!, (route) => route.abort());
+  await page.goto(url);
+  await page.locator(`[data-tv-screen="${screen}"]`).waitFor();
+  await page.waitForFunction(() => document.activeElement?.classList.contains('tv-btn'));
+  await expect
+    .poll(async () =>
+      page.evaluate((name) => {
+        const imgs = Array.from(document.querySelectorAll(`[data-tv-screen="${name}"] img`)) as HTMLImageElement[];
+        return {
+          backdropImgs: document.querySelectorAll(`[data-tv-screen="${name}"] > [aria-hidden="true"] img`).length,
+          brokenImgs: imgs.filter((img) => img.complete && img.naturalWidth === 0).length,
+        };
+      }, screen),
+    )
+    .toEqual({ backdropImgs: 0, brokenImgs: 0 });
+  await page.unroute(backdropSrc!);
+}
 
 test('the Admin creates a Viewer', async () => {
   const { query, action } = adminCalls(d);
@@ -223,7 +271,7 @@ test('an episode not aired yet shows its air date and cannot be played', async (
 }, 120_000);
 
 test('the TV layout activates for OmnarrTV/ and ?tv=1, scales 1080p to 720p, and drives watch pages by D-pad', async (ctx) => {
-  after(ctx, 'the Admin creates a Viewer', 'S01E02 is published');
+  after(ctx, 'the Admin creates a Viewer', 'S01E02 is published', 'an episode not aired yet shows its air date');
 
   const desktop = await signedInViewer(browser, d, VIEWER);
   await desktop.goto('/watch');
@@ -237,10 +285,11 @@ test('the TV layout activates for OmnarrTV/ and ?tv=1, scales 1080p to 720p, and
     userAgent: 'Mozilla/5.0 (Linux; Android 11) AppleWebKit/537.36 Chrome/131.0.0.0 OmnarrTV/1.0',
   });
   const uaPage = await uaContext.newPage();
-  await uaPage.goto('/login');
-  await uaPage.getByLabel('Username').fill(VIEWER.username);
-  await uaPage.getByLabel('Password', { exact: true }).fill(VIEWER.password);
-  await uaPage.getByRole('button', { name: 'Sign in' }).click();
+  uaPage.setDefaultTimeout(PAGE_MS);
+  await uaPage.goto('/watch');
+  await uaPage.waitForURL((url) => url.pathname === '/tv/code');
+  const code = await readDeviceCode(uaPage);
+  await approveOnPhone(browser, d, VIEWER, code);
   await uaPage.waitForURL((url) => url.pathname === '/watch');
   await uaPage.locator('[data-tv-layout="true"]').waitFor();
   await uaContext.close();
@@ -255,17 +304,13 @@ test('the TV layout activates for OmnarrTV/ and ?tv=1, scales 1080p to 720p, and
     const rootFont = parseFloat(getComputedStyle(document.documentElement).fontSize);
     const active = document.activeElement as HTMLElement;
     const rect = active.getBoundingClientRect();
-    const minText = Math.min(
-      ...Array.from(document.querySelectorAll('[data-tv-screen="home"] p, [data-tv-screen="home"] h2'))
-        .map((el) => parseFloat(getComputedStyle(el).fontSize))
-        .filter((size) => size > 0),
-    );
-    return { rootFont, left: rect.left, top: rect.top, minText };
+    return { rootFont, left: rect.left, top: rect.top };
   });
   expect(metrics1080.rootFont).toBeCloseTo(16, 1);
-  expect(metrics1080.minText).toBeGreaterThanOrEqual(23.5);
   expect(metrics1080.left).toBeGreaterThanOrEqual(96);
   expect(metrics1080.top).toBeGreaterThanOrEqual(54);
+  await assertMinTvTextSize(page, 'TV home');
+  await saveShot(page, 'player', 'tv-home.png');
 
   await page.setViewportSize({ width: 1280, height: 720 });
   const metrics720 = await page.evaluate(() => {
@@ -330,7 +375,7 @@ test('the TV layout activates for OmnarrTV/ and ?tv=1, scales 1080p to 720p, and
   await page.keyboard.type('Harbour');
   await page.keyboard.press('Escape');
   await page.waitForFunction(() => document.activeElement?.getAttribute('role') === 'searchbox');
-  expect(new URL(page.url()).pathname).toBe('/watch/library');
+  await page.waitForURL((url) => url.pathname === '/watch/library' && url.searchParams.get('q') === 'Harbour');
   await page.keyboard.press('Escape');
   await page.locator('[data-tv-screen="home"]').waitFor();
 
@@ -344,6 +389,39 @@ test('the TV layout activates for OmnarrTV/ and ?tv=1, scales 1080p to 720p, and
   await page.keyboard.press('Enter');
   await page.locator('[data-tv-screen="title"]').waitFor();
   await page.waitForFunction(() => document.activeElement?.classList.contains('tv-btn'));
+  await assertMinTvTextSize(page, 'TV title page');
+
+  const titleSafeArea = await page.evaluate(() => {
+    const screen = document.querySelector('[data-tv-screen="title"]');
+    const scroller = screen?.querySelector('.overflow-y-auto') as HTMLElement | null;
+    if (!scroller) return { scrollerBottom: Infinity, lastLineBottom: Infinity };
+    const scrollerRect = scroller.getBoundingClientRect();
+    scroller.scrollTop = scroller.scrollHeight;
+    const walker = document.createTreeWalker(scroller, NodeFilter.SHOW_TEXT);
+    let lastLineBottom = 0;
+    let node: Node | null;
+    while ((node = walker.nextNode())) {
+      if (!node.textContent?.trim()) continue;
+      const range = document.createRange();
+      range.selectNodeContents(node);
+      const rect = range.getBoundingClientRect();
+      if (rect.height > 0) {
+        lastLineBottom = Math.max(lastLineBottom, rect.bottom);
+      }
+    }
+    scroller.scrollTop = 0;
+    return { scrollerBottom: scrollerRect.bottom, lastLineBottom };
+  });
+  expect(titleSafeArea.scrollerBottom).toBeLessThanOrEqual(1080 - TV_SAFE_Y_PX + 0.5);
+  expect(titleSafeArea.lastLineBottom).toBeGreaterThan(0);
+  expect(titleSafeArea.lastLineBottom).toBeLessThanOrEqual(1080 - TV_SAFE_Y_PX + 0.5);
+  await expect
+    .poll(async () => page.evaluate(() => (document.activeElement ? getComputedStyle(document.activeElement).backgroundColor : '')), { timeout: PAGE_MS })
+    .toBe('rgb(255, 255, 255)');
+  await saveShot(page, 'player', 'tv-title.png');
+
+  await assertBackdropFailureHidden(page, 'title', `/watch/${published.workId}?tv=1`);
+
   await page.keyboard.press('ArrowDown');
   expect(await page.evaluate(() => document.activeElement?.textContent?.trim())).toContain('Season');
   await page.keyboard.press('ArrowDown');
@@ -353,6 +431,7 @@ test('the TV layout activates for OmnarrTV/ and ?tv=1, scales 1080p to 720p, and
   await page.keyboard.press('Enter');
   await page.locator('[data-tv-screen="episode"]').waitFor();
   await page.waitForFunction(() => document.activeElement?.classList.contains('tv-btn'));
+  await assertBackdropFailureHidden(page, 'episode', `${new URL(page.url()).pathname}?tv=1`);
   await page.keyboard.press('Escape');
   await page.locator('[data-tv-screen="title"]').waitFor();
 
@@ -394,6 +473,7 @@ test('the TV layout activates for OmnarrTV/ and ?tv=1, scales 1080p to 720p, and
   expect(await page.evaluate(() => document.activeElement?.textContent?.trim())).toBe('Audio and subtitles');
   await page.keyboard.press('Enter');
   await page.getByRole('menu', { name: 'Audio and subtitles' }).waitFor();
+  await assertMinTvTextSize(page, 'TV player with controls and tracks menu');
   expect(await page.evaluate(() => document.activeElement?.textContent?.trim())).toBe('Off');
   await page.keyboard.press('ArrowDown');
   expect(await page.evaluate(() => document.activeElement?.textContent?.trim())).not.toBe('Off');

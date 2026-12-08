@@ -1,9 +1,8 @@
 import { execFileSync } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
-import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { dirname, join } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { join } from 'node:path';
 
 import type { PlaybackProfileDetail } from '@omnarr/contracts';
 import { chromium, type Browser, type BrowserContext, type Page } from 'playwright';
@@ -27,11 +26,10 @@ import {
   writeBackup,
   type Deployment,
 } from './stack.ts';
-import { adminCalls, PAGE_MS, signedInAdmin, signedInViewer, subscribeToSeasonOne, type Viewer } from './viewer.ts';
+import { adminCalls, approveOnPhone, PAGE_MS, readDeviceCode, saveShot, signedInAdmin, subscribeToSeasonOne, type Viewer } from './viewer.ts';
 
 const TV_USER_AGENT = 'Mozilla/5.0 (Linux; Android 11) AppleWebKit/537.36 Chrome/131.0.0.0 OmnarrTV/1.0';
 const TV_VIEWPORT = { width: 1920, height: 1080 };
-const SCREENSHOT_DIR = join(dirname(fileURLToPath(import.meta.url)), 'artifacts', 'tv');
 const HARBOUR_LIGHTS = '900001';
 
 const makeViewer = (username: string): Viewer => ({ username, password: `e2e-${username}-${randomBytes(8).toString('hex')}` });
@@ -61,46 +59,11 @@ afterAll(async () => {
   if (process.env.E2E_KEEP !== '1') await down();
 });
 
-async function saveShot(page: Page, name: string): Promise<void> {
-  mkdirSync(SCREENSHOT_DIR, { recursive: true });
-  await page.screenshot({ path: join(SCREENSHOT_DIR, name) });
-}
-
 async function openTvPage(context: BrowserContext): Promise<Page> {
   const page = await context.newPage();
   page.setDefaultTimeout(PAGE_MS);
   await page.goto('/watch');
   return page;
-}
-
-async function readDeviceCode(page: Page): Promise<string> {
-  await page.getByRole('heading', { name: 'Sign in with your phone', exact: true }).waitFor();
-  let matched = '';
-  await expect
-    .poll(
-      async () => {
-        matched = (await page.locator('[data-tv-code-value]').textContent())?.trim() ?? '';
-        return matched;
-      },
-      { timeout: PAGE_MS },
-    )
-    .toMatch(/^[A-Z0-9]{4}-[A-Z0-9]{4}$/);
-  return matched;
-}
-
-async function approveOnPhone(viewer: Viewer, code: string, options: { deviceName?: string; screenshot?: string } = {}): Promise<void> {
-  const phone = await signedInViewer(browser, d, viewer);
-  await phone.goto('/link');
-  await phone.getByLabel('TV code').fill(code);
-  await phone.getByRole('button', { name: 'Continue', exact: true }).click();
-  await phone.getByText(`Sign in a TV as ${viewer.username}?`, { exact: true }).waitFor();
-  if (options.deviceName) {
-    await phone.getByLabel('TV name').fill(options.deviceName);
-  }
-  await phone.getByRole('button', { name: 'Sign in', exact: true }).click();
-  await phone.getByText(`${viewer.username} is signed in on the TV.`, { exact: true }).waitFor();
-  if (options.screenshot) await saveShot(phone, options.screenshot);
-  await phone.close();
 }
 
 async function waitForTvHomeAs(page: Page, username: string): Promise<void> {
@@ -229,7 +192,7 @@ test('a pre-epic profile ticking Jellyfin Android and Fire TV, restored from a b
   expect(await cardChecked('Android phone')).toBe(true);
   expect(await cardChecked('Android TV')).toBe(true);
   expect(await cardChecked('Fire TV')).toBe(true);
-  await saveShot(adminPage, '07-playback-migrated.png');
+  await saveShot(adminPage, 'tv', '07-playback-migrated.png');
   await adminPage.close();
 }, 300_000);
 
@@ -252,12 +215,12 @@ test('a signed-out TV gets a code, a signed-in browser approves it on /link, and
   await tvPage.waitForURL((url) => url.pathname === '/tv/code');
   const code = await readDeviceCode(tvPage);
   await tvPage.getByRole('img', { name: 'QR code to sign in on your phone', exact: true }).waitFor();
-  await saveShot(tvPage, '01-tv-code.png');
+  await saveShot(tvPage, 'tv', '01-tv-code.png');
 
-  await approveOnPhone(VIEWER_ONE, code, { deviceName: 'Living room', screenshot: '02-link-approved.png' });
+  await approveOnPhone(browser, d, VIEWER_ONE, code, { deviceName: 'Living room', screenshot: { scenario: 'tv', name: '02-link-approved.png' } });
 
   await waitForTvHomeAs(tvPage, VIEWER_ONE.username);
-  await saveShot(tvPage, '03-tv-home-first-viewer.png');
+  await saveShot(tvPage, 'tv', '03-tv-home-first-viewer.png');
 }, 120_000);
 
 test('keys alone set a PIN, add a second Viewer, and drive the picker and PIN screen after relaunch', async (ctx) => {
@@ -286,7 +249,7 @@ test('keys alone set a PIN, add a second Viewer, and drive the picker and PIN sc
 
   await tvPage.waitForURL((url) => url.pathname === '/tv/code');
   const secondCode = await readDeviceCode(tvPage);
-  await approveOnPhone(VIEWER_TWO, secondCode);
+  await approveOnPhone(browser, d, VIEWER_TWO, secondCode);
   await waitForTvHomeAs(tvPage, VIEWER_TWO.username);
 
   await tvPage.close();
@@ -298,7 +261,7 @@ test('keys alone set a PIN, add a second Viewer, and drive the picker and PIN sc
   await aliceTile.waitFor();
   await bobTile.waitFor();
   await aliceTile.getByLabel('PIN protected').waitFor();
-  await saveShot(tvPage, '04-tv-who-picker.png');
+  await saveShot(tvPage, 'tv', '04-tv-who-picker.png');
 
   const aliceId = await aliceTile.getAttribute('data-tv-viewer');
   const bobId = await bobTile.getAttribute('data-tv-viewer');
@@ -309,12 +272,17 @@ test('keys alone set a PIN, add a second Viewer, and drive the picker and PIN sc
   await tvPage.keyboard.press('Enter');
   await tvPage.waitForURL((url) => url.pathname === '/tv/pin');
   await tvPage.getByRole('heading', { name: VIEWER_ONE.username, exact: true }).waitFor();
-  await saveShot(tvPage, '05-tv-pin.png');
+  await tvPage.locator('[data-tv-pin-key="5"][data-tv-focused="true"]').waitFor();
+  expect(await tvPage.evaluate(() => document.activeElement?.getAttribute('data-tv-pin-key'))).toBe('5');
+  await expect
+    .poll(async () => tvPage.locator('[data-tv-pin-key="5"]').evaluate((el) => getComputedStyle(el).backgroundColor), { timeout: PAGE_MS })
+    .toBe('rgb(255, 255, 255)');
+  await saveShot(tvPage, 'tv', '05-tv-pin.png');
 
   await enterPinByKeys(tvPage, WRONG_PIN);
   await tvPage.getByRole('alert').filter({ hasText: 'Wrong PIN.' }).waitFor();
   expect(new URL(tvPage.url()).pathname).toBe('/tv/pin');
-  await saveShot(tvPage, '06-tv-pin-wrong.png');
+  await saveShot(tvPage, 'tv', '06-tv-pin-wrong.png');
 
   await enterPinByKeys(tvPage, ALICE_PIN);
   await waitForTvHomeAs(tvPage, VIEWER_ONE.username);

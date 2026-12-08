@@ -3,7 +3,6 @@ import type { Id } from '@omnarr/backend/dataModel';
 import type { PlayerUnitDetail, PlayerUnitRow } from '@omnarr/contracts';
 
 import type { FocusZone } from '~/lib/focus';
-import { mediaUrl } from '~/lib/media';
 import { episodeCode, playActions, playPath, runtime } from '~/lib/player';
 import { decodesHere } from '~/lib/playerDevice';
 import { shortDate } from '~/lib/viewerDates';
@@ -20,7 +19,6 @@ const props = defineProps<{
 }>();
 
 const setWatched = useSetWatched();
-const { convex } = useUrls();
 const today = useToday();
 const container = ref<HTMLElement | null>(null);
 const savingWatched = ref(false);
@@ -84,10 +82,9 @@ const scope = useFocusScope({
 
 <template>
   <div ref="container" class="relative h-full w-full overflow-hidden bg-slate-950 px-[var(--tv-safe-x)] py-[var(--tv-safe-y)]" data-tv-screen="episode">
-    <div v-if="unit?.work.backdropUrl" class="pointer-events-none fixed inset-0" aria-hidden="true">
-      <img :src="mediaUrl(unit.work.backdropUrl, convex)" alt="" class="size-full object-cover opacity-40" />
+    <PlayerTvBackdrop :src="unit?.work.backdropUrl" opacity-class="opacity-40">
       <div class="absolute inset-0 bg-gradient-to-r from-slate-950 via-slate-950/80 to-transparent" />
-    </div>
+    </PlayerTvBackdrop>
 
     <div class="relative z-10 flex h-full max-w-[65rem] flex-col justify-center gap-[2rem]">
       <template v-if="error || gone">

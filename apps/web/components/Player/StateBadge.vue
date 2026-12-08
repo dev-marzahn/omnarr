@@ -15,6 +15,7 @@ const badge = computed(() => stateBadge(props.state, props.kind, today.value));
     :label="badge.label"
     :color="badge.color"
     :variant="onImage ? 'solid' : 'subtle'"
+    class="tv-state-badge"
     :class="onImage ? 'max-w-full' : 'h-auto whitespace-normal text-left'"
     :ui="{ label: onImage ? 'truncate' : 'whitespace-normal' }"
   />

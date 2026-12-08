@@ -1,4 +1,7 @@
 import { randomBytes } from 'node:crypto';
+import { mkdirSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 
 import { StreamClaims } from '@omnarr/contracts/stream';
 import { makeFunctionReference } from 'convex/server';
@@ -107,3 +110,45 @@ export const pausedOnceItPlays = (page: Page) =>
     video.pause();
     return true;
   });
+
+const ARTIFACTS_ROOT = join(dirname(fileURLToPath(import.meta.url)), 'artifacts');
+
+export async function saveShot(page: Page, scenario: string, name: string): Promise<void> {
+  const dir = join(ARTIFACTS_ROOT, scenario);
+  mkdirSync(dir, { recursive: true });
+  await page.screenshot({ path: join(dir, name) });
+}
+
+export async function readDeviceCode(page: Page): Promise<string> {
+  await page.getByRole('heading', { name: 'Sign in with your phone', exact: true }).waitFor();
+  return waitFor(
+    'a formatted TV device code',
+    async () => {
+      const text = (await page.locator('[data-tv-code-value]').textContent())?.trim() ?? '';
+      return /^[A-Z0-9]{4}-[A-Z0-9]{4}$/.test(text) ? text : undefined;
+    },
+    PAGE_MS,
+    200,
+  );
+}
+
+export async function approveOnPhone(
+  browser: Browser,
+  d: Deployment,
+  viewer: Viewer,
+  code: string,
+  options: { deviceName?: string; screenshot?: { scenario: string; name: string } } = {},
+): Promise<void> {
+  const phone = await signedInViewer(browser, d, viewer);
+  await phone.goto('/link');
+  await phone.getByLabel('TV code').fill(code);
+  await phone.getByRole('button', { name: 'Continue', exact: true }).click();
+  await phone.getByText(`Sign in a TV as ${viewer.username}?`, { exact: true }).waitFor();
+  if (options.deviceName) {
+    await phone.getByLabel('TV name').fill(options.deviceName);
+  }
+  await phone.getByRole('button', { name: 'Sign in', exact: true }).click();
+  await phone.getByText(`${viewer.username} is signed in on the TV.`, { exact: true }).waitFor();
+  if (options.screenshot) await saveShot(phone, options.screenshot.scenario, options.screenshot.name);
+  await phone.close();
+}
