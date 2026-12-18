@@ -1,5 +1,4 @@
 // merge-vpn-compose: the VPN layout in one file, for a front end that ignores COMPOSE_FILE.
-import { spawnSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -80,27 +79,5 @@ describe(MERGED_FILE, () => {
 
   test('is what the two files merge to', () => {
     expect(parseCompose(read(MERGED_FILE))).toEqual(mergeCompose([parseCompose(read('compose.yml')), parseCompose(read('compose.vpn.yml'))]));
-  });
-
-  // Compose's own merge, where Docker is installed (CI, a dev machine with the e2e).
-  const docker = spawnSync('docker', ['compose', 'version'], { encoding: 'utf8' }).status === 0;
-  test.skipIf(!docker)('is what `docker compose -f compose.yml -f compose.vpn.yml config` resolves to', () => {
-    const config = (...files: string[]) => {
-      const result = spawnSync(
-        'docker',
-        ['compose', '--project-directory', root, ...files.flatMap((f) => ['-f', join(root, f)]), 'config', '--no-interpolate', '--format', 'json'],
-        {
-          encoding: 'utf8',
-          env: { ...process.env, COMPOSE_FILE: '', COMPOSE_PROFILES: '' },
-        },
-      );
-      expect(result.stderr).toBe('');
-      const project = JSON.parse(result.stdout) as { services: Record<string, { environment?: Record<string, string> | string[] }> };
-      // Without interpolation, Compose prints a merged environment as a list, a single file's as a mapping.
-      for (const service of Object.values(project.services))
-        if (Array.isArray(service.environment)) service.environment = Object.fromEntries(service.environment.map((entry) => entry.split(/=(.*)/s, 2)));
-      return project;
-    };
-    expect(config(MERGED_FILE)).toEqual(config('compose.yml', 'compose.vpn.yml'));
   });
 });

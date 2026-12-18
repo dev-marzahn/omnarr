@@ -3,6 +3,8 @@ import { appendFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 
+import { isScenarioKind, type ScenarioKind } from '../e2e/kinds.ts';
+
 export type WorkflowRun = {
   id: number;
   head_sha: string;
@@ -22,11 +24,9 @@ export type NightlyDecision = {
 
 export type NightlyVerification = { ok: true; runId: number } | { ok: false; reason: string };
 
-export type E2eScenarioKind = 'e2e' | 'ui' | 'screenshot';
-
 export type E2eScenarioEntry = {
   scenario: string;
-  kind: E2eScenarioKind;
+  kind: ScenarioKind;
 };
 
 export const NIGHTLY_PUBLISH_JOB_NAME = 'Publish nightly';
@@ -36,10 +36,6 @@ const ANDROID_SEMVER_PATTERN = /^v?(\d+)\.(\d+)\.(\d+)(?:-p(\d+))?(?:-[0-9A-Za-z
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
-}
-
-function isE2eScenarioKind(value: unknown): value is E2eScenarioKind {
-  return value === 'e2e' || value === 'ui' || value === 'screenshot';
 }
 
 function parseReleaseTags(raw: unknown): string[] {
@@ -162,7 +158,7 @@ export function buildE2eMatrix(rawJson: string): E2eScenarioEntry[] {
   if (!Array.isArray(parsed)) throw new Error('e2e --list output must be a JSON array');
   const entries: E2eScenarioEntry[] = [];
   for (const item of parsed) {
-    if (!isRecord(item) || typeof item.scenario !== 'string' || !isE2eScenarioKind(item.kind)) {
+    if (!isRecord(item) || typeof item.scenario !== 'string' || !isScenarioKind(item.kind)) {
       throw new Error(`invalid e2e scenario entry: ${JSON.stringify(item)}`);
     }
     if (item.scenario === 'stackUpgrade') continue;
