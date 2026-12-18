@@ -70,7 +70,7 @@ export async function fromRelease(defaultCommit: string): Promise<Release> {
 export function toRelease(): Release {
   const version = process.env.E2E_TO_VERSION || '0.2.0-p2';
   const given = { backend: process.env.E2E_TO_BACKEND_IMAGE, worker: process.env.E2E_TO_WORKER_IMAGE, web: process.env.E2E_TO_WEB_IMAGE };
-  const images = given.backend && given.worker && given.web ? (given as ProjectImages) : buildAll(root, version, version);
+  const images = given.backend && given.worker && given.web ? (given as ProjectImages) : buildAll(root, version, 'to');
   return { version, dir: root, images };
 }
 

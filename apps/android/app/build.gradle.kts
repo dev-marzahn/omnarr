@@ -7,13 +7,15 @@ plugins {
 }
 
 fun versionCodeFromSemver(version: String): Int {
-    val match = Regex("""^(\d+)\.(\d+)\.(\d+)(?:-p(\d+))?$""").matchEntire(version)
+    val match = Regex("""^(\d+)\.(\d+)\.(\d+)(?:-p(\d+)|\+\d+\.[0-9a-f]{7})?$""").matchEntire(version)
         ?: throw GradleException("Invalid omnarrVersion: $version")
     val major = match.groupValues[1].toInt()
     val minor = match.groupValues[2].toInt()
     val patch = match.groupValues[3].toInt()
+    val base = major * 1_000_000 + minor * 10_000 + patch * 100
+    if ('+' in version) return base + 101
     val pre = match.groupValues[4].toIntOrNull()?.coerceIn(1, 98) ?: 99
-    return major * 1_000_000 + minor * 10_000 + patch * 100 + pre
+    return base + pre
 }
 
 val appVersionName = (project.findProperty("omnarrVersion") as String?)?.takeIf { it.isNotBlank() } ?: "0.0.0"

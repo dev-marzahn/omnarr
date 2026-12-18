@@ -16,7 +16,7 @@ import { parseCompose } from './check-ports.ts';
 export const PROJECT_IMAGES = ['omnarr-backend', 'omnarr-worker', 'omnarr-web'] as const;
 const REGISTRY = 'ghcr.io/dev-marzahn';
 
-export function pinImages(compose: string, version: string, digests: Record<string, string>): string {
+export function pinImages(compose: string, version: string, digests: Record<string, string>) {
   for (const name of Object.keys(digests)) if (!(PROJECT_IMAGES as readonly string[]).includes(name)) throw new Error(`unknown image ${name}`);
   let out = compose;
   for (const name of PROJECT_IMAGES) {
@@ -27,12 +27,13 @@ export function pinImages(compose: string, version: string, digests: Record<stri
     if (!line.test(out)) throw new Error(`compose.yml has no ${name} image`);
     out = out.replace(line, `$1${REGISTRY}/${name}:${version}@${digest}`);
   }
-  // The result still parses, and pins what it was asked to.
   const services = (parseCompose(out) as { services: Record<string, { image?: string }> }).services;
-  for (const name of PROJECT_IMAGES)
-    if (!Object.values(services).some((service) => service.image === `${REGISTRY}/${name}:${version}@${digests[name]}`))
-      throw new Error(`${name} wasn't pinned`);
-  return out;
+  const images = PROJECT_IMAGES.map((name) => {
+    const reference = `${REGISTRY}/${name}:${version}@${digests[name]}`;
+    if (!Object.values(services).some((service) => service.image === reference)) throw new Error(`${name} wasn't pinned`);
+    return reference;
+  });
+  return { compose: out, images };
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
@@ -42,6 +43,8 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
     process.exit(2);
   }
   const file = join(fileURLToPath(import.meta.url), '../../compose.yml');
-  writeFileSync(file, pinImages(readFileSync(file, 'utf8'), values.version, JSON.parse(readFileSync(values.digests, 'utf8')) as Record<string, string>));
-  console.log(`Pinned ${PROJECT_IMAGES.join(', ')} at ${values.version}.`);
+  const digests = JSON.parse(readFileSync(values.digests, 'utf8')) as Record<string, string>;
+  const { compose, images } = pinImages(readFileSync(file, 'utf8'), values.version, digests);
+  writeFileSync(file, compose);
+  console.log(JSON.stringify(images));
 }
