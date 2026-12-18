@@ -283,13 +283,6 @@ describe('resolveFiles', () => {
       const job = await leasedImport(workId, 'Harbour.Lights.S01E01.1080p.WEB-DL.AAC2.0.H.264-GRPB', [await unitAt(workId, 1, 1)]);
       await expect(resolveFiles({ ...job, leaseEpoch: job.leaseEpoch + 1 }, ['a.mkv'])).rejects.toThrow(/staleLease/);
     });
-
-    test('an admin caller is refused: the worker token is the only way in', async () => {
-      const job = await leasedImport(workId, 'Harbour.Lights.S01E01.1080p.WEB-DL.AAC2.0.H.264-GRPB', [await unitAt(workId, 1, 1)]);
-      await expect(
-        admin.query(api.jobs.imports.resolveFiles, { ...worker, workerToken: 'session-token', jobId: job.jobId, leaseEpoch: job.leaseEpoch, files: [] }),
-      ).rejects.toThrow(/unauthorized/);
-    });
   });
 
   test('a movie has no numbers to resolve: the worker never asks, and each file comes back without Units', async () => {

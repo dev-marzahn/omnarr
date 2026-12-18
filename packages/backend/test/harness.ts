@@ -85,7 +85,7 @@ export function pipelineHarness() {
       ))!;
     },
 
-    activeDownload: async () => (await h.all('downloads')).find((d) => d.state === 'active')!._id,
+    activeDownload: async (grabId?: Id<'grabs'>) => (await h.all('downloads')).find((d) => d.state === 'active' && (!grabId || d.grabId === grabId))!._id,
 
     /**
      * Makes the run's next replay pause, for real: its record now lists a

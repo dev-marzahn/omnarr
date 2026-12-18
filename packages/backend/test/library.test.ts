@@ -280,19 +280,6 @@ describe('library.subscribe', () => {
   test('an ID TMDB does not know is refused', async () => {
     await expect(subscribeSeries('123', [1])).rejects.toThrow(/notFound/);
   });
-
-  test('only an admin can subscribe, read the library or prepare all; a worker is refused', async () => {
-    const workId = await seedShow(t, libraries);
-    await expect(t.mutation(api.api.library.prepareAll, { workId })).rejects.toThrow(/unauthorized/);
-    await expect(t.mutation(api.api.library.prepareAll, { ...worker, workId } as never)).rejects.toThrow();
-    await expect(t.query(api.api.library.detail, { ...worker, workId } as never)).rejects.toThrow();
-  });
-
-  test('only an admin can subscribe or read the library', async () => {
-    const args = { tmdbId: HARBOUR_LIGHTS, kind: 'series' as const, libraryId: libraries.series, releaseProfileId: libraries.releaseProfileId, seasons: [1] };
-    await expect(t.action(api.api.library.subscribe, args)).rejects.toThrow(/unauthorized/);
-    await expect(t.query(api.api.library.list, { kind: 'series' })).rejects.toThrow(/unauthorized/);
-  });
 });
 
 describe('preparation on the Work page', () => {

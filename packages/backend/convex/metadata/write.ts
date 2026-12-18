@@ -461,24 +461,21 @@ export const WorkFields = z.object({
 });
 export type WorkFields = z.infer<typeof WorkFields>;
 
-const PAGE = 500;
+export const MAPPINGS_PER_PAGE = 500;
+export const PositiveInt = z.number().int().positive();
 
-/**
- * The end of a sync, one page per call: deletes the Work's non-manual
- * mapping rows from older versions; on the last page, writes the alias diff,
- * the Work's IDs and metadata, and marks the first write `ready`.
- */
 export const finishWrite = internalMutation({
   args: zodToConvexFields({
     workId: zid('works'),
     version: z.number(),
     cursor: z.string().nullable(),
+    mappingsPerPage: PositiveInt.optional(),
     xemDown: XemDown,
     aliases: z.array(Alias),
     fields: WorkFields,
   }),
   returns: zodToConvex(z.object({ done: z.boolean(), cursor: z.string().nullable() })),
-  handler: async (ctx, { workId, version, cursor, xemDown, aliases, fields }) => {
+  handler: async (ctx, { workId, version, cursor, mappingsPerPage, xemDown, aliases, fields }) => {
     const work = await ctx.db.get(workId);
     const metadata = await workMetadataOf(ctx, workId);
     if (!work || !metadata) return { done: true, cursor: null };
@@ -486,7 +483,7 @@ export const finishWrite = internalMutation({
     const page = await ctx.db
       .query('unitMappings')
       .withIndex('by_ordering', (q) => q.eq('workId', workId))
-      .paginate({ cursor, numItems: PAGE });
+      .paginate({ cursor, numItems: mappingsPerPage ?? MAPPINGS_PER_PAGE });
     for (const row of page.page) {
       const stale = row.source !== 'manual' && (row.projectionVersion ?? 0) < version && !(xemDown.rows && row.source === 'xem');
       if (stale) await ctx.db.delete(row._id);

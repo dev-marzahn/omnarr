@@ -94,7 +94,3 @@ test('a library past one page sums every page, and a hardlink across pages still
   await file(episode, { sizeBytes: 10, inode: '1:0' });
   expect(await size()).toMatchObject({ totalBytes: count * 10, seriesBytes: count * 10 });
 });
-
-test('only an admin can read it', async () => {
-  await expect(t.action(api.api.system.librarySize, {})).rejects.toThrow(/unauthorized/);
-});

@@ -1,4 +1,5 @@
 import { createNewznabHandler, type NewznabHandler } from '@omnarr/e2e/fakes/newznab';
+import * as fc from 'fast-check';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vite-plus/test';
 
 import type { Id } from '../convex/_generated/dataModel';
@@ -272,20 +273,31 @@ describe('caps.ts', () => {
     expect(defaultCategories(result.value)).toEqual({ series: [5000, 5040, 5070, 100040], movies: [2000, 2040, 2045] });
   });
 
-  test.each([
-    ['https://indexer.example', 'https://indexer.example/api'],
-    ['https://indexer.example/', 'https://indexer.example/api'],
-    ['https://indexer.example/api/', 'https://indexer.example/api'],
-    ['https://indexer.example/api?apikey=secret&t=caps', 'https://indexer.example/api'],
-    ['http://jackett:9117/api/v2.0/indexers/x/results/torznab/api', 'http://jackett:9117/api/v2.0/indexers/x/results/torznab/api'],
-    ['https://indexer.example/newznab', 'https://indexer.example/newznab/api'],
-  ])('normalizes %s to %s', (url, apiUrl) => {
-    expect(normalizeApiUrl(url)).toBe(apiUrl);
+  test('normalizes http(s) URLs to end in /api without query or trailing slash, and is idempotent', async () => {
+    const scheme = fc.constantFrom('http', 'https');
+    const host = fc.constantFrom('indexer.example', 'jackett:9117', '192.168.1.5:9696');
+    const prefix = fc.constantFrom('', '/newznab', '/api/v2.0/indexers/x/results/torznab');
+    const suffix = fc.constantFrom('', '/', '/api', '/api/', '/api?apikey=secret&t=caps');
+    await fc.assert(
+      fc.property(scheme, host, prefix, suffix, (s, h, p, tail) => {
+        const expected = `${s}://${h}${p}/api`;
+        const normalized = normalizeApiUrl(`${s}://${h}${p}${tail}`);
+        expect(normalized).toBe(expected);
+        expect(normalizeApiUrl(normalized!)).toBe(expected);
+      }),
+    );
   });
 
-  test('a URL that is not http or https is refused', () => {
-    expect(normalizeApiUrl('ftp://indexer.example')).toBeUndefined();
-    expect(normalizeApiUrl('not a url')).toBeUndefined();
+  test('a URL that is not http or https is refused', async () => {
+    const invalid = fc.oneof(
+      fc.constantFrom('ftp', 'ws', 'file').map((s) => `${s}://indexer.example`),
+      fc.constantFrom('not a url', '', '://missing-scheme'),
+    );
+    await fc.assert(
+      fc.property(invalid, (url) => {
+        expect(normalizeApiUrl(url)).toBeUndefined();
+      }),
+    );
   });
 });
 
@@ -370,9 +382,15 @@ describe('the Newznab adapter against the fake', () => {
   });
 
   test('no answer in time is a timeout', async () => {
-    fake.setFailure({ kind: 'timeout' });
-    const result = await createAdapter(indexer, { timeoutMs: 50 }).search(request);
-    expect(result).toEqual({ ok: false, failure: { kind: 'timeout', code: 'indexerTimeout', host: 'indexer.fake', path: '/api' } });
+    vi.useFakeTimers();
+    try {
+      fake.setFailure({ kind: 'timeout' });
+      const pending = createAdapter(indexer, { timeoutMs: 50 }).search(request);
+      await vi.advanceTimersByTimeAsync(50);
+      expect(await pending).toEqual({ ok: false, failure: { kind: 'timeout', code: 'indexerTimeout', host: 'indexer.fake', path: '/api' } });
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   test('a host that refuses the connection is unreachable', async () => {

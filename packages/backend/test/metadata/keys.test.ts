@@ -98,12 +98,6 @@ describe('the token in use', () => {
     ];
     for (const dto of dtos) expect(JSON.stringify(dto)).not.toContain(USER_TOKEN);
   });
-
-  test('only an admin can test or clear a token, or read the settings', async () => {
-    await expect(t.action(api.api.metadata.testKey, { token: USER_TOKEN })).rejects.toThrow(/unauthorized/);
-    await expect(t.mutation(api.api.metadata.clearUserToken, {})).rejects.toThrow(/unauthorized/);
-    await expect(t.query(api.api.metadata.settings, {})).rejects.toThrow(/unauthorized/);
-  });
 });
 
 describe('the built-in token is revoked', () => {

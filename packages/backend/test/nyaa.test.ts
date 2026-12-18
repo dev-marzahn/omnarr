@@ -1,3 +1,4 @@
+import * as fc from 'fast-check';
 import { afterEach, describe, expect, test, vi } from 'vite-plus/test';
 
 import { createNyaaAdapter, NYAA_CAPS, readFeed, readListing } from '../convex/indexers/nyaa';
@@ -256,22 +257,35 @@ describe('sizeText.ts: parseSizeText', () => {
     expect(parseSizeText('512 Bytes')).toBe(512);
     expect(parseSizeText('512 B')).toBe(512);
     expect(parseSizeText('1.5 KiB')).toBe(1536);
-    expect(parseSizeText('1.5 KB')).toBe(1536);
     expect(parseSizeText('350.5 MiB')).toBe(367_525_888);
-    expect(parseSizeText('2 MB')).toBe(2_097_152);
     expect(parseSizeText('1.4 GiB')).toBe(1_503_238_554);
     expect(parseSizeText('16.2 GB')).toBe(17_394_617_549);
     expect(parseSizeText('1 TiB')).toBe(1_099_511_627_776);
-    expect(parseSizeText('1 TB')).toBe(1_099_511_627_776);
   });
 
-  test('ignores case, surrounding space and thousands separators', () => {
-    expect(parseSizeText('  1.4 gib ')).toBe(1_503_238_554);
-    expect(parseSizeText('1,024 MiB')).toBe(1_073_741_824);
-    expect(parseSizeText('1024MiB')).toBe(1_073_741_824);
+  test('decimal synonyms, case, surrounding space and thousands separators parse the same as the canonical form', async () => {
+    const unitPair = fc.constantFrom(['Bytes', 'B'], ['KiB', 'KB'], ['MiB', 'MB'], ['GiB', 'GB'], ['TiB', 'TB']);
+    const pad = fc.constantFrom('', ' ', '  ', '\t');
+    await fc.assert(
+      fc.property(fc.integer({ min: 1, max: 9999 }), unitPair, pad, pad, pad, (whole, [iec, dec], left, mid, right) => {
+        const canonical = parseSizeText(`${whole} ${iec}`);
+        const grouped = whole >= 1000 ? `${Math.floor(whole / 1000)},${String(whole % 1000).padStart(3, '0')}` : String(whole);
+        expect(canonical).toBeGreaterThan(0);
+        expect(parseSizeText(`${left}${grouped}${mid}${dec.toLowerCase()}${right}`)).toBe(canonical);
+      }),
+    );
   });
 
-  test('anything else is 0, never NaN', () => {
-    for (const text of ['', 'GiB', 'big', '1.4', '1.4 PiB', '-1 GiB', '1.2.3 GiB', 'NaN GiB']) expect(parseSizeText(text)).toBe(0);
+  test('anything else is 0, never NaN', async () => {
+    const invalid = fc.oneof(
+      fc.constantFrom('', 'GiB', 'big', '1.4', '1.4 PiB', '1.2.3 GiB', 'NaN GiB'),
+      fc.integer({ min: 1, max: 999 }).map((n) => `-${n} GiB`),
+      fc.integer({ min: 1, max: 999 }).map((n) => `${n} PiB`),
+    );
+    await fc.assert(
+      fc.property(invalid, (text) => {
+        expect(parseSizeText(text)).toBe(0);
+      }),
+    );
   });
 });

@@ -1,3 +1,4 @@
+import * as fc from 'fast-check';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vite-plus/test';
 
 import { api, internal } from '../../convex/_generated/api';
@@ -6,30 +7,59 @@ import { nextSyncAt } from '../../convex/metadata/schedule';
 import { asAdmin, drainPool, seedLibraries, setup, useMetadataFakes, type Backend, type FakeRequests, type Libraries } from '../setup';
 
 const DAY = 86_400_000;
-const now = Date.UTC(2026, 10, 17);
+const timestamp = fc.integer({ min: Date.UTC(2020, 0, 1), max: Date.UTC(2035, 0, 1) });
 
 describe('nextSyncAt', () => {
-  test.each(['Returning Series', 'In Production', 'Planned'])('a series that is %s syncs daily', (tmdbStatus) => {
-    expect(nextSyncAt({ kind: 'series', tmdbStatus }, [], now)).toBe(now + DAY);
+  test('an active series (Returning Series, In Production, Planned) syncs daily', async () => {
+    await fc.assert(
+      fc.property(fc.constantFrom('Returning Series', 'In Production', 'Planned'), timestamp, (tmdbStatus, now) => {
+        expect(nextSyncAt({ kind: 'series', tmdbStatus }, [], now)).toBe(now + DAY);
+      }),
+    );
   });
 
-  test('an ended series with a Unit airing within 30 days syncs daily', () => {
-    expect(nextSyncAt({ kind: 'series', tmdbStatus: 'Ended' }, [{ airDateUtc: now + 29 * DAY }], now)).toBe(now + DAY);
-    expect(nextSyncAt({ kind: 'series', tmdbStatus: 'Ended' }, [{ airDateUtc: now + 31 * DAY }, { airDateUtc: now - DAY }], now)).toBe(now + 30 * DAY);
+  test('an ended series syncs daily only while a Unit airs within 30 days', async () => {
+    await fc.assert(
+      fc.property(timestamp, fc.integer({ min: 0, max: 30 }), (now, daysAhead) => {
+        expect(nextSyncAt({ kind: 'series', tmdbStatus: 'Ended' }, [{ airDateUtc: now + daysAhead * DAY }], now)).toBe(now + DAY);
+      }),
+    );
+    await fc.assert(
+      fc.property(timestamp, fc.integer({ min: 31, max: 365 }), fc.integer({ min: 1, max: 365 }), (now, farAhead, daysAgo) => {
+        expect(nextSyncAt({ kind: 'series', tmdbStatus: 'Ended' }, [{ airDateUtc: now + farAhead * DAY }, { airDateUtc: now - daysAgo * DAY }], now)).toBe(
+          now + 30 * DAY,
+        );
+      }),
+    );
   });
 
-  test('a movie syncs daily until 180 days after its date, then every 30 days', () => {
-    expect(nextSyncAt({ kind: 'movie', tmdbStatus: 'Released' }, [{ airDateUtc: now - 179 * DAY }], now)).toBe(now + DAY);
-    expect(nextSyncAt({ kind: 'movie', tmdbStatus: 'Released' }, [{ airDateUtc: now - 181 * DAY }], now)).toBe(now + 30 * DAY);
+  test('a movie syncs daily until 180 days after its date, then every 30 days', async () => {
+    await fc.assert(
+      fc.property(timestamp, fc.integer({ min: -365, max: 179 }), (now, daysAgo) => {
+        expect(nextSyncAt({ kind: 'movie', tmdbStatus: 'Released' }, [{ airDateUtc: now - daysAgo * DAY }], now)).toBe(now + DAY);
+      }),
+    );
+    await fc.assert(
+      fc.property(timestamp, fc.integer({ min: 180, max: 3650 }), (now, daysAgo) => {
+        expect(nextSyncAt({ kind: 'movie', tmdbStatus: 'Released' }, [{ airDateUtc: now - daysAgo * DAY }], now)).toBe(now + 30 * DAY);
+      }),
+    );
   });
 
-  test('a movie without a date syncs daily', () => {
-    expect(nextSyncAt({ kind: 'movie' }, [{}], now)).toBe(now + DAY);
+  test('a movie without a date syncs daily', async () => {
+    await fc.assert(
+      fc.property(timestamp, (now) => {
+        expect(nextSyncAt({ kind: 'movie' }, [{}], now)).toBe(now + DAY);
+      }),
+    );
   });
 
-  test('nothing waits longer than 30 days (TMDB terms)', () => {
-    expect(nextSyncAt({ kind: 'series', tmdbStatus: 'Canceled' }, [], now)).toBe(now + 30 * DAY);
-    expect(nextSyncAt({ kind: 'series' }, [], now)).toBe(now + 30 * DAY);
+  test('nothing waits longer than 30 days (TMDB terms)', async () => {
+    await fc.assert(
+      fc.property(fc.constantFrom('Canceled', undefined), timestamp, (tmdbStatus, now) => {
+        expect(nextSyncAt({ kind: 'series', tmdbStatus }, [], now)).toBe(now + 30 * DAY);
+      }),
+    );
   });
 });
 
