@@ -19,17 +19,13 @@
     "check-ports": "node scripts/check-ports.ts",
     "smoke": "node scripts/smoke.ts",
     "e2e": "node e2e/run.ts",
-    "collect-titles": "node scripts/collect-titles.ts",
-    "mutate": "node scripts/mutate.ts"
+    "collect-titles": "node scripts/collect-titles.ts"
   },
   "devDependencies": {
-    "@stryker-mutator/core": "catalog:",
-    "@stryker-mutator/vitest-runner": "catalog:",
     "@types/node": "catalog:",
     "typescript": "catalog:",
     "vite": "catalog:",
-    "vite-plus": "catalog:",
-    "vitest": "catalog:"
+    "vite-plus": "catalog:"
   },
   "overrides": {
     "vite": "catalog:"
@@ -55,8 +51,6 @@
     "@edge-runtime/vm": "5.0.0",
     "@iconify-json/lucide": "1.2.149",
     "@nuxt/ui": "^4.12.2",
-    "@stryker-mutator/core": "10.1.1",
-    "@stryker-mutator/vitest-runner": "10.1.1",
     "@types/node": "^26.6.6",
     "auth": "1.7.25",
     "better-auth": "1.7.25",
@@ -76,7 +70,6 @@
     "typescript": "^7.0.2",
     "vite": "npm:@voidzero-dev/vite-plus-core@1.6.0",
     "vite-plus": "1.6.0",
-    "vitest": "5.1.0",
     "vue": "^3.5.22",
     "yaml": "^2.9.1",
     "zod": "^4.6.7"
