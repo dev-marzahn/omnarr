@@ -4,6 +4,8 @@
 // gluetun's health server, because the control server's status stays
 // `running` while a WireGuard tunnel is dead. Every failure is an Error with platform text naming
 // the route, never the URL or the key. 5 s per call.
+import { withTimeout } from '../runtime/timeout.ts';
+
 export type GluetunOptions = {
   /** `GLUETUN_URL`, the control server: http://gluetun:8000. */
   url: string;
@@ -33,7 +35,7 @@ export function gluetunReader(options: GluetunOptions): GluetunReader {
 
   async function get(url: string, where: string, headers: Record<string, string>, signal: AbortSignal): Promise<Response> {
     try {
-      return await fetch(url, { headers, signal: AbortSignal.any([signal, AbortSignal.timeout(timeoutMs)]) });
+      return await withTimeout(signal, timeoutMs, (combined) => fetch(url, { headers, signal: combined }));
     } catch (error) {
       if (signal.aborted) throw error;
       const timedOut = error instanceof Error && error.name === 'TimeoutError';

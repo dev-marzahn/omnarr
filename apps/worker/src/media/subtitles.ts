@@ -8,7 +8,7 @@ import { join } from 'node:path';
 import { type Comparison, type LanguageCode, type ProbeSummary, type Sidecar, TEXT_SUBTITLE_CODECS } from '@omnarr/contracts';
 
 import { type BurnInput, subtitleArgs, type SubtitleTrack } from './ffmpegArgs.ts';
-import { runChild } from './prepare.ts';
+import type { runChild } from './prepare.ts';
 
 export type DroppedTrack = { language?: LanguageCode | 'und'; forced: boolean };
 
@@ -32,6 +32,7 @@ export type ExtractRequest = {
   signal: AbortSignal;
   stallMs?: number;
   onProgress?: (fraction: number) => void;
+  run: typeof runChild;
 };
 
 const ASS_CODECS = new Set(['ass', 'ssa']);
@@ -75,7 +76,7 @@ export async function extractSubtitles(request: ExtractRequest): Promise<Extract
     await mkdir(request.outDir, { recursive: true });
     request.onProgress?.(0);
     const { durationMs } = request.sourceProbe;
-    await runChild({
+    await request.run({
       command: 'ffmpeg',
       args: subtitleArgs(request.source, tracks, request.outDir),
       signal: request.signal,

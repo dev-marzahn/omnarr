@@ -34,7 +34,7 @@ test('out_time_us over the source duration gives the progress fractions; N/A is 
   const args = await script(`
     process.stdout.write('frame=1\\nout_time_us=N/A\\nprogress=continue\\n');
     process.stdout.write('out_time_us=500000\\nprogress=continue\\nout_ti');
-    setTimeout(() => process.stdout.write('me_us=1500000\\nprogress=continue\\nout_time_us=2600000\\nprogress=end\\n'), 50);
+    setImmediate(() => process.stdout.write('me_us=1500000\\nprogress=continue\\nout_time_us=2600000\\nprogress=end\\n'));
   `);
   const fractions: number[] = [];
   await runChild({ command: node, args, signal: signal(), logPath: log, durationMs: 2000, onProgress: (f) => fractions.push(f) });
@@ -46,17 +46,27 @@ test('the watchdog kills a child whose out_time_us stops advancing', async () =>
     process.stdout.write('out_time_us=100000\\nprogress=continue\\n');
     setInterval(() => process.stdout.write('out_time_us=100000\\nprogress=continue\\n'), 50);
   `);
-  const started = Date.now();
-  const error = await runChild({ command: node, args, signal: signal(), logPath: log, durationMs: 1000, stallMs: 300 }).catch((e: unknown) => e);
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+  const error = await runChild({
+    command: node,
+    args,
+    signal: signal(),
+    logPath: log,
+    durationMs: 1000,
+    stallMs: 300,
+    onProgress: () => vi.advanceTimersByTime(300),
+  }).catch((e: unknown) => e);
   expect(error).toBeInstanceOf(ChildFailure);
   expect(error).toMatchObject({ code: 'transcodeFailed', exitCode: null });
   expect((error as ChildFailure).detail).toMatch(/^node stalled: out_time_us didn't advance for 0\.3 s\./);
-  expect(Date.now() - started).toBeLessThan(3000);
 });
 
 test('the watchdog fires on a child that prints nothing at all', async () => {
   const args = await script('setTimeout(() => {}, 60000);');
-  const error = await runChild({ command: node, args, signal: signal(), logPath: log, stallMs: 200 }).catch((e: unknown) => e);
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+  const run = runChild({ command: node, args, signal: signal(), logPath: log, stallMs: 200 }).catch((e: unknown) => e);
+  vi.advanceTimersByTime(200);
+  const error = await run;
   expect(error).toMatchObject({ code: 'transcodeFailed' });
 });
 
@@ -75,13 +85,20 @@ test('a child that keeps advancing outlives the stall limit, on a clock that mov
 
 test('the abort signal stops the child, and the run rejects with its reason once the child is gone', async () => {
   const pidFile = join(dir, 'pid');
-  const args = await script(`require('fs').writeFileSync(${JSON.stringify(pidFile)}, String(process.pid)); setTimeout(() => {}, 60000);`);
+  const args = await script(
+    `require('fs').writeFileSync(${JSON.stringify(pidFile)}, String(process.pid)); process.stdout.write('out_time_us=100000\\n'); setTimeout(() => {}, 60000);`,
+  );
   const controller = new AbortController();
-  const run = runChild({ command: node, args, signal: controller.signal, logPath: log });
-  for (let i = 0; i < 100 && !(await readFile(pidFile, 'utf8').catch(() => '')); i++) await new Promise((r) => setTimeout(r, 20));
-  const pid = Number(await readFile(pidFile, 'utf8'));
-  controller.abort('cancelled');
+  const run = runChild({
+    command: node,
+    args,
+    signal: controller.signal,
+    logPath: log,
+    durationMs: 1000,
+    onProgress: () => controller.abort('cancelled'),
+  });
   await expect(run).rejects.toBe('cancelled');
+  const pid = Number(await readFile(pidFile, 'utf8'));
   expect(() => process.kill(pid, 0)).toThrow(expect.objectContaining({ code: 'ESRCH' }));
 });
 

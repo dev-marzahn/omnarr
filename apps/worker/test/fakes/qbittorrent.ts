@@ -80,7 +80,7 @@ async function readBody(req: IncomingMessage): Promise<{ form: Record<string, st
 
 const tagsOf = (torrent: FakeTorrent) => torrent.tags.split(', ').filter(Boolean);
 
-export async function startFakeQbittorrent(credentials: { username: string; password: string }): Promise<FakeQbittorrent> {
+export async function startFakeQbittorrent(credentials: { username: string; password: string }, now: () => number = Date.now): Promise<FakeQbittorrent> {
   const sessions = new Set<string>();
   let nextSid = 1;
   const pending: { torrent: FakeTorrent; at: number }[] = [];
@@ -120,9 +120,9 @@ export async function startFakeQbittorrent(credentials: { username: string; pass
 
   /** The torrents, with those whose listing delay has passed. */
   const listed = () => {
-    const now = Date.now();
+    const current = now();
     for (let i = pending.length - 1; i >= 0; i--)
-      if (pending[i]!.at <= now) {
+      if (pending[i]!.at <= current) {
         fake.torrents.push(pending[i]!.torrent);
         pending.splice(i, 1);
       }
@@ -220,7 +220,7 @@ export async function startFakeQbittorrent(credentials: { username: string; pass
         }
         if (added.length === 0 || added.some((torrent) => listed().some((t) => t.hash === torrent.hash))) return send(409, 'Conflict');
         for (const torrent of added) {
-          if (fake.listDelayMs > 0) pending.push({ torrent, at: Date.now() + fake.listDelayMs });
+          if (fake.listDelayMs > 0) pending.push({ torrent, at: now() + fake.listDelayMs });
           else fake.torrents.push(torrent);
         }
         return send(200, { added_torrent_ids: added.map((torrent) => torrent.hash), failure_count: 0, pending_count: 0, success_count: added.length });

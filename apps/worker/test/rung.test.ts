@@ -1,4 +1,5 @@
-import { copyFile, mkdir, mkdtemp, readdir, rm, stat, utimes } from 'node:fs/promises';
+import { readFileSync } from 'node:fs';
+import { copyFile, mkdir, mkdtemp, readdir, readFile, rm, stat, utimes, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, relative } from 'node:path';
 
@@ -12,15 +13,16 @@ import {
   type RungResult,
   rungTarget,
 } from '@omnarr/contracts';
+import * as fc from 'fast-check';
 import { afterEach, beforeEach, describe, expect, test } from 'vite-plus/test';
 
 import { dataLayout, type DataLayout } from '../src/fs/layout.ts';
 import { inodeOf } from '../src/fs/space.ts';
 import { encodingDetail, RUNG_STEP, rungHandler } from '../src/jobs/rung.ts';
 import type { EncodeDeps } from '../src/jobs/staging.ts';
-import { encodeRateUnder } from '../src/media/ffmpegArgs.ts';
+import { rungArgs } from '../src/media/ffmpegArgs.ts';
 import { runChild } from '../src/media/prepare.ts';
-import { probe } from '../src/media/probe.ts';
+import { probe, summarize } from '../src/media/probe.ts';
 import { rungMismatch } from '../src/media/rungCheck.ts';
 import { JobFailure } from '../src/runtime/lease.ts';
 import { FakeBackend } from './fakeBackend.ts';
@@ -62,6 +64,36 @@ const handler = (deps: Partial<EncodeDeps> = {}) =>
     freeBytes: async () => 1e12,
     ...deps,
   });
+const WEBDL_PROBE = summarize(JSON.parse(readFileSync(join(MEDIA, 'probe', 'webdl.mkv.json'), 'utf8')));
+const FITS_PROBE = summarize(JSON.parse(readFileSync(join(MEDIA, 'probe', 'fits.mp4.json'), 'utf8')));
+const RUNG_720_PROBE = {
+  ...FITS_PROBE,
+  streams: FITS_PROBE.streams.map((stream) => (stream.kind === 'video' ? { ...stream, width: 1280, height: 720, bitRateKbps: 2000 } : stream)),
+};
+const WRONG_1080_PROBE = {
+  ...FITS_PROBE,
+  streams: FITS_PROBE.streams.map((stream) => (stream.kind === 'video' ? { ...stream, width: 1920, height: 1080, bitRateKbps: 2000 } : stream)),
+};
+const FAKE_RUNG_MARKER = 'fake-720p-rung';
+const FAKE_1080_MARKER = 'fake-1080p-mp4';
+
+const fastProbe: EncodeDeps['probe'] = async (path, signal) => {
+  signal.throwIfAborted();
+  if (path.endsWith('.mkv')) return WEBDL_PROBE;
+  const head = (await readFile(path)).subarray(0, FAKE_RUNG_MARKER.length).toString('utf8');
+  if (head === FAKE_RUNG_MARKER) return RUNG_720_PROBE;
+  if (head === FAKE_1080_MARKER) return WRONG_1080_PROBE;
+  return FITS_PROBE;
+};
+
+const fastRun: EncodeDeps['run'] = async (options) => {
+  options.signal.throwIfAborted();
+  runs.push(options.args);
+  await writeFile(options.args.at(-1)!, FAKE_RUNG_MARKER);
+};
+
+const fastHandler = (deps: Partial<EncodeDeps> = {}) => handler({ probe: fastProbe, run: fastRun, ...deps });
+
 const ctx = (signal = new AbortController().signal) => ({ signal, progress: (_: number, detail?: string) => void progressed.push(detail) });
 const stepsReported = () => progressed.filter((detail, i, all) => detail !== all[i - 1]);
 
@@ -114,23 +146,25 @@ describe.runIf(mediaTools('ffmpeg', 'ffprobe'))('the rung job, with real ffmpeg'
     expect(await ls(layout.staging)).toEqual([]);
     expect(await ls(season())).toEqual([PRIMARY]);
   });
+});
 
+describe('the rung job', () => {
   test('a re-run finds the finished Rung and reports it without encoding again', async () => {
     const primary = await placePrimary();
-    const first = rungResult(await handler()(await job(primary), ctx()));
+    const first = rungResult(await fastHandler()(await job(primary), ctx()));
     runs = [];
-    const again = rungResult(await handler()(await job(primary), ctx()));
+    const again = rungResult(await fastHandler()(await job(primary), ctx()));
     expect(runs).toEqual([]);
     expect(again).toEqual(first);
   });
 
   test('a Rung made before this Primary arrived, under the same name, is encoded over', async () => {
     const primary = await placePrimary();
-    await handler()(await job(primary), ctx());
+    await fastHandler()(await job(primary), ctx());
     const before = new Date(Date.now() - 60_000);
     await utimes(rungPath(), before, before);
     runs = [];
-    await handler()(await job(primary), ctx());
+    await fastHandler()(await job(primary), ctx());
     expect(runs).toHaveLength(1);
     expect((await stat(rungPath())).mtimeMs).toBeGreaterThan(before.getTime());
   });
@@ -139,29 +173,10 @@ describe.runIf(mediaTools('ffmpeg', 'ffprobe'))('the rung job, with real ffmpeg'
     const primary = await placePrimary();
     const copiesTheSource: EncodeDeps['run'] = async (options) => {
       runs.push(options.args);
-      return runChild({
-        ...options,
-        args: [
-          '-hide_banner',
-          '-nostdin',
-          '-y',
-          '-i',
-          primary,
-          '-map',
-          '0:v:0',
-          '-map',
-          '0:a:0',
-          '-c:v',
-          'copy',
-          '-c:a',
-          'aac',
-          '-ac',
-          '2',
-          options.args.at(-1)!,
-        ],
-      });
+      await writeFile(options.logPath, '$ ffmpeg fake\n');
+      await writeFile(options.args.at(-1)!, FAKE_1080_MARKER);
     };
-    const error = await failure(handler({ run: copiesTheSource })(await job(primary), ctx()));
+    const error = await failure(fastHandler({ run: copiesTheSource })(await job(primary), ctx()));
     expect(error.code).toBe('transcodeFailed');
     expect(error.detail).toBe('Output check failed: its frame is 1080p, not 720p.');
     expect(error.artifactStorageId).toBe('storage-1');
@@ -169,11 +184,20 @@ describe.runIf(mediaTools('ffmpeg', 'ffprobe'))('the rung job, with real ffmpeg'
     expect(await ls(layout.staging)).toEqual([]);
   });
 
-  test('a leftover file at the Rung path that is not the Rung is encoded over', async () => {
+  test('a leftover file at the Rung path that is unreadable or not the Rung is encoded over', async () => {
     const primary = await placePrimary();
     await mkdir(rungFolder(), { recursive: true });
+    await writeFile(rungPath(), 'corrupt');
+    const corruptProbe: EncodeDeps['probe'] = async (path, signal) => {
+      if (path === rungPath()) throw new JobFailure('fakeOrWrongContent', 'unreadable');
+      return fastProbe(path, signal);
+    };
+    const recovered = rungResult(await fastHandler({ probe: corruptProbe })(await job(primary), ctx()));
+    expect(runs).toHaveLength(1);
+    expect(recovered.probe.streams.find((stream) => stream.kind === 'video')).toMatchObject({ width: 1280, height: 720 });
+    runs = [];
     await copyFile(join(MEDIA, 'fits.mp4'), rungPath());
-    const result = rungResult(await handler()(await job(primary), ctx()));
+    const result = rungResult(await fastHandler()(await job(primary), ctx()));
     expect(runs).toHaveLength(1);
     expect(result.probe.streams.find((stream) => stream.kind === 'video')).toMatchObject({ width: 1280, height: 720 });
   });
@@ -183,9 +207,9 @@ describe.runIf(mediaTools('ffmpeg', 'ffprobe'))('the rung job, with real ffmpeg'
     const controller = new AbortController();
     const run: EncodeDeps['run'] = async (options) => {
       controller.abort('cancelled');
-      return runChild(options);
+      return fastRun(options);
     };
-    await expect(handler({ run })(await job(primary), ctx(controller.signal))).rejects.toBe('cancelled');
+    await expect(fastHandler({ run })(await job(primary), ctx(controller.signal))).rejects.toBe('cancelled');
     expect(await ls(rungFolder())).toEqual([]);
     expect(await ls(layout.staging)).toEqual([]);
   });
@@ -199,32 +223,32 @@ describe('the rung job, before it encodes', () => {
   test('a Primary that is gone or was replaced fails as pipelineError', async () => {
     const primary = await placePrimary('fits.mp4');
     const leased = await job(primary, { sourceInode: '1:1' });
-    expect((await failure(handler({ run: noRun })(leased, ctx()))).detail).toBe(`Source file missing: ${PRIMARY}.`);
+    expect((await failure(fastHandler({ run: noRun })(leased, ctx()))).detail).toBe(`Source file missing: ${PRIMARY}.`);
     await rm(primary);
-    expect((await failure(handler({ run: noRun })(leased, ctx()))).code).toBe('pipelineError');
+    expect((await failure(fastHandler({ run: noRun })(leased, ctx()))).code).toBe('pipelineError');
   });
 
   test('an output path outside the ladder is refused', async () => {
     const primary = await placePrimary('fits.mp4');
     const leased = await job(primary, { outputPath: toData(join(season(), RUNG)) });
-    expect((await failure(handler({ run: noRun })(leased, ctx()))).detail).toBe('A Rung is written only under ladder/.');
+    expect((await failure(fastHandler({ run: noRun })(leased, ctx()))).detail).toBe('A Rung is written only under ladder/.');
   });
 
-  test.runIf(mediaTools('ffprobe'))('without room in staging it fails as diskFull', async () => {
+  test('without room in staging it fails as diskFull', async () => {
     const primary = await placePrimary();
-    const error = await failure(handler({ run: noRun, freeBytes: async () => 1000 })(await job(primary), ctx()));
+    const error = await failure(fastHandler({ run: noRun, freeBytes: async () => 1000 })(await job(primary), ctx()));
     expect(error.code).toBe('diskFull');
     expect(await ls(layout.staging)).toEqual([]);
   });
 
-  test.runIf(mediaTools('ffprobe'))("without a duration, staging needs room for the Primary's size", async () => {
+  test("without a duration, staging needs room for the Primary's size", async () => {
     const primary = await placePrimary();
     const needed = (await stat(primary)).size + DEFAULT_LIMITS.freeSpaceMarginBytes;
     const withoutDuration: EncodeDeps['probe'] = async (path, signal) => {
-      const { durationMs: _, ...summary } = await probe(path, signal);
+      const { durationMs: _, ...summary } = await fastProbe(path, signal);
       return summary;
     };
-    const error = await failure(handler({ run: noRun, probe: withoutDuration, freeBytes: async () => needed - 1 })(await job(primary), ctx()));
+    const error = await failure(fastHandler({ run: noRun, probe: withoutDuration, freeBytes: async () => needed - 1 })(await job(primary), ctx()));
     expect(error.detail).toBe(`The 720p Rung needs ${needed} bytes in staging/ (with the margin); ${needed - 1} bytes free.`);
   });
 });
@@ -279,20 +303,27 @@ describe('rungMismatch', () => {
     return { container: 'mp4' as const, durationMs, streams: [video(width, frameHeight, { bitRateKbps }), audio('aac', 2)] };
   };
 
-  test.each(RUNG_HEIGHTS.flatMap((height) => [1_000, 10_000, 120_000, 7_200_000].map((durationMs) => [height, durationMs] as const)))(
-    'a %ip Rung of a %i ms source that overshoots its encode cap by a whole VBV buffer still passes its check',
-    (height, durationMs) => {
-      const { maxrateKbps, bufsizeKbps } = encodeRateUnder(RUNG_VIDEO_KBPS[height], durationMs);
-      const worstKbps = Math.ceil(maxrateKbps + bufsizeKbps / (durationMs / 1000));
-      expect(rungMismatch({ ...source, durationMs }, atRate(height, durationMs, worstKbps), height)).toBeUndefined();
-    },
-  );
+  const flagKbps = (args: string[], flag: string) => Number(args[args.indexOf(flag) + 1]!.replace(/k$/, ''));
+
+  test('any Rung height and duration that overshoots its -maxrate by a whole -bufsize still passes rungMismatch', async () => {
+    await fc.assert(
+      fc.property(fc.constantFrom(...RUNG_HEIGHTS), fc.integer({ min: 1_000, max: 7_200_000 }), (height, durationMs) => {
+        const src = { ...source, durationMs };
+        const args = rungArgs('/in.mkv', src, height, '/out.mp4');
+        const maxrateKbps = flagKbps(args, '-maxrate');
+        const bufsizeKbps = flagKbps(args, '-bufsize');
+        const worstKbps = Math.ceil(maxrateKbps + bufsizeKbps / (durationMs / 1000));
+        expect(rungMismatch(src, atRate(height, durationMs, worstKbps), height)).toBeUndefined();
+      }),
+      { numRuns: 40 },
+    );
+  });
 
   test("QA's grainy 120 s film: the 480p encode that landed 4 kbps over a -maxrate of the cap now lands under the cap", () => {
     const durationMs = 120_000;
     const overshootKbps = 1204 - RUNG_VIDEO_KBPS[480];
-    const landed = encodeRateUnder(RUNG_VIDEO_KBPS[480], durationMs).maxrateKbps + overshootKbps;
-    expect(rungMismatch({ ...source, durationMs }, atRate(480, durationMs, landed), 480)).toBeUndefined();
+    const maxrateKbps = flagKbps(rungArgs('/in.mkv', { ...source, durationMs }, 480, '/out.mp4'), '-maxrate');
+    expect(rungMismatch({ ...source, durationMs }, atRate(480, durationMs, maxrateKbps + overshootKbps), 480)).toBeUndefined();
     expect(rungMismatch({ ...source, durationMs }, atRate(480, durationMs, 1204), 480)).toBe("it doesn't fit the 480p Rung (video)");
   });
 });

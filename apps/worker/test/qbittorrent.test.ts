@@ -23,10 +23,19 @@ let now: number;
 let free: number;
 
 beforeEach(async () => {
-  fake = await startFakeQbittorrent(CREDENTIALS);
   now = 1_000_000;
   free = 100 * GiB;
-  client = qbittorrentClient({ url: fake.url, ...CREDENTIALS, listenPort: 6881, freeBytes: async () => free, addPollMs: 5, now: () => now });
+  fake = await startFakeQbittorrent(CREDENTIALS, () => now);
+  client = qbittorrentClient({
+    url: fake.url,
+    ...CREDENTIALS,
+    listenPort: 6881,
+    freeBytes: async () => free,
+    now: () => now,
+    sleep: async (ms) => {
+      now += ms;
+    },
+  });
 });
 afterEach(() => fake.close());
 
@@ -127,14 +136,25 @@ describe('submit', () => {
   });
 
   test('waits until the torrent is listed', async () => {
-    fake.listDelayMs = 50;
+    fake.listDelayMs = 500;
     await client.submit({ kind: 'magnet', uri: `magnet:?xt=urn:btih:${HASH}`, infoHash: HASH }, { correlationTag: 'g', category: 'platform-series' }, signal);
     expect(fake.torrents.map((t) => t.hash)).toEqual([HASH]);
   });
 
   test('a torrent not listed in time fails as clientUnreachable, so the retry finds it by tag', async () => {
     fake.listDelayMs = 60_000;
-    const quick = qbittorrentClient({ url: fake.url, ...CREDENTIALS, listenPort: 6881, freeBytes: async () => free, addPollMs: 5, addWaitMs: 30 });
+    const quick = qbittorrentClient({
+      url: fake.url,
+      ...CREDENTIALS,
+      listenPort: 6881,
+      freeBytes: async () => free,
+      addPollMs: 250,
+      addWaitMs: 500,
+      now: () => now,
+      sleep: async (ms) => {
+        now += ms;
+      },
+    });
     const error = await quick
       .submit({ kind: 'magnet', uri: `magnet:?xt=urn:btih:${HASH}`, infoHash: HASH }, { correlationTag: 'g', category: 'platform-series' }, signal)
       .catch((e: unknown) => e);
@@ -381,7 +401,7 @@ describe('applyConfig', () => {
 
   test('under the VPN, the listen port is the one the VPN monitor last set', async () => {
     let port = 40123;
-    const vpnClient = qbittorrentClient({ url: fake.url, ...CREDENTIALS, listenPort: () => port, freeBytes: async () => free, addPollMs: 5 });
+    const vpnClient = qbittorrentClient({ url: fake.url, ...CREDENTIALS, listenPort: () => port, freeBytes: async () => free });
     await vpnClient.applyConfig(desired, signal);
     expect(fake.preferences.listen_port).toBe(40123);
     port = 51000;

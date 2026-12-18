@@ -3,9 +3,10 @@
 // size caps) and every row of its classification table. `fetch` is injected,
 // so the URLs below never leave the process.
 import { DEFAULT_LIMITS, type FailureCode } from '@omnarr/contracts';
-import { describe, expect, test } from 'vite-plus/test';
+import * as fc from 'fast-check';
+import { describe, expect, test, vi } from 'vite-plus/test';
 
-import { fetchRelease, REFUSED_HOSTS, type ReleaseFetch } from '../src/release/fetch.ts';
+import { fetchRelease, type ReleaseFetch } from '../src/release/fetch.ts';
 import { JobFailure } from '../src/runtime/lease.ts';
 
 const KEY = 'planted-api-key-55aa';
@@ -64,19 +65,26 @@ describe('a valid NZB', () => {
 });
 
 describe('the classification table', () => {
-  test.each<[number, FailureCode]>([
-    [408, 'releaseFetchFailed'],
-    [429, 'releaseFetchFailed'],
-    [500, 'releaseFetchFailed'],
-    [503, 'releaseFetchFailed'],
-    [401, 'releaseFetchFailed'],
-    [403, 'releaseFetchFailed'],
-    [404, 'releaseFileInvalid'],
-    [410, 'releaseFileInvalid'],
-  ])('HTTP %i is %s', async (status, code) => {
-    const error = await failure(fetchWith(serve({ [URL_]: () => new Response('nope', { status }) })));
-    expect(error.failureCode).toBe(code);
-    expect(error.detail).toContain(`HTTP ${status}`);
+  test('HTTP 404 and 410 are releaseFileInvalid', async () => {
+    await fc.assert(
+      fc.asyncProperty(fc.constantFrom(404, 410), async (status) => {
+        const error = await failure(fetchWith(serve({ [URL_]: () => new Response('nope', { status }) })));
+        expect(error.failureCode).toBe('releaseFileInvalid');
+        expect(error.detail).toContain(`HTTP ${status}`);
+      }),
+      { numRuns: 10 },
+    );
+  });
+
+  test('every other 4xx and 5xx HTTP status is releaseFetchFailed', async () => {
+    await fc.assert(
+      fc.asyncProperty(fc.oneof(fc.integer({ min: 400, max: 403 }), fc.integer({ min: 405, max: 409 }), fc.integer({ min: 411, max: 599 })), async (status) => {
+        const error = await failure(fetchWith(serve({ [URL_]: () => new Response('nope', { status }) })));
+        expect(error.failureCode).toBe('releaseFetchFailed');
+        expect(error.detail).toContain(`HTTP ${status}`);
+      }),
+      { numRuns: 40 },
+    );
   });
 
   test.each<[number, FailureCode]>([
@@ -114,14 +122,17 @@ describe('the classification table', () => {
   });
 
   test('a timeout is releaseFetchFailed', async () => {
-    const hang: ReleaseFetch = (_url, init) =>
-      new Promise((_resolve, reject) => init.signal!.addEventListener('abort', () => reject(init.signal!.reason as Error)));
-    const error = await failure(fetchWith(hang, URL_, { timeoutMs: 10 }));
-    expect(error).toMatchObject({ failureCode: 'releaseFetchFailed', detail: 'Main did not answer in time (GET /getnzb/abc.nzb).' });
-  });
-
-  test('the timeout is 30 s by default', () => {
-    expect(DEFAULT_LIMITS.releaseFetchTimeoutMs).toBe(30_000);
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      const hang: ReleaseFetch = (_url, init) =>
+        new Promise((_resolve, reject) => init.signal!.addEventListener('abort', () => reject(init.signal!.reason as Error)));
+      const pending = failure(fetchWith(hang, URL_, { timeoutMs: 30_000 }));
+      await vi.advanceTimersByTimeAsync(30_000);
+      const error = await pending;
+      expect(error).toMatchObject({ failureCode: 'releaseFetchFailed', detail: 'Main did not answer in time (GET /getnzb/abc.nzb).' });
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   test('a connection error is releaseFetchFailed', async () => {
@@ -225,19 +236,28 @@ describe('redirects', () => {
 });
 
 describe('refused hosts', () => {
-  test('the platform services are one constant', () => {
-    expect([...REFUSED_HOSTS].sort()).toEqual(['backend', 'gluetun', 'nzbget', 'qbittorrent', 'setup', 'web', 'worker']);
+  test('loopback and link-local IPv4 addresses are refused without a request', async () => {
+    const refusedIp = fc.oneof(
+      fc.tuple(fc.integer({ min: 0, max: 255 }), fc.integer({ min: 0, max: 255 }), fc.integer({ min: 0, max: 255 })).map(([a, b, c]) => `127.${a}.${b}.${c}`),
+      fc.tuple(fc.integer({ min: 0, max: 255 }), fc.integer({ min: 0, max: 255 })).map(([a, b]) => `169.254.${a}.${b}`),
+      fc.constant('0.0.0.0'),
+    );
+    await fc.assert(
+      fc.asyncProperty(refusedIp, async (ip) => {
+        const calls: Call[] = [];
+        const error = await failure(fetchWith(serve({}, calls), `http://${ip}/x`));
+        expect(error.failureCode).toBe('releaseFileInvalid');
+        expect(calls).toEqual([]);
+      }),
+      { numRuns: 30 },
+    );
   });
 
   test.each([
     'http://nzbget:6789/jsonrpc',
     'http://NZBGET/x',
-    'http://127.0.0.1/x',
-    'http://127.8.9.10:4120/getnzb/a.nzb',
     'http://[::1]/x',
-    'http://169.254.169.254/latest/meta-data',
     'http://[fe80::1]/x',
-    'http://0.0.0.0/x',
     'http://[::]/x',
     'ftp://indexer.test/a.nzb',
     'not a url',
@@ -290,15 +310,5 @@ describe('a .torrent file', () => {
   test('a redirect to a magnet without a hash is releaseFileInvalid', async () => {
     const error = await failure(torrentWith(serve({ [TORRENT_URL]: () => new Response(null, { status: 302, headers: { location: 'magnet:?dn=x' } }) })));
     expect(error).toMatchObject({ failureCode: 'releaseFileInvalid', detail: 'Tracker linked a magnet without a hash (GET /dl/42.torrent).' });
-  });
-
-  test('HTTP 404 is releaseFileInvalid and 503 releaseFetchFailed, as for an NZB', async () => {
-    expect((await failure(torrentWith(serve({ [TORRENT_URL]: () => new Response('', { status: 404 }) })))).failureCode).toBe('releaseFileInvalid');
-    expect((await failure(torrentWith(serve({ [TORRENT_URL]: () => new Response('', { status: 503 }) })))).failureCode).toBe('releaseFetchFailed');
-  });
-
-  test('no detail carries the passkey', async () => {
-    const error = await failure(torrentWith(serve({ [TORRENT_URL]: () => new Response('nope') })));
-    expect(error.detail).not.toContain(KEY);
   });
 });

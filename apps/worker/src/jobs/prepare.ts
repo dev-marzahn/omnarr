@@ -311,6 +311,7 @@ function handle(deps: PrepareDeps): JobHandler {
         logPath: staging.logPath,
         signal,
         onProgress: (fraction) => progress(fraction, PREPARE_STEP.subtitles),
+        run: deps.run,
       });
 
       const ext = `.${outputContainer(plan, target)}`;

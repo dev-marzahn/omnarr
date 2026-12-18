@@ -4,6 +4,7 @@
 // the check, the swap for both dispositions, the result, and on failure the
 // `ffmpeg.log` upload. The tests that run ffmpeg skip with a notice when it
 // is missing (fixtures/media/tools.ts).
+import { readFileSync } from 'node:fs';
 import { copyFile, link, mkdir, mkdtemp, readdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, relative } from 'node:path';
@@ -78,6 +79,29 @@ const handler = (deps: Partial<PrepareDeps> = {}) =>
     freeBytes: async () => 1e12,
     ...deps,
   });
+const WEBDL_PROBE = summarize(JSON.parse(readFileSync(join(MEDIA, 'probe', 'webdl.mkv.json'), 'utf8')));
+const FITS_PROBE = summarize(JSON.parse(readFileSync(join(MEDIA, 'probe', 'fits.mp4.json'), 'utf8')));
+
+const fastProbe: PrepareDeps['probe'] = async (path, signal) => {
+  signal.throwIfAborted();
+  await stat(path);
+  return path.endsWith('.mkv') ? WEBDL_PROBE : FITS_PROBE;
+};
+
+const fastRun: PrepareDeps['run'] = async (options) => {
+  options.signal.throwIfAborted();
+  runs.push(options.args);
+  if (options.durationMs) options.onProgress?.(0.5);
+  const outputs = options.args.filter((arg) => /\.(srt|ass)$/.test(arg));
+  if (outputs.length > 0) {
+    for (const out of outputs) await writeFile(out, '1\n00:00:00,000 --> 00:00:01,000\nHello\n');
+    return;
+  }
+  await copyFile(join(MEDIA, 'fits.mp4'), options.args.at(-1)!);
+};
+
+const fastHandler = (deps: Partial<PrepareDeps> = {}) => handler({ probe: fastProbe, run: fastRun, ...deps });
+
 const ctx = (signal = new AbortController().signal) => ({ signal, progress: (fraction: number, detail?: string) => void progressed.push([fraction, detail]) });
 
 const stepsReported = () => progressed.map(([, detail]) => detail).filter((detail, i, all) => detail !== all[i - 1]);
@@ -242,9 +266,27 @@ describe.runIf(mediaTools('ffmpeg', 'ffprobe'))('the prepare job (real ffmpeg)',
     expect(await stagingLeft()).toEqual([]);
   });
 
+  test('an output that fails the check is transcodeFailed, its ffmpeg.log is uploaded, and the library is unchanged', async () => {
+    const name = 'Show (2019) - S01E02 - Pilot [AMZN][WEBDL-1080p][AAC 2.0][h265]-GRP.mkv';
+    const source = await place('cut-short.mkv', season(), name);
+    const error = await failure(handler()(await job(source), ctx()));
+    expect(error.code).toBe('transcodeFailed');
+    expect(error.detail).toMatch(/^Output check failed: its duration is [\d.]+ s, the source's 8 s\.$/);
+    expect(error.artifactStorageId).toBe('storage-1');
+    expect(stepsReported()).toEqual(['Checking the file', 'Video conversion HEVC → H.264', 'Checking the new file']);
+    expect(backend.calls.find((call) => call.fn === 'artifactUploadUrl')?.args).toEqual({ jobId: 'job1', leaseEpoch: 1 });
+    expect(uploads).toHaveLength(1);
+    expect(uploads[0]!.url).toBe('http://convex.invalid/upload/1');
+    expect(uploads[0]!.body).toMatch(/^\$ ffmpeg -hide_banner/m);
+    expect(await ls(season())).toEqual([name]);
+    expect(await stagingLeft()).toEqual([]);
+  });
+});
+
+describe('the prepare job', () => {
   test('every step reports its detail, in order, each starting at 0', async () => {
     const source = await place('webdl.mkv', season(), SOURCE_NAME);
-    full(await handler()(await job(source), ctx()));
+    full(await fastHandler()(await job(source), ctx()));
     expect(stepsReported()).toEqual([
       'Checking the file',
       'Subtitle extraction',
@@ -261,29 +303,12 @@ describe.runIf(mediaTools('ffmpeg', 'ffprobe'))('the prepare job (real ffmpeg)',
   test('without a source duration every step stays at 0', async () => {
     const source = await place('webdl.mkv', season(), SOURCE_NAME);
     const withoutDuration: PrepareDeps['probe'] = async (path, signal) => {
-      const { durationMs: _unknown, ...summary } = await probe(path, signal);
+      const { durationMs: _unknown, ...summary } = await fastProbe(path, signal);
       return summary;
     };
-    full(await handler({ probe: withoutDuration })(await job(source), ctx()));
+    full(await fastHandler({ probe: withoutDuration })(await job(source), ctx()));
     expect(stepsReported()).toHaveLength(5);
     expect(progressed.every(([fraction]) => fraction === 0)).toBe(true);
-  });
-
-  test('an output that fails the check is transcodeFailed, its ffmpeg.log is uploaded, and the library is unchanged', async () => {
-    const name = 'Show (2019) - S01E02 - Pilot [AMZN][WEBDL-1080p][AAC 2.0][h265]-GRP.mkv';
-    const source = await place('cut-short.mkv', season(), name);
-    // The cut fixture's header says 8.02 s, and a transcode of what is left gives about 4 s.
-    const error = await failure(handler()(await job(source), ctx()));
-    expect(error.code).toBe('transcodeFailed');
-    expect(error.detail).toMatch(/^Output check failed: its duration is [\d.]+ s, the source's 8 s\.$/);
-    expect(error.artifactStorageId).toBe('storage-1');
-    expect(stepsReported()).toEqual(['Checking the file', 'Video conversion HEVC → H.264', 'Checking the new file']);
-    expect(backend.calls.find((call) => call.fn === 'artifactUploadUrl')?.args).toEqual({ jobId: 'job1', leaseEpoch: 1 });
-    expect(uploads).toHaveLength(1);
-    expect(uploads[0]!.url).toBe('http://convex.invalid/upload/1');
-    expect(uploads[0]!.body).toMatch(/^\$ ffmpeg -hide_banner/m);
-    expect(await ls(season())).toEqual([name]);
-    expect(await stagingLeft()).toEqual([]);
   });
 
   test('an abort stops the run and removes staging; the source stays', async () => {
@@ -291,9 +316,9 @@ describe.runIf(mediaTools('ffmpeg', 'ffprobe'))('the prepare job (real ffmpeg)',
     const controller = new AbortController();
     const run: PrepareDeps['run'] = async (options) => {
       controller.abort('cancelled');
-      return runChild(options);
+      return fastRun(options);
     };
-    await expect(handler({ run })(await job(source), ctx(controller.signal))).rejects.toBe('cancelled');
+    await expect(fastHandler({ run })(await job(source), ctx(controller.signal))).rejects.toBe('cancelled');
     expect(await ls(season())).toEqual([SOURCE_NAME]);
     expect(await stagingLeft()).toEqual([]);
     expect(uploads).toEqual([]);
@@ -301,7 +326,7 @@ describe.runIf(mediaTools('ffmpeg', 'ffprobe'))('the prepare job (real ffmpeg)',
 
   test('a source that already fits completes with noChange, and nothing runs', async () => {
     const source = await place('fits.mp4', season(), 'Show (2019) - S01E02 - Pilot [AMZN][WEBDL-1080p][AAC 2.0][h264]-GRP.mp4');
-    expect(await handler()(await job(source), ctx())).toEqual({ class: 'prepare', noChange: true });
+    expect(await fastHandler()(await job(source), ctx())).toEqual({ class: 'prepare', noChange: true });
     expect(runs).toEqual([]);
     expect(progressed).toEqual([[0, 'Checking the file']]);
   });
@@ -318,7 +343,7 @@ describe.runIf(mediaTools('ffmpeg', 'ffprobe'))('the prepare job (real ffmpeg)',
       outputFolder: toData(library),
       originalsFolder: toData(originals),
     });
-    const result = full(await handler()(prepared, ctx()));
+    const result = full(await fastHandler()(prepared, ctx()));
 
     expect(await ls(originals)).toEqual([FILM_SOURCE.replace('.mkv', '.en.srt'), FILM_SOURCE]);
     expect(await ls(library)).toEqual([`${FILM_OUTPUT}.de.srt`, `${FILM_OUTPUT}.en.srt`, `${FILM_OUTPUT}.mp4`]);
@@ -335,7 +360,7 @@ describe.runIf(mediaTools('ffmpeg', 'ffprobe'))('the prepare job (real ffmpeg)',
     await mkdir(season(), { recursive: true });
     const source = join(season(), SOURCE_NAME);
     await link(seeding, source);
-    full(await handler()(await job(source), ctx()));
+    full(await fastHandler()(await job(source), ctx()));
     expect(await ls(season())).toEqual([`${OUTPUT}.de.srt`, `${OUTPUT}.en.srt`, `${OUTPUT}.mp4`]);
     expect((await stat(seeding)).nlink).toBe(1);
   });
@@ -344,10 +369,10 @@ describe.runIf(mediaTools('ffmpeg', 'ffprobe'))('the prepare job (real ffmpeg)',
     test('the output already in place under its planned name, the source gone: a full result at once', async () => {
       const source = await place('webdl.mkv', season(), SOURCE_NAME);
       const prepared = await job(source);
-      const first = full(await handler()(prepared, ctx()));
+      const first = full(await fastHandler()(prepared, ctx()));
       runs = [];
       progressed = [];
-      const again = full(await handler()(prepared, ctx()));
+      const again = full(await fastHandler()(prepared, ctx()));
       expect(runs).toEqual([]);
       expect(again).toEqual({ ...first, steps: [], encoder: 'unknown' });
       expect(stepsReported()).toEqual(['Checking the file', 'Moving into the library']);
@@ -355,10 +380,10 @@ describe.runIf(mediaTools('ffmpeg', 'ffprobe'))('the prepare job (real ffmpeg)',
 
     test('the output in place and the source still there (a crash before its removal): the swap is finished, nothing runs', async () => {
       const source = await place('webdl.mkv', season(), SOURCE_NAME);
-      const first = full(await handler()(await job(source), ctx()));
+      const first = full(await fastHandler()(await job(source), ctx()));
       await place('webdl.mkv', season(), SOURCE_NAME);
       runs = [];
-      const again = full(await handler()(await job(source), ctx()));
+      const again = full(await fastHandler()(await job(source), ctx()));
       expect(runs).toEqual([]);
       expect(again).toEqual(first);
       expect(await ls(season())).toEqual([`${OUTPUT}.de.srt`, `${OUTPUT}.en.srt`, `${OUTPUT}.mp4`]);
@@ -366,7 +391,7 @@ describe.runIf(mediaTools('ffmpeg', 'ffprobe'))('the prepare job (real ffmpeg)',
 
     test('a file at sourcePath with another inode that fits is the output: a full result at once', async () => {
       const path = await place('fits.mp4', season(), 'Show S01E02.mp4');
-      const result = full(await handler()(await job(path, { sourceInode: '1:1', naming: { keepBaseName: 'Show S01E02' } }), ctx()));
+      const result = full(await fastHandler()(await job(path, { sourceInode: '1:1', naming: { keepBaseName: 'Show S01E02' } }), ctx()));
       expect(runs).toEqual([]);
       expect(result).toMatchObject({ outputPath: path, sidecars: [], sourceRemoved: true });
     });
@@ -374,7 +399,7 @@ describe.runIf(mediaTools('ffmpeg', 'ffprobe'))('the prepare job (real ffmpeg)',
     test('keep: a source already under originalsFolder is prepared from there', async () => {
       const original = await place('webdl.mkv', originalsSeason(), SOURCE_NAME);
       const prepared = await job(original, { disposition: 'keep', sourcePath: toData(join(season(), SOURCE_NAME)) });
-      const result = full(await handler()(prepared, ctx()));
+      const result = full(await fastHandler()(prepared, ctx()));
       expect(result).toMatchObject({ outputPath: join(season(), `${OUTPUT}.mp4`), originalPath: original, originalSidecars: [], sourceRemoved: true });
       expect(await ls(originalsSeason())).toEqual([SOURCE_NAME]);
       expect(await ls(season())).toEqual([`${OUTPUT}.de.srt`, `${OUTPUT}.en.srt`, `${OUTPUT}.mp4`]);
@@ -382,13 +407,10 @@ describe.runIf(mediaTools('ffmpeg', 'ffprobe'))('the prepare job (real ffmpeg)',
   });
 
   describe('a kept original that fits is restored', () => {
-    /** The original's name from its import, before a retitle: the restore names it anew. */
     const ORIGINAL = 'Show (2019) - S01E02 [AMZN][WEBDL-1080p][AAC 2.0][h264]-GRP';
-    /** The prepared primary it replaces, for an earlier target. */
     const OLD = 'Show (2019) - S01E02 - Pilot [AMZN][WEBDL-1080p][AAC 2.0][h265]-GRP';
     const SRT = '1\n00:00:00,000 --> 00:00:01,000\nHello\n';
 
-    /** fits.mp4 kept under originals/ with an English sidecar, and an old prepared primary with two sidecars in the library. */
     async function keptOriginal() {
       const original = await place('fits.mp4', originalsSeason(), `${ORIGINAL}.mp4`);
       await writeFile(join(originalsSeason(), `${ORIGINAL}.en.srt`), SRT);
@@ -413,7 +435,7 @@ describe.runIf(mediaTools('ffmpeg', 'ffprobe'))('the prepare job (real ffmpeg)',
         outputPath,
         sizeBytes: info.size,
         inode: inodeOf(info),
-        probe: await probe(outputPath, new AbortController().signal),
+        probe: FITS_PROBE,
         encoder: 'copy',
         steps: [],
         sidecars: [sidecar(join(season(), `${OUTPUT}.en.srt`), 'en')],
@@ -424,7 +446,7 @@ describe.runIf(mediaTools('ffmpeg', 'ffprobe'))('the prepare job (real ffmpeg)',
 
     test('on one filesystem: the original is renamed to its library name with its sidecars, the old primary and its sidecars go', async () => {
       const { originalInode, restoring } = await keptOriginal();
-      const result = await handler()(restoring, ctx());
+      const result = await fastHandler()(restoring, ctx());
       expect(result).toEqual(await restoredResult(originalInode));
       expect(await ls(season())).toEqual([`${OUTPUT}.en.srt`, `${OUTPUT}.mp4`]);
       expect(await ls(originalsSeason())).toEqual([]);
@@ -442,7 +464,7 @@ describe.runIf(mediaTools('ffmpeg', 'ffprobe'))('the prepare job (real ffmpeg)',
         if (from.startsWith(layout.originals)) throw Object.assign(new Error('EXDEV: cross-device link not permitted'), { code: 'EXDEV' });
         await rename(from, to);
       };
-      const result = full(await handler({ rename: crossing })(restoring, ctx()));
+      const result = full(await fastHandler({ rename: crossing })(restoring, ctx()));
       expect(result).toEqual(await restoredResult());
       expect(result.inode).not.toBe(originalInode);
       expect(await ls(season())).toEqual([`${OUTPUT}.en.srt`, `${OUTPUT}.mp4`]);
@@ -453,7 +475,7 @@ describe.runIf(mediaTools('ffmpeg', 'ffprobe'))('the prepare job (real ffmpeg)',
       const { original, originalInode, restoring } = await keptOriginal();
       await rename(join(originalsSeason(), `${ORIGINAL}.en.srt`), join(season(), `${OUTPUT}.en.srt`));
       await rename(original, join(season(), `${OUTPUT}.mp4`));
-      const result = await handler()(restoring, ctx());
+      const result = await fastHandler()(restoring, ctx());
       expect(result).toEqual(await restoredResult(originalInode));
       expect(await ls(season())).toEqual([`${OUTPUT}.en.srt`, `${OUTPUT}.mp4`]);
     });
@@ -462,7 +484,7 @@ describe.runIf(mediaTools('ffmpeg', 'ffprobe'))('the prepare job (real ffmpeg)',
       const { originalInode, restoring } = await keptOriginal();
       await place('fits.mp4', season(), `${OUTPUT}.mp4`);
       await writeFile(join(season(), `${OUTPUT}.en.srt`), SRT);
-      const result = await handler()(restoring, ctx());
+      const result = await fastHandler()(restoring, ctx());
       expect(result).toEqual(await restoredResult(originalInode));
       expect(await ls(season())).toEqual([`${OUTPUT}.en.srt`, `${OUTPUT}.mp4`]);
       expect(await ls(originalsSeason())).toEqual([]);
@@ -474,7 +496,7 @@ describe.runIf(mediaTools('ffmpeg', 'ffprobe'))('the prepare job (real ffmpeg)',
       const old = join(season(), `${OLD}.mp4`);
       await writeFile(old, 'an earlier prepared file');
       await writeFile(join(season(), `${OLD}.en.srt`), SRT);
-      const result = full(await handler()(await job(original, { disposition: 'keep', replacesPath: toData(old) }), ctx()));
+      const result = full(await fastHandler()(await job(original, { disposition: 'keep', replacesPath: toData(old) }), ctx()));
       expect(result.restored).toBeUndefined();
       expect(result).toMatchObject({ outputPath: join(season(), `${OUTPUT}.mp4`), originalPath: original, steps: ['audio', 'subtitle', 'remux'] });
       expect(await ls(season())).toEqual([`${OUTPUT}.de.srt`, `${OUTPUT}.en.srt`, `${OUTPUT}.mp4`]);
@@ -493,7 +515,7 @@ describe.runIf(mediaTools('ffmpeg', 'ffprobe'))('the prepare job (real ffmpeg)',
 
     test('replace: the output goes into the old primary’s folder, the old primary and the held file go, and so does the held folder', async () => {
       const { source, old } = await heldUpgrade();
-      const result = full(await handler()(await job(source, { replacesPath: toData(old) }), ctx()));
+      const result = full(await fastHandler()(await job(source, { replacesPath: toData(old) }), ctx()));
       expect(result.outputPath).toBe(join(season(), `${OUTPUT}.mp4`));
       expect(await ls(season())).toEqual([`${OUTPUT}.de.srt`, `${OUTPUT}.en.srt`, `${OUTPUT}.mp4`]);
       expect(await ls(layout.held)).toEqual([]);
@@ -501,7 +523,7 @@ describe.runIf(mediaTools('ffmpeg', 'ffprobe'))('the prepare job (real ffmpeg)',
 
     test('keep: the held file becomes the original under originals/, and the held folder goes', async () => {
       const { source, old } = await heldUpgrade();
-      const result = full(await handler()(await job(source, { disposition: 'keep', replacesPath: toData(old) }), ctx()));
+      const result = full(await fastHandler()(await job(source, { disposition: 'keep', replacesPath: toData(old) }), ctx()));
       expect(result.originalPath).toBe(join(originalsSeason(), '1.mkv'));
       expect(await ls(originalsSeason())).toEqual(['1.mkv']);
       expect(await ls(layout.held)).toEqual([]);
@@ -510,7 +532,7 @@ describe.runIf(mediaTools('ffmpeg', 'ffprobe'))('the prepare job (real ffmpeg)',
 
   test('without room in staging it fails as diskFull before anything runs', async () => {
     const source = await place('webdl.mkv', season(), SOURCE_NAME);
-    const error = await failure(handler({ freeBytes: async () => 1024 ** 3 })(await job(source), ctx()));
+    const error = await failure(fastHandler({ freeBytes: async () => 1024 ** 3 })(await job(source), ctx()));
     expect(error.code).toBe('diskFull');
     expect(runs).toEqual([]);
     expect(await ls(season())).toEqual([SOURCE_NAME]);

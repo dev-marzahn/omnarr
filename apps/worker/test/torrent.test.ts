@@ -5,6 +5,7 @@
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 
+import * as fc from 'fast-check';
 import { describe, expect, test } from 'vite-plus/test';
 
 import { parseMagnet, parseTorrent } from '../src/release/torrent.ts';
@@ -17,19 +18,35 @@ const sha256 = (text: string) => createHash('sha256').update(text, 'latin1').dig
 const PIECES = 'ABCDEFGHIJKLMNOPQRST';
 const V1_INFO = `d6:lengthi5e4:name5:a.mkv12:piece lengthi16384e6:pieces20:${PIECES}e`;
 
+const bstr = (text: string) => `${text.length}:${text}`;
+const BASE32 = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567';
+const toBase32 = (data: Uint8Array) => {
+  let out = '';
+  let bits = 0;
+  let value = 0;
+  for (const byte of data) {
+    value = (value << 8) | byte;
+    bits += 8;
+    while (bits >= 5) {
+      bits -= 5;
+      out += BASE32[(value >> bits) & 31];
+    }
+  }
+  return out;
+};
+
 describe('parseTorrent', () => {
-  test('a v1 torrent: the SHA-1 of its info value, byte for byte as served', () => {
-    expect(parseTorrent(bytes(`d8:announce14:http://t.e/ann4:info${V1_INFO}e`))).toEqual({ infoHash: sha1(V1_INFO) });
-  });
-
-  test('keys after info and nested lists do not change the span', () => {
-    const torrent = `d8:url-listl21:http://webseed:4130/a5:extrae4:info${V1_INFO}7:privatei1ee`;
-    expect(parseTorrent(bytes(torrent))).toEqual({ infoHash: sha1(V1_INFO) });
-  });
-
-  test('an info value whose keys are out of order is still hashed as served, not re-encoded', () => {
-    const unsorted = `d4:name5:a.mkv6:lengthi5e12:piece lengthi16384e6:pieces20:${PIECES}e`;
-    expect(parseTorrent(bytes(`d4:info${unsorted}e`))).toEqual({ infoHash: sha1(unsorted) });
+  test('a v1 torrent hashes its info dict byte-for-byte regardless of key order or surrounding keys', async () => {
+    const infoEntry = fc.shuffledSubarray([`6:lengthi5e`, `4:name5:a.mkv`, `12:piece lengthi16384e`, `6:pieces20:${PIECES}`], { minLength: 4, maxLength: 4 });
+    const outerBefore = fc.constantFrom('', '8:announce14:http://t.e/ann', '8:url-listl21:http://webseed:4130/a5:extrae');
+    const outerAfter = fc.constantFrom('', '7:privatei1e', `7:comment${bstr('hello')}`);
+    await fc.assert(
+      fc.property(infoEntry, outerBefore, outerAfter, (entries, before, after) => {
+        const info = `d${entries.join('')}e`;
+        expect(parseTorrent(bytes(`d${before}4:info${info}${after}e`))).toEqual({ infoHash: sha1(info) });
+      }),
+      { numRuns: 30 },
+    );
   });
 
   test('a v2-only torrent (meta version 2, no pieces): the SHA-256, truncated to 40 hex characters', () => {
@@ -69,14 +86,16 @@ describe('parseTorrent', () => {
 });
 
 describe('parseMagnet', () => {
-  test('btih in hex, in either case', () => {
-    expect(parseMagnet('magnet:?xt=urn:btih:C12FE1C06BBA254A9DC9F519B335AA7C1367A88A&dn=x')).toEqual({
-      infoHash: 'c12fe1c06bba254a9dc9f519b335aa7c1367a88a',
-    });
-  });
-
-  test('btih in base32', () => {
-    expect(parseMagnet('magnet:?dn=x&xt=urn:btih:ABCDEFGHIJKLMNOPQRSTUVWXYZ234567')).toEqual({ infoHash: '00443214c74254b635cf84653a56d7c675be77df' });
+  test('btih in hex (either case) and base32 decode to the same lowercase hash', async () => {
+    await fc.assert(
+      fc.property(fc.uint8Array({ minLength: 20, maxLength: 20 }), fc.boolean(), (raw, upper) => {
+        const expected = Buffer.from(raw).toString('hex');
+        const hex = upper ? expected.toUpperCase() : expected;
+        expect(parseMagnet(`magnet:?xt=urn:btih:${hex}&dn=x`)).toEqual({ infoHash: expected });
+        expect(parseMagnet(`magnet:?dn=x&xt=urn:btih:${toBase32(raw)}`)).toEqual({ infoHash: expected });
+      }),
+      { numRuns: 40 },
+    );
   });
 
   test('a v2-only magnet (btmh): the truncated SHA-256', () => {

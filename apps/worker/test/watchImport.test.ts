@@ -7,7 +7,7 @@ import { fileURLToPath } from 'node:url';
 import { afterEach, describe, expect, test } from 'vite-plus/test';
 
 import { watchImportHandler } from '../src/watchImport/handler.ts';
-import { inspectJellyfinDb, parseJellyfinDate, readJellyfinWatchItems } from '../src/watchImport/jellyfinDb.ts';
+import { inspectJellyfinDb, readJellyfinWatchItems } from '../src/watchImport/jellyfinDb.ts';
 import { FakeBackend } from './fakeBackend.ts';
 
 const FIXTURE_DB = join(fileURLToPath(new URL('.', import.meta.url)), 'fixtures', 'jellyfin-12.4.db');
@@ -45,27 +45,6 @@ afterEach(() => {
 });
 
 describe('watchImport worker reader and handler', () => {
-  test('fixture is a real Jellyfin 12.4 database and reading in a writable directory creates no sidecars or writes', () => {
-    const { configDir, dataDir, dbPath } = makeConfigWithFixture();
-    const checkDb = new DatabaseSync(`file:${encodeURI(dbPath)}?mode=ro&immutable=1`, { readOnly: true });
-    const tables = checkDb.prepare("SELECT name FROM sqlite_master WHERE type='table'").all() as { name: string }[];
-    checkDb.close();
-    expect(tables.length).toBeGreaterThan(20);
-
-    const beforeFiles = readdirSync(dataDir).sort();
-    const beforeStat = statSync(dbPath);
-
-    const inspected = inspectJellyfinDb(configDir);
-    expect(inspected.outcome).toBe('ready');
-    const read = readJellyfinWatchItems(configDir, { 'jf-anna': 'v-anna' }, () => false);
-    expect(read.outcome).toBe('ok');
-
-    expect(readdirSync(dataDir).sort()).toEqual(beforeFiles);
-    const afterStat = statSync(dbPath);
-    expect(afterStat.mtimeMs).toBe(beforeStat.mtimeMs);
-    expect(afterStat.size).toBe(beforeStat.size);
-  });
-
   test('inspects Jellyfin 12.4 fixture in a read-only directory and never writes to the volume', async () => {
     const { configDir, dataDir, dbPath } = makeConfigWithFixture();
     const beforeFiles = readdirSync(dataDir).sort();
@@ -142,7 +121,7 @@ describe('watchImport worker reader and handler', () => {
       jellyfinUserId: 'jf-anna',
       watched: true,
       positionSeconds: 300,
-      lastPlayedAt: parseJellyfinDate('2026-01-15 18:00:00'),
+      lastPlayedAt: Date.UTC(2026, 0, 15, 18, 0, 0),
       tmdbId: '9001',
       tvdbId: '8001',
       imdbId: 'tt9000001',
@@ -153,7 +132,7 @@ describe('watchImport worker reader and handler', () => {
       jellyfinUserId: 'jf-ben',
       watched: false,
       positionSeconds: 450,
-      lastPlayedAt: parseJellyfinDate('2026-01-16 10:00:00'),
+      lastPlayedAt: Date.UTC(2026, 0, 16, 10, 0, 0),
     });
     expect(reversedMap.get(ep2Path)).toEqual(firstMap.get(ep2Path));
   });

@@ -41,6 +41,13 @@ const inodeAt = async (local: string) => {
   const info = await stat(local);
   return `${info.dev}:${info.ino}`;
 };
+const writeMany = async (folder: string, names: string[]) => {
+  const localDir = join(root, folder.slice('/data'.length));
+  await mkdir(localDir, { recursive: true });
+  for (let i = 0; i < names.length; i += 100) {
+    await Promise.all(names.slice(i, i + 100).map((name) => writeFile(join(localDir, name), 'x')));
+  }
+};
 
 const lease = (ignores: string[] = []): LeasedJob =>
   backend.lease({
@@ -99,8 +106,14 @@ describe('the walk', () => {
 
 describe('the batches', () => {
   test('sends the found videos in batches of scanBatchSize (100), across the roots', async () => {
-    for (let n = 1; n <= 150; n++) await file(`${SERIES}/Show (2019)/Show - S01E${String(n).padStart(3, '0')}.mkv`);
-    for (let n = 1; n <= 100; n++) await file(`${MOVIES}/Film ${String(n).padStart(3, '0')}/Film.mkv`);
+    await writeMany(
+      `${SERIES}/Show (2019)`,
+      Array.from({ length: 150 }, (_, i) => `Show - S01E${String(i + 1).padStart(3, '0')}.mkv`),
+    );
+    await writeMany(
+      `${MOVIES}/Films`,
+      Array.from({ length: 100 }, (_, i) => `Film ${String(i + 1).padStart(3, '0')}.mkv`),
+    );
 
     expect(await scan(lease())).toEqual({ found: 250, untracked: 250 });
     expect(backend.scanBatches.map((batch) => batch.length)).toEqual([100, 100, 50]);
@@ -122,20 +135,34 @@ describe('the probes', () => {
   });
 
   test('runs scanProbeConcurrency (2) probes at a time, and records them in walk order', async () => {
-    for (let n = 1; n <= 5; n++) await file(`${SERIES}/Show (2019)/Show - S01E0${n}.mkv`);
+    await writeMany(
+      `${SERIES}/Show (2019)`,
+      Array.from({ length: 5 }, (_, i) => `Show - S01E0${i + 1}.mkv`),
+    );
+    const gates = Array.from({ length: 5 }, () => Promise.withResolvers<void>());
+    const secondStarted = Promise.withResolvers<void>();
+    let started = 0;
     let running = 0;
     let most = 0;
     const slow = async (path: string) => {
       running++;
       most = Math.max(most, running);
-      // The later files finish first, so the record's order can't come from the finishing order.
       const episode = Number(/E0(\d)\.mkv$/.exec(path)![1]);
-      await new Promise((resolve) => setTimeout(resolve, (6 - episode) * 5));
+      if (++started === 2) secondStarted.resolve();
+      await gates[episode - 1]!.promise;
       running--;
       return PROBE;
     };
 
-    expect(await scan(lease(), { probe: slow })).toEqual({ found: 5, untracked: 5 });
+    const pending = scan(lease(), { probe: slow });
+    try {
+      await secondStarted.promise;
+      expect(running).toBe(2);
+    } finally {
+      for (let i = gates.length - 1; i >= 0; i--) gates[i]!.resolve();
+    }
+
+    expect(await pending).toEqual({ found: 5, untracked: 5 });
     expect(most).toBe(2);
     expect(backend.scanProbes.flat().map((entry) => entry.path)).toEqual([1, 2, 3, 4, 5].map((n) => `${SERIES}/Show (2019)/Show - S01E0${n}.mkv`));
   });
@@ -181,8 +208,9 @@ describe('the progress', () => {
   });
 
   test('writes the counts with thousands separators ("640 / 1,204")', async () => {
-    for (let n = 1; n <= 1001; n++) await file(`${MOVIES}/Film/Film ${n}.mkv`);
-    backend.trackedPaths = new Set(Array.from({ length: 1001 }, (_, n) => `${MOVIES}/Film/Film ${n + 1}.mkv`));
+    const names = Array.from({ length: 1001 }, (_, n) => `Film ${n + 1}.mkv`);
+    await writeMany(`${MOVIES}/Film`, names);
+    backend.trackedPaths = new Set(names.map((name) => `${MOVIES}/Film/${name}`));
     const { reports, progress } = capture();
 
     await scan(lease(), {}, { progress });
@@ -192,7 +220,10 @@ describe('the progress', () => {
 
 describe('an abort', () => {
   test('stops the scan: nothing more is probed, recorded or sent', async () => {
-    for (let n = 1; n <= 150; n++) await file(`${SERIES}/Show (2019)/Show - S01E${String(n).padStart(3, '0')}.mkv`);
+    await writeMany(
+      `${SERIES}/Show (2019)`,
+      Array.from({ length: 150 }, (_, i) => `Show - S01E${String(i + 1).padStart(3, '0')}.mkv`),
+    );
     const controller = new AbortController();
     const answer = backend.scanReportBatch.bind(backend);
     // The user cancels while the first batch is with the backend.

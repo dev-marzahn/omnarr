@@ -1,4 +1,5 @@
 // The worker's Convex adapter (convex.ts): the parts that aren't a plain call.
+import * as fc from 'fast-check';
 import { describe, expect, test, vi } from 'vite-plus/test';
 
 import { resilientWatch, uploadUrlFor } from '../src/convex.ts';
@@ -66,22 +67,16 @@ describe('resilientWatch', () => {
 });
 
 describe('uploadUrlFor', () => {
-  test("resolves the relative upload URL a self-hosted backend without CONVEX_CLOUD_ORIGIN gives against the worker's Convex address", () => {
-    // What the e2e stack's backend (convex-backend d1fcbeaf…) answered.
-    expect(uploadUrlFor('/api/storage/upload?token=0188ac15', 'http://backend:3210')).toBe('http://backend:3210/api/storage/upload?token=0188ac15');
-  });
-
-  test("moves Convex's upload URL onto the address the worker reaches Convex at, keeping its path and token", () => {
-    // A backend with CONVEX_CLOUD_ORIGIN writes that public origin into upload URLs; inside the stack's
-    // network, 127.0.0.1 is the worker's own container.
-    expect(uploadUrlFor('http://127.0.0.1:3210/api/storage/upload?token=abc%2B1', 'http://backend:3210')).toBe(
-      'http://backend:3210/api/storage/upload?token=abc%2B1',
-    );
-  });
-
-  test('keeps an upload URL that is already on that address', () => {
-    expect(uploadUrlFor('https://convex.example/api/storage/upload?token=t', 'https://convex.example')).toBe(
-      'https://convex.example/api/storage/upload?token=t',
+  test('rewrites any relative or absolute upload URL onto the Convex base origin while keeping path and query', async () => {
+    const baseOrigin = fc.constantFrom('http://backend:3210', 'https://convex.example', 'http://10.0.0.5:3210');
+    const inputOrigin = fc.constantFrom('', 'http://127.0.0.1:3210', 'https://public.example', 'https://convex.example');
+    const token = fc.stringMatching(/^[a-zA-Z0-9_%+-]{1,16}$/);
+    await fc.assert(
+      fc.property(baseOrigin, inputOrigin, token, (base, origin, tok) => {
+        const pathAndQuery = `/api/storage/upload?token=${tok}`;
+        expect(uploadUrlFor(`${origin}${pathAndQuery}`, base)).toBe(`${base}${pathAndQuery}`);
+      }),
+      { numRuns: 30 },
     );
   });
 });

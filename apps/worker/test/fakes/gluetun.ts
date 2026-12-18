@@ -14,20 +14,19 @@ export type FakeGluetun = {
   healthy: boolean;
   publicIp: string;
   port: number;
-  /** Requests are held this long before an answer. */
-  delayMs: number;
+  hold?: Promise<void>;
   close(): Promise<void>;
 };
 
 const ROUTES = new Set(['GET /v1/vpn/status', 'GET /v1/publicip/ip', 'GET /v1/portforward']);
 
 export async function startFakeGluetun(apiKey: string): Promise<FakeGluetun> {
-  const fake: Omit<FakeGluetun, 'url' | 'close'> = { calls: [], status: 'running', healthy: true, publicIp: '', port: 0, delayMs: 0 };
+  const fake: Omit<FakeGluetun, 'url' | 'close'> = { calls: [], status: 'running', healthy: true, publicIp: '', port: 0 };
   const server: Server = createServer(async (req, res) => {
     const path = (req.url ?? '/').split('?')[0]!;
     const keyed = req.headers['x-api-key'] === apiKey;
     fake.calls.push({ method: req.method ?? 'GET', path, keyed });
-    if (fake.delayMs > 0) await new Promise((resolve) => setTimeout(resolve, fake.delayMs));
+    if (fake.hold) await fake.hold;
     if (res.destroyed) return;
     if (path === '/') {
       if (fake.healthy) res.writeHead(200).end();

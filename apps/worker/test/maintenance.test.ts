@@ -107,7 +107,7 @@ describe('removeDownload', () => {
     const removing = run({ class: 'maintenance', action: 'removeDownload', clientKind: 'nzbget', clientRef, deleteData: true }).then(() =>
       events.push('removed'),
     );
-    await new Promise((resolve) => setTimeout(resolve, 10));
+    await new Promise((resolve) => setImmediate(resolve));
     expect(client.calls).not.toContain('remove');
     release();
     await Promise.all([applying, removing]);
