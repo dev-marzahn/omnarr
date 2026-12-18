@@ -174,18 +174,19 @@ jobs:
         run: |
           prerelease=""
           case "$VERSION" in *-*) prerelease="--prerelease" ;; esac
-          previous=$(node scripts/ci-nightly.ts previous-release --exclude "v$VERSION" || true)
+          previous=$(git describe --tags --abbrev=0 --match 'v[0-9]*.[0-9]*.[0-9]*' --exclude '*-*' HEAD^)
           notes="$RUNNER_TEMP/notes.md"
-          : > "$notes"
+          config="$RUNNER_TEMP/cliff.toml"
+          git show HEAD:cliff.toml > "$config" 2>/dev/null || git show "$GITHUB_SHA:cliff.toml" > "$config"
+          bunx git-cliff@2.14.2 --config "$config" "$previous..HEAD" > "$notes"
           jellyfin_image='jellyfin/jellyfin:'
-          prev_compose=""
-          if [ -n "$previous" ]; then prev_compose=$(git show "$previous:compose.yml"); fi
-          if [ -n "$prev_compose" ] && grep -Fq "$jellyfin_image" <<< "$prev_compose" && ! grep -Fq "$jellyfin_image" compose.yml; then
+          prev_compose=$(git show "$previous:compose.yml")
+          if grep -Fq "$jellyfin_image" <<< "$prev_compose" && ! grep -Fq "$jellyfin_image" compose.yml; then
             echo "**This release removes Jellyfin. Follow \"Upgrading from a release that included Jellyfin\" in docs/install.md to remove the old container and import your household's watch state.**" >> "$notes"
             echo >> "$notes"
           fi
           echo "Pins:" >> "$notes"
-          git diff --unified=0 "${previous:-HEAD~1}" -- compose.yml compose.vpn.yml | grep '^+ *image:' | sed 's/^+ *image: */- /' | sort -u >> "$notes"
+          git diff --unified=0 "$previous" -- compose.yml compose.vpn.yml | grep '^+ *image:' | sed 's/^+ *image: */- /' | sort -u >> "$notes"
           image="$REGISTRY/omnarr-worker@$WORKER"
           { echo; echo "ffmpeg in the worker image:"; echo '```'; docker run --rm --entrypoint cat "$image" /licenses/ffmpeg-configure.txt; echo '```'
             echo; echo "<details><summary>The worker image's Debian packages</summary>"; echo; echo '```'
