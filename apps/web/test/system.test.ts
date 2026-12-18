@@ -10,7 +10,6 @@ import {
   storageGroups,
   storageNotes,
   storageRows,
-  storageUnavailableText,
   storageWarnings,
   supportBundleLine,
   updateCheckLines,
@@ -445,22 +444,31 @@ describe('the free-space card', () => {
     ]);
   });
 
-  test('storageUnavailableText names one area, and both problems together', () => {
+  test('storageWarnings names one unwritable area, and unwritable plus cross-filesystem problems together', () => {
     const { areas } = storage();
-    expect(storageUnavailableText(storage({ areas: { ...areas, downloads: area(1e12, 'sda1', false) } }))).toBe(
-      "Downloads isn't writable. Put the library, staging, originals and ladder on the /data volume, and check the owner set in the compose file.",
-    );
+    expect(storageWarnings(storage({ areas: { ...areas, downloads: area(1e12, 'sda1', false) } }))).toEqual([
+      {
+        color: 'error',
+        title: 'Storage unavailable',
+        description:
+          "Downloads isn't writable. Put the library, staging, originals and ladder on the /data volume, and check the owner set in the compose file.",
+      },
+    ]);
     expect(
-      storageUnavailableText(
+      storageWarnings(
         storage({
           librarySameDevice: false,
           areas: { ...areas, series: area(1e12, 'sdb1', false), originals: area(1e12, 'sdc1'), movies: area(1e12, 'sdb1') },
         }),
       ),
-    ).toBe(
-      "Library/series isn't writable. Originals, library/series and library/movies are on another filesystem than staging. Put the library, staging, originals and ladder on the /data volume, and check the owner set in the compose file.",
-    );
-    expect(storageUnavailableText(storage())).toBeUndefined();
+    ).toEqual([
+      {
+        color: 'error',
+        title: 'Storage unavailable',
+        description:
+          "Library/series isn't writable. Originals, library/series and library/movies are on another filesystem than staging. Put the library, staging, originals and ladder on the /data volume, and check the owner set in the compose file.",
+      },
+    ]);
   });
 });
 

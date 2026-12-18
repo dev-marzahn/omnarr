@@ -1,21 +1,59 @@
 import { DEVICE_NAME_MAX_LENGTH } from '@omnarr/contracts';
+import * as fc from 'fast-check';
 import { describe, expect, test } from 'vite-plus/test';
 
 import { approveErrorText, canPickViewer, initialLinkCode, initialTvName, isCompleteCode, lookupStatusText, selectedViewerFor } from '../lib/link';
 
 describe('link page helpers', () => {
-  test('formats an initial 8-character code from the query string and ignores non-strings', () => {
+  const codeChar = fc.constantFrom(...'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghjkmnpqrstuvwxyz23456789'.split(''));
+
+  test('formats any 8-character alphanumeric code with a hyphen and is idempotent', async () => {
+    expect(initialLinkCode(' kd-rw7hxp ')).toBe('KDRW-7HXP');
     expect(initialLinkCode('kdrw7hxp')).toBe('KDRW-7HXP');
-    expect(initialLinkCode('  kd-rw7hxp ')).toBe('KDRW-7HXP');
-    expect(initialLinkCode(undefined)).toBe('');
-    expect(initialLinkCode(['kdrw7hxp'])).toBe('');
+    await fc.assert(
+      fc.property(
+        fc.string({ unit: codeChar, minLength: 8, maxLength: 8 }),
+        fc.constantFrom('', '-', ' '),
+        fc.integer({ min: 0, max: 8 }),
+        (raw, sep, splitAt) => {
+          const input = ` ${raw.slice(0, splitAt)}${sep}${raw.slice(splitAt)} `;
+          const formatted = initialLinkCode(input);
+          expect(formatted).toHaveLength(9);
+          expect(formatted[4]).toBe('-');
+          expect(formatted).toMatch(/^[A-Z0-9]{4}-[A-Z0-9]{4}$/);
+          expect(formatted.replace('-', '')).toBe(raw.toUpperCase());
+          expect(initialLinkCode(formatted)).toBe(formatted);
+        },
+      ),
+    );
   });
 
-  test('recognizes a complete normalized 8-character code regardless of punctuation or case', () => {
-    expect(isCompleteCode('kdrw-7hxp')).toBe(true);
-    expect(isCompleteCode('KDRW7HXP')).toBe(true);
-    expect(isCompleteCode('KDRW-7HX')).toBe(false);
-    expect(isCompleteCode('KDRW-7HXPP')).toBe(false);
+  test('recognizes complete 8-character codes regardless of punctuation or case and rejects other lengths', async () => {
+    expect(isCompleteCode(' kd-rw7hxp ')).toBe(true);
+    await fc.assert(
+      fc.property(
+        fc.string({ unit: codeChar, minLength: 8, maxLength: 8 }),
+        fc.constantFrom('', '-', ' '),
+        fc.integer({ min: 0, max: 8 }),
+        (raw, sep, splitAt) => {
+          const input = ` ${raw.slice(0, splitAt)}${sep}${raw.slice(splitAt)} `;
+          expect(isCompleteCode(input)).toBe(true);
+        },
+      ),
+    );
+    await fc.assert(
+      fc.property(
+        fc.string({ unit: codeChar, minLength: 0, maxLength: 12 }).filter((s) => s.length !== 8),
+        (raw) => {
+          expect(isCompleteCode(raw)).toBe(false);
+        },
+      ),
+    );
+  });
+
+  test('ignores non-string query values', () => {
+    expect(initialLinkCode(undefined)).toBe('');
+    expect(initialLinkCode(['kdrw7hxp'])).toBe('');
   });
 
   test('prefills TV name from model capped at max length and shows viewer picker only for multiple viewers', () => {

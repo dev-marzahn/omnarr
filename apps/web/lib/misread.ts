@@ -33,7 +33,7 @@ function readAs(row: MisreadRow): string | undefined {
 }
 
 /** Why the release wasn't matched to this episode, with what was read, in one line. */
-export function misreadExplanation(row: MisreadRow): string {
+function misreadExplanation(row: MisreadRow): string {
   const read = readAs(row);
   if (row.matchDetail === 'title') return read ? `Title not recognised (read ${read})` : 'Title not recognised';
   if (row.matchProblem === 'ambiguous' && read) return `Matched the title, but ${read} could be more than one episode`;

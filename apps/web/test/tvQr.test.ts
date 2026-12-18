@@ -1,3 +1,4 @@
+import * as fc from 'fast-check';
 import { describe, expect, test } from 'vite-plus/test';
 
 import { encodeQr } from '../lib/tvQr';
@@ -222,19 +223,24 @@ function decodeQrMatrix(modules: boolean[][]): string {
 }
 
 describe('encodeQr', () => {
-  test('round-trips URLs across versions 1, 2, 4, 7 and 10 with valid Reed-Solomon syndromes', () => {
-    const payloads = [
-      'http://t/link',
-      'http://tv.local/link?code=A1B2',
-      'https://omnarr.home.example/link?code=KDRW-7HXP',
-      `https://${'sub.'.repeat(25)}example.com/link?code=KDRW-7HXP`,
-      `https://${'sub.'.repeat(42)}example.com/link?code=KDRW-7HXP`,
-    ];
-    for (const payload of payloads) {
-      const qr = encodeQr(payload);
-      expect(qr.path.length).toBeGreaterThan(50);
-      expect(decodeQrMatrix(qr.modules)).toBe(payload);
-    }
+  test('round-trips arbitrary payloads across versions 1 to 10 with valid Reed-Solomon syndromes', async () => {
+    await fc.assert(
+      fc.property(fc.string({ unit: 'grapheme-ascii', minLength: 1, maxLength: 210 }), (payload) => {
+        const qr = encodeQr(payload);
+        expect(qr.path.length).toBeGreaterThan(50);
+        expect(decodeQrMatrix(qr.modules)).toBe(payload);
+      }),
+      {
+        numRuns: 25,
+        examples: [
+          ['http://t/link'],
+          ['http://tv.local/link?code=A1B2'],
+          ['https://omnarr.home.example/link?code=KDRW-7HXP'],
+          [`https://${'sub.'.repeat(25)}example.com/link?code=KDRW-7HXP`],
+          [`https://${'sub.'.repeat(42)}example.com/link?code=KDRW-7HXP`],
+        ],
+      },
+    );
   });
 
   test('produces different matrices for different codes', () => {

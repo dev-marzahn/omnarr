@@ -145,7 +145,7 @@ export function toggleDevice(devices: readonly PlatformId[], device: PlatformId,
 // ---- The draft ----
 
 /** What the page edits, from the stored profile. */
-export function draftOf(detail: PlaybackProfileDetail): PlaybackDraft {
+function draftOf(detail: PlaybackProfileDetail): PlaybackDraft {
   const shared = { keepOriginal: detail.keepOriginal, rungs: [...detail.rungs] };
   if (detail.mode === 'custom') return { mode: 'custom', target: detail.target, ...shared };
   return {

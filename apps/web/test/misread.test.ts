@@ -5,7 +5,7 @@
 import type { CandidateRow, MisreadRow, TimelineSearch } from '@omnarr/contracts';
 import { describe, expect, test } from 'vite-plus/test';
 
-import { misreadExplanation, misreadRows } from '../lib/misread';
+import { misreadRows } from '../lib/misread';
 
 const row = (overrides: Partial<MisreadRow> = {}): MisreadRow =>
   ({
@@ -84,20 +84,22 @@ describe('Might be this episode', () => {
 });
 
 describe('the explanation', () => {
+  const explanationFor = (overrides: Partial<MisreadRow>) => misreadRows([row(overrides)], search(), AT)[0]!.explanation;
+
   test("a title that wasn't recognised says so, with the numbers it read", () => {
-    expect(misreadExplanation(row({ matchDetail: 'title', episodes: [{ season: 1, episode: 3 }] }))).toBe('Title not recognised (read S01E03)');
-    expect(misreadExplanation(row({ matchDetail: 'title', episodes: [] }))).toBe('Title not recognised');
+    expect(explanationFor({ matchDetail: 'title', episodes: [{ season: 1, episode: 3 }] })).toBe('Title not recognised (read S01E03)');
+    expect(explanationFor({ matchDetail: 'title', episodes: [] })).toBe('Title not recognised');
   });
 
   test('a recognised title names the numbers that matched no episode', () => {
-    expect(misreadExplanation(row({ episodes: [{ season: 2, episode: 14 }] }))).toBe('Matched the title but read S02E14');
-    expect(misreadExplanation(row({ episodes: [], pack: { seasons: [3], full: false } }))).toBe('Matched the title but read a pack of season 3');
-    expect(misreadExplanation(row({ episodes: [], airDate: '2021-03-11' }))).toBe('Matched the title but read the date 2021-03-11');
-    expect(misreadExplanation(row({ episodes: [] }))).toBe('Matched the title but read no episode number');
+    expect(explanationFor({ episodes: [{ season: 2, episode: 14 }] })).toBe('Matched the title but read S02E14');
+    expect(explanationFor({ episodes: [], pack: { seasons: [3], full: false } })).toBe('Matched the title but read a pack of season 3');
+    expect(explanationFor({ episodes: [], airDate: '2021-03-11' })).toBe('Matched the title but read the date 2021-03-11');
+    expect(explanationFor({ episodes: [] })).toBe('Matched the title but read no episode number');
   });
 
   test('numbers that could be more than one episode say so', () => {
-    expect(misreadExplanation(row({ matchProblem: 'ambiguous', episodes: [], airDate: '2021-03-11' }))).toBe(
+    expect(explanationFor({ matchProblem: 'ambiguous', episodes: [], airDate: '2021-03-11' })).toBe(
       'Matched the title, but the date 2021-03-11 could be more than one episode',
     );
   });

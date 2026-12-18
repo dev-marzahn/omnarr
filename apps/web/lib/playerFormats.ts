@@ -80,7 +80,7 @@ const CONTAINER_TYPES: Partial<Record<PlaySourceFormat['container'], readonly st
   mpegts: ['video/mp2t'],
 };
 
-export function mediaTypesOf(format: PlaySourceFormat): string[] {
+function mediaTypesOf(format: PlaySourceFormat): string[] {
   const containers = CONTAINER_TYPES[format.container];
   const video = videoCodecOf(format);
   const audio = format.audio && AUDIO_CODECS[format.audio.codec];

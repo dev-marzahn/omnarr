@@ -17,14 +17,14 @@ const highestCarried = (heights: readonly Height[], kbps: number): Height | unde
 
 const lowest = (heights: readonly Height[]): Height | undefined => heights[heights.length - 1];
 
-export function autoStart(heights: readonly Height[], measuredKbps: number | undefined, settledHeight: number | undefined): Height | undefined {
+function autoStart(heights: readonly Height[], measuredKbps: number | undefined, settledHeight: number | undefined): Height | undefined {
   if (measuredKbps !== undefined) return highestCarried(heights, measuredKbps) ?? lowest(heights);
   return heights.find((height) => height.height === settledHeight) ?? heights.find((height) => height.height <= FIRST_PLAY_HEIGHT) ?? lowest(heights);
 }
 
 export type AutoState = { height: number; guessed: boolean; stalls: readonly number[]; carriedSince: number | null; noStepUpBefore: number };
 
-export const autoAt = (height: number, { guessed = false, noStepUpBefore = 0 } = {}): AutoState => ({
+const autoAt = (height: number, { guessed = false, noStepUpBefore = 0 } = {}): AutoState => ({
   height,
   guessed,
   stalls: [],
@@ -32,7 +32,7 @@ export const autoAt = (height: number, { guessed = false, noStepUpBefore = 0 } =
   noStepUpBefore,
 });
 
-export function afterStall(heights: readonly Height[], state: AutoState, now: number): AutoState {
+function afterStall(heights: readonly Height[], state: AutoState, now: number): AutoState {
   const stalls = [...state.stalls.filter((at) => now - at < STALL_WINDOW_MS), now];
   const lower = heights.find((height) => height.height < state.height);
   if (lower && stalls.length >= STALLS_TO_STEP_DOWN) return autoAt(lower.height, { noStepUpBefore: now + NO_STEP_UP_AFTER_STEP_DOWN_MS });
@@ -44,7 +44,7 @@ function afterFirstMeasurement(heights: readonly Height[], state: AutoState, mea
   return carried && carried.height > state.height ? autoAt(carried.height) : { ...state, guessed: false };
 }
 
-export function afterReading(heights: readonly Height[], state: AutoState, measuredKbps: number | undefined, now: number): AutoState {
+function afterReading(heights: readonly Height[], state: AutoState, measuredKbps: number | undefined, now: number): AutoState {
   if (state.guessed && measuredKbps !== undefined) return afterFirstMeasurement(heights, state, measuredKbps);
   const higher = heights.filter((height) => height.height > state.height).at(-1);
   if (now < state.noStepUpBefore || !higher || measuredKbps === undefined || !carries(higher, measuredKbps)) return { ...state, carriedSince: null };
@@ -61,7 +61,7 @@ export function bufferedEndAt(ranges: TimeRanges, time: number): number {
   return time;
 }
 
-export function fetchedKbps(before: BufferReading, after: BufferReading, bitRateKbps: number): number | undefined {
+function fetchedKbps(before: BufferReading, after: BufferReading, bitRateKbps: number): number | undefined {
   const elapsedSeconds = (after.atMs - before.atMs) / 1000;
   const fetchedSeconds = after.bufferedEnd - before.bufferedEnd;
   const playedSeconds = after.currentTime - before.currentTime;
@@ -71,7 +71,7 @@ export function fetchedKbps(before: BufferReading, after: BufferReading, bitRate
   return (fetchedSeconds * bitRateKbps) / elapsedSeconds;
 }
 
-export const blendedKbps = (measured: number | undefined, reading: number): number =>
+const blendedKbps = (measured: number | undefined, reading: number): number =>
   measured === undefined ? reading : measured * (1 - NEWEST_READING_WEIGHT) + reading * NEWEST_READING_WEIGHT;
 
 export type SettledHeight = { get: () => number | undefined; set: (height: number) => boolean };

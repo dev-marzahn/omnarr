@@ -1,4 +1,5 @@
 import type { PlayAudio, PlaySubtitle } from '@omnarr/contracts';
+import * as fc from 'fast-check';
 import { describe, expect, test } from 'vite-plus/test';
 
 import { remuxUrlAt } from '../lib/playerRemux';
@@ -50,8 +51,20 @@ describe('the picks a play starts with', () => {
 });
 
 describe('a remux link', () => {
-  test('starts at the given second, never before zero', () => {
+  test('starts at the given second formatted to 3 decimals, clamping negative seconds to zero and replacing any prior t', async () => {
+    await fc.assert(
+      fc.property(fc.double({ min: 0, max: 100_000, noNaN: true }), (seconds) => {
+        const result = new URL(remuxUrlAt('http://stream/v1/file/x?t=3.000', seconds));
+        const t = result.searchParams.get('t');
+        expect(t).toMatch(/^\d+\.\d{3}$/);
+        expect(Math.abs(Number(t) - seconds)).toBeLessThanOrEqual(0.001);
+      }),
+    );
+    await fc.assert(
+      fc.property(fc.double({ min: -1000, max: -0.001, noNaN: true }), (seconds) => {
+        expect(remuxUrlAt('http://stream/v1/file/x?t=3.000', seconds)).toBe('http://stream/v1/file/x?t=0.000');
+      }),
+    );
     expect(remuxUrlAt('http://stream/v1/file/x', 754.25)).toBe('http://stream/v1/file/x?t=754.250');
-    expect(remuxUrlAt('http://stream/v1/file/x?t=3.000', -2)).toBe('http://stream/v1/file/x?t=0.000');
   });
 });

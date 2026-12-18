@@ -1,5 +1,6 @@
 import type { Id } from '@omnarr/backend/dataModel';
 import type { PlayerUnitRow, PlayerWorkCard } from '@omnarr/contracts';
+import * as fc from 'fast-check';
 import { describe, expect, test } from 'vite-plus/test';
 
 import {
@@ -90,8 +91,23 @@ describe('times', () => {
     expect(runtime(2)).toBe('1 min');
   });
 
-  test('a clock with hours only when there are some', () => {
-    expect([clock(1510), clock(3723), clock(-3)]).toEqual(['25:10', '1:02:03', '0:00']);
+  test('a clock formats non-negative seconds with hours only when needed, and clamps negative values to 0:00', async () => {
+    await fc.assert(
+      fc.property(fc.integer({ min: 0, max: 3599 }), (seconds) => {
+        expect(clock(seconds)).toMatch(/^\d{1,2}:\d{2}$/);
+      }),
+    );
+    await fc.assert(
+      fc.property(fc.integer({ min: 3600, max: 360_000 }), (seconds) => {
+        expect(clock(seconds)).toMatch(/^\d+:\d{2}:\d{2}$/);
+      }),
+    );
+    await fc.assert(
+      fc.property(fc.integer({ min: -10_000, max: -1 }), (seconds) => {
+        expect(clock(seconds)).toBe('0:00');
+      }),
+    );
+    expect([clock(1510), clock(3723)]).toEqual(['25:10', '1:02:03']);
   });
 
   test("time left from the resume point, and none when nothing's partway or the duration is unknown", () => {
@@ -128,9 +144,21 @@ describe('playActions', () => {
     expect(playActions({ watched: false, resumeSeconds: 2530 }, 'S1 · E3').main.label).toBe('Resume from 42:10');
   });
 
-  test('the Player is opened at whole seconds, and reads only a positive start back', () => {
+  test('the Player is opened at whole seconds, round-tripping non-negative starts and clamping invalid ones to 0', async () => {
     expect(playPath('u1', 2530.7)).toBe('/watch/play/u1?at=2530');
-    expect([startAt({ at: '2530' }), startAt({ at: '-4' }), startAt({ at: 'x' }), startAt({})]).toEqual([2530, 0, 0, 0]);
+    await fc.assert(
+      fc.property(fc.integer({ min: 0, max: 100_000 }), fc.double({ min: 0, max: 0.999, noNaN: true }), (whole, frac) => {
+        const url = new URL(playPath('u1', whole + frac), 'http://x');
+        expect(url.pathname).toBe('/watch/play/u1');
+        expect(startAt({ at: url.searchParams.get('at') ?? undefined })).toBe(whole);
+      }),
+    );
+    await fc.assert(
+      fc.property(fc.integer({ min: -10_000, max: -1 }), (neg) => {
+        expect(startAt({ at: String(neg) })).toBe(0);
+      }),
+    );
+    expect([startAt({ at: 'x' }), startAt({})]).toEqual([0, 0]);
   });
 });
 

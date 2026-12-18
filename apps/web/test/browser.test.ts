@@ -4,7 +4,8 @@ import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import { describe, expect, test, vi } from 'vite-plus/test';
+import * as fc from 'fast-check';
+import { describe, expect, test } from 'vite-plus/test';
 
 import { copyText, newId } from '../lib/browser';
 
@@ -26,27 +27,47 @@ test('no app source uses an API that a plain-http page lacks, except lib/browser
 const UUID_V4 = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 
 describe('newId', () => {
-  test('makes a v4 UUID without crypto.randomUUID', () => {
-    const insecure = { getRandomValues: crypto.getRandomValues.bind(crypto) } as Crypto;
-    const ids = new Set(Array.from({ length: 50 }, () => newId(insecure)));
-    expect(ids.size).toBe(50);
-    for (const id of ids) expect(id).toMatch(UUID_V4);
+  const cryptoFrom = (bytes: Uint8Array): Crypto =>
+    ({
+      getRandomValues: <T extends ArrayBufferView>(target: T): T => {
+        new Uint8Array(target.buffer, target.byteOffset, target.byteLength).set(bytes);
+        return target;
+      },
+    }) as Crypto;
+
+  test('makes distinct v4 UUIDs preserving input bytes without crypto.randomUUID', async () => {
+    await fc.assert(
+      fc.property(fc.uint8Array({ minLength: 16, maxLength: 16 }), (bytes) => {
+        const id = newId(cryptoFrom(bytes));
+        expect(id).toMatch(UUID_V4);
+        const hex = id.replaceAll('-', '');
+        for (let i = 0; i < 16; i++) {
+          const out = parseInt(hex.slice(i * 2, i * 2 + 2), 16);
+          const mask = i === 6 ? 0x0f : i === 8 ? 0x3f : 0xff;
+          expect(out & mask).toBe(bytes[i]! & mask);
+        }
+        const altered = bytes.slice();
+        altered[0] = altered[0]! ^ 1;
+        expect(newId(cryptoFrom(altered))).not.toBe(id);
+      }),
+    );
   });
 });
 
 describe('copyText', () => {
   test('uses the Clipboard API when the page has it', async () => {
-    const writeText = vi.fn().mockResolvedValue(undefined);
-    const fallback = vi.fn();
-    await copyText('abc', { clipboard: { writeText } as unknown as Clipboard, fallback });
-    expect(writeText).toHaveBeenCalledWith('abc');
-    expect(fallback).not.toHaveBeenCalled();
+    const copied: string[] = [];
+    const fallbackCopied: string[] = [];
+    const clipboard = { writeText: async (text: string) => void copied.push(text) } as unknown as Clipboard;
+    await copyText('abc', { clipboard, fallback: (text) => fallbackCopied.push(text) > 0 });
+    expect(copied).toEqual(['abc']);
+    expect(fallbackCopied).toEqual([]);
   });
 
   test('falls back on a plain-http page, where there is no Clipboard API', async () => {
-    const fallback = vi.fn().mockReturnValue(true);
-    await copyText('abc', { clipboard: undefined, fallback });
-    expect(fallback).toHaveBeenCalledWith('abc');
+    const fallbackCopied: string[] = [];
+    await copyText('abc', { clipboard: undefined, fallback: (text) => fallbackCopied.push(text) > 0 });
+    expect(fallbackCopied).toEqual(['abc']);
   });
 
   test('fails when neither way copies', async () => {
