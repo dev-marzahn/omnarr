@@ -160,7 +160,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
-          fetch-depth: ${{ matrix.scenario == 'tv' && 0 || 1 }}
+          fetch-depth: ${{ matrix.scenario == 'tv' && '0' || '1' }}
       - uses: ./.github/actions/setup-workspace
       - if: matrix.kind == 'ui' || matrix.kind == 'screenshot'
         run: e2e/node_modules/.bin/playwright install --with-deps chromium

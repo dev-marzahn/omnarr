@@ -20,6 +20,14 @@ inputs:
 runs:
   using: composite
   steps:
+    - name: Check APK signing secrets
+      shell: bash
+      env:
+        HAS_KEYSTORE: ${{ inputs.keystore-base64 != '' }}
+        HAS_PASSWORD: ${{ inputs.keystore-password != '' }}
+      run: |
+        if [ "$HAS_KEYSTORE" != true ]; then echo "The release environment's secret ANDROID_KEYSTORE_BASE64 is missing (CONTRIBUTING.md, Releases)."; exit 1; fi
+        if [ "$HAS_PASSWORD" != true ]; then echo "The release environment's secret ANDROID_KEYSTORE_PASSWORD is missing (CONTRIBUTING.md, Releases)."; exit 1; fi
     - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880
       with:
         distribution: temurin
