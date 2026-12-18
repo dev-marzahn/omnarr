@@ -4,6 +4,7 @@
   "type": "module",
   "scripts": {
     "test": "vp test",
+    "coverage": "vp test --coverage",
     "make-media-fixtures": "node make-media-fixtures.ts"
   },
   "dependencies": {
@@ -14,6 +15,7 @@
   "devDependencies": {
     "@omnarr/e2e": "workspace:*",
     "@types/node": "catalog:",
+    "fast-check": "catalog:",
     "vite-plus": "catalog:"
   }
 }

@@ -5,7 +5,8 @@
   "scripts": {
     "build": "vp pack",
     "start": "node dist/main.mjs",
-    "test": "vp test"
+    "test": "vp test",
+    "coverage": "vp test --coverage"
   },
   "dependencies": {
     "@omnarr/backend": "workspace:*",
@@ -19,6 +20,7 @@
   "devDependencies": {
     "@types/node": "catalog:",
     "domhandler": "catalog:",
+    "fast-check": "catalog:",
     "vite-plus": "catalog:"
   }
 }

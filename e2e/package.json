@@ -15,12 +15,14 @@
     "./fakes/tmdb/fixtures": "./fakes/tmdb/fixtures.ts"
   },
   "scripts": {
-    "test": "vp test"
+    "test": "vp test",
+    "coverage": "vp test --coverage"
   },
   "devDependencies": {
     "@omnarr/contracts": "workspace:*",
     "@types/node": "catalog:",
     "convex": "catalog:",
+    "fast-check": "catalog:",
     "playwright": "catalog:",
     "vite-plus": "catalog:"
   }
