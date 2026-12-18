@@ -62,6 +62,12 @@ docker build -f apps/web/Dockerfile -t omnarr-web .
 
 **Releases.** `.github/workflows/release.yml`, run by hand on `main` with a version (`0.1.0-p1` for a pre-release), promotes the commit tagged `nightly` after verifying that a green nightly run completed and published it (and for a regular release, that `origin/release` is an ancestor of that commit). It runs no test suite: `stackUpgrade` and the other heavy suites already ran in the nightly. It rebuilds the three images for amd64 and arm64 and the signed Android TV APK (`omnarr-tv-<version>.apk`) at that `nightly` commit, pushes the images by digest, tags them, writes their digests into `compose.yml` with `node scripts/pin-images.ts`, rewrites `compose.vpn.merged.yml`, commits "Release <version>" on top of the `nightly` commit (and if `main` has moved ahead of `nightly`, also commits "Pin release <version>" on `main`), pushes atomically to `main`, to the `release` branch (not for a pre-release) and as the tag `v<version>`, and creates the GitHub release with `compose.yml`, `compose.vpn.yml`, `compose.vpn.merged.yml`, `.env.example` (uploaded as `env.example` because GitHub renames an asset whose name starts with a dot) and `omnarr-tv-<version>.apk` (on both regular releases and pre-releases). It runs only on `main` and pushes with a deploy key, which `main`'s ruleset lets past its required checks; that push starts CI on `main`. If `main` moved while it ran, the push is refused and nothing moves: start a new run (a re-run of the old one builds on the same commit and is refused again). `release` always holds the newest release, for an install that follows a branch (Coolify, in `docs/install.md`), so `main`'s compose files may need images that aren't released yet.
 
+**Release notes.** Write the pull request title as a Conventional Commit: its squash subject becomes one line in the notes. `cliff.toml` groups `feat` and `fix` first, then other changes, then project maintenance (`ci`, `test`, `chore`, `build`). The release workflow compares the tagged build with the previous stable tag, not with a rolling channel or a `-p` pre-release. Preview the same change list locally, substituting the last stable tag and the commit to ship:
+
+```sh
+bunx git-cliff@2.14.2 v100.0.2..main
+```
+
 The release's push and APK signing, set up once by a repository admin:
 
 1. `ssh-keygen -t ed25519 -N "" -C omnarr-release -f release_key`.

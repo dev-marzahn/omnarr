@@ -129,7 +129,8 @@ const ls = async (dir: string) => (await readdir(dir).catch(() => [])).sort((a, 
 const rungResult = (result: unknown) => result as RungResult;
 
 describe.runIf(mediaTools('ffmpeg', 'ffprobe'))('the rung job, with real ffmpeg', () => {
-  test('encodes the 1080p Primary to a 720p Rung in the ladder through staging, keeping the subtitles, and reports it', async () => {
+  const realEncodeOnSharedCpu = { timeout: 20_000 };
+  test('encodes a 1080p Primary to a 720p Rung through staging and keeps both subtitles', realEncodeOnSharedCpu, async () => {
     const primary = await placePrimary();
     const result = rungResult(await handler()(await job(primary), ctx()));
 
