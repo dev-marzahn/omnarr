@@ -1,6 +1,5 @@
 // The e2e failure dump: when a scenario fails, stack.ts's down() writes what
 // CI otherwise loses with the stack, into the scenario's artifact directory,
-// which CI uploads (.github/workflows/ci.yml):
 //
 //   worker.log, backend.log   the containers' output
 //   dmesg-oom.txt             the kernel log's out-of-memory lines

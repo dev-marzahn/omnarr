@@ -1,0 +1,299 @@
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
+import { dirname, join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+import { describe, expect, it } from 'vite-plus/test';
+import { parse } from 'yaml';
+
+const repoRoot = fileURLToPath(new URL('..', import.meta.url));
+const workflowsDir = join(repoRoot, '.github', 'workflows');
+const actionsDir = join(repoRoot, '.github', 'actions');
+
+type WorkflowStep = {
+  name?: string;
+  id?: string;
+  if?: string;
+  uses?: string;
+  run?: string;
+  with?: Record<string, unknown>;
+};
+
+type WorkflowJob = {
+  name?: string;
+  uses?: string;
+  steps?: WorkflowStep[];
+};
+
+type WorkflowDoc = {
+  name: string;
+  on: Record<string, unknown>;
+  concurrency?: Record<string, unknown>;
+  jobs: Record<string, WorkflowJob>;
+};
+
+type ActionDoc = {
+  name: string;
+  runs: {
+    using: string;
+    steps: WorkflowStep[];
+  };
+};
+
+function expectRecord(value: unknown, label: string): Record<string, unknown> {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) {
+    throw new Error(`Expected mapping for ${label}`);
+  }
+  return value as Record<string, unknown>;
+}
+
+function expectOptionalString(value: unknown, label: string): string | undefined {
+  if (value === undefined) return undefined;
+  if (typeof value !== 'string') throw new Error(`Expected string for ${label}`);
+  return value;
+}
+
+function parseStep(raw: unknown, label: string): WorkflowStep {
+  const rec = expectRecord(raw, label);
+  return {
+    name: expectOptionalString(rec.name, `${label}.name`),
+    id: expectOptionalString(rec.id, `${label}.id`),
+    if: expectOptionalString(rec.if, `${label}.if`),
+    uses: expectOptionalString(rec.uses, `${label}.uses`),
+    run: expectOptionalString(rec.run, `${label}.run`),
+    with: rec.with === undefined ? undefined : expectRecord(rec.with, `${label}.with`),
+  };
+}
+
+function parseSteps(raw: unknown, label: string): WorkflowStep[] {
+  if (!Array.isArray(raw)) throw new Error(`Expected steps array for ${label}`);
+  return raw.map((step, index) => parseStep(step, `${label}[${index}]`));
+}
+
+function loadWorkflow(fileName: string): WorkflowDoc {
+  const path = join(workflowsDir, fileName);
+  const rec = expectRecord(parse(readFileSync(path, 'utf8')), fileName);
+  if (typeof rec.name !== 'string') throw new Error(`${fileName}: missing name`);
+  const on = expectRecord(rec.on, `${fileName}.on`);
+  const concurrency = rec.concurrency === undefined ? undefined : expectRecord(rec.concurrency, `${fileName}.concurrency`);
+  const rawJobs = expectRecord(rec.jobs, `${fileName}.jobs`);
+  const jobs: Record<string, WorkflowJob> = {};
+  for (const [jobId, rawJob] of Object.entries(rawJobs)) {
+    const jobRec = expectRecord(rawJob, `${fileName}.jobs.${jobId}`);
+    jobs[jobId] = {
+      name: expectOptionalString(jobRec.name, `${fileName}.jobs.${jobId}.name`),
+      uses: expectOptionalString(jobRec.uses, `${fileName}.jobs.${jobId}.uses`),
+      steps: jobRec.steps === undefined ? undefined : parseSteps(jobRec.steps, `${fileName}.jobs.${jobId}.steps`),
+    };
+  }
+  return { name: rec.name, on, concurrency, jobs };
+}
+
+function loadAction(actionName: string): ActionDoc {
+  const path = join(actionsDir, actionName, 'action.yml');
+  if (!existsSync(path)) throw new Error(`Missing composite action: ${path}`);
+  const rec = expectRecord(parse(readFileSync(path, 'utf8')), actionName);
+  if (typeof rec.name !== 'string') throw new Error(`${actionName}: missing name`);
+  const runs = expectRecord(rec.runs, `${actionName}.runs`);
+  if (typeof runs.using !== 'string') throw new Error(`${actionName}.runs.using: expected string`);
+  const steps = parseSteps(runs.steps, `${actionName}.runs.steps`);
+  return { name: rec.name, runs: { using: runs.using, steps } };
+}
+
+function listWorkflowFiles(): string[] {
+  return readdirSync(workflowsDir)
+    .filter((entry) => entry.endsWith('.yml') || entry.endsWith('.yaml'))
+    .sort();
+}
+
+function expectJob(workflow: WorkflowDoc, jobId: string): WorkflowJob {
+  const job = workflow.jobs[jobId];
+  if (!job) throw new Error(`Workflow "${workflow.name}" is missing job "${jobId}"`);
+  return job;
+}
+
+function expectJobSteps(workflow: WorkflowDoc, jobId: string): WorkflowStep[] {
+  const job = expectJob(workflow, jobId);
+  if (!job.steps) throw new Error(`Workflow "${workflow.name}" job "${jobId}" has no steps`);
+  return job.steps;
+}
+
+function extractScriptRefs(runScript: string): string[] {
+  const refs = new Set<string>();
+  const pattern = /\b((?:scripts|e2e)\/[A-Za-z0-9._/-]+\.ts)\b/g;
+  for (const match of runScript.matchAll(pattern)) {
+    refs.add(match[1]!);
+  }
+  return [...refs];
+}
+
+function expandStepRuns(step: WorkflowStep): string[] {
+  if (step.run) return [step.run];
+  if (step.uses?.startsWith('./.github/actions/')) {
+    const actionName = step.uses.slice('./.github/actions/'.length);
+    const action = loadAction(actionName);
+    return action.runs.steps.flatMap(expandStepRuns);
+  }
+  return [];
+}
+
+function collectPackageImports(scriptAbsPath: string, visited = new Set<string>()): string[] {
+  if (visited.has(scriptAbsPath)) return [];
+  visited.add(scriptAbsPath);
+  const source = readFileSync(scriptAbsPath, 'utf8');
+  const packages: string[] = [];
+  const importPattern = /(?:from\s+|import\s*\(\s*)['"]([^'"]+)['"]/g;
+  for (const match of source.matchAll(importPattern)) {
+    const specifier = match[1]!;
+    if (specifier.startsWith('node:')) continue;
+    if (specifier.startsWith('./') || specifier.startsWith('../')) {
+      const target = resolve(dirname(scriptAbsPath), specifier);
+      if (existsSync(target)) {
+        packages.push(...collectPackageImports(target, visited));
+      }
+      continue;
+    }
+    packages.push(specifier);
+  }
+  return packages;
+}
+
+function isCheckoutStep(step: WorkflowStep): boolean {
+  return Boolean(step.uses?.startsWith('actions/checkout@'));
+}
+
+function isInstallStep(step: WorkflowStep): boolean {
+  return step.uses === './.github/actions/setup-workspace' || Boolean(step.run?.includes('bun install'));
+}
+
+describe('workflow invariants', () => {
+  it('every job using a local composite action checks out the repo first', () => {
+    for (const fileName of listWorkflowFiles()) {
+      const workflow = loadWorkflow(fileName);
+      for (const [jobId, job] of Object.entries(workflow.jobs)) {
+        if (!job.steps) continue;
+        let checkedOut = false;
+        for (const step of job.steps) {
+          if (isCheckoutStep(step)) {
+            checkedOut = true;
+            continue;
+          }
+          if (step.uses?.startsWith('./.github/actions/')) {
+            const actionName = step.uses.slice('./.github/actions/'.length);
+            expect(existsSync(join(actionsDir, actionName, 'action.yml')), `${fileName} ${jobId}: missing ${step.uses}`).toBe(true);
+            expect(checkedOut, `${fileName} job "${jobId}" uses ${step.uses} before actions/checkout`).toBe(true);
+          }
+        }
+      }
+    }
+  });
+
+  it('every job running a script with a package import installs workspace dependencies first', () => {
+    for (const fileName of listWorkflowFiles()) {
+      const workflow = loadWorkflow(fileName);
+      for (const [jobId, job] of Object.entries(workflow.jobs)) {
+        if (!job.steps) continue;
+        let installed = false;
+        for (const step of job.steps) {
+          if (isInstallStep(step)) {
+            installed = true;
+            continue;
+          }
+          for (const runScript of expandStepRuns(step)) {
+            for (const scriptRel of extractScriptRefs(runScript)) {
+              const scriptAbs = join(repoRoot, scriptRel);
+              expect(existsSync(scriptAbs), `${fileName} ${jobId}: referenced script ${scriptRel} does not exist`).toBe(true);
+              const packageImports = collectPackageImports(scriptAbs);
+              if (packageImports.length > 0) {
+                expect(
+                  installed,
+                  `${fileName} job "${jobId}" runs ${scriptRel} (imports ${packageImports.join(', ')}) without setup-workspace or bun install`,
+                ).toBe(true);
+              }
+            }
+          }
+        }
+      }
+    }
+  });
+
+  it('nightly.yml checks out github.sha (never ref: main), has no dispatch inputs, and enforces main', () => {
+    const nightly = loadWorkflow('nightly.yml');
+    expect(nightly.on.workflow_dispatch).toBeNull();
+
+    for (const [jobId, job] of Object.entries(nightly.jobs)) {
+      if (!job.steps) continue;
+      for (const step of job.steps) {
+        if (isCheckoutStep(step)) {
+          expect(step.with?.ref, `nightly.yml job "${jobId}" must not check out ref: main`).not.toBe('main');
+        }
+      }
+    }
+
+    const planSteps = expectJobSteps(nightly, 'plan');
+    expect(planSteps[0]?.run).toContain('refs/heads/main');
+  });
+
+  it('channel publishing pins and updates the release in place before tagging images, and callers check out and set up', () => {
+    const publishAction = loadAction('publish-channel');
+    const actionSteps = publishAction.runs.steps;
+
+    expect(actionSteps.some(isCheckoutStep)).toBe(false);
+    expect(actionSteps.some((step) => step.uses === './.github/actions/setup-workspace')).toBe(false);
+    expect(actionSteps.some((step) => step.uses?.startsWith('actions/download-artifact@'))).toBe(false);
+
+    const checkPortsIndex = actionSteps.findIndex((step) => step.run?.includes('scripts/check-ports.ts'));
+    const releaseIndex = actionSteps.findIndex((step) => step.run?.includes('gh release view'));
+    const imagetoolsIndex = actionSteps.findIndex((step) => step.run?.includes('docker buildx imagetools create'));
+
+    expect(checkPortsIndex).toBeGreaterThan(-1);
+    expect(releaseIndex).toBeGreaterThan(checkPortsIndex);
+    expect(imagetoolsIndex).toBeGreaterThan(releaseIndex);
+
+    const releaseRun = actionSteps[releaseIndex]?.run ?? '';
+    expect(releaseRun).toContain('git/refs/tags/$CHANNEL');
+    expect(releaseRun).toContain('git/refs');
+
+    const canary = loadWorkflow('canary.yml');
+    const nightly = loadWorkflow('nightly.yml');
+    expect(canary.concurrency?.['cancel-in-progress']).toBe(false);
+    expect(nightly.concurrency?.['cancel-in-progress']).toBe(false);
+
+    for (const workflow of [canary, nightly]) {
+      const steps = expectJobSteps(workflow, 'publish');
+      const checkoutIndex = steps.findIndex(isCheckoutStep);
+      const setupIndex = steps.findIndex((step) => step.uses === './.github/actions/setup-workspace');
+      const downloadIndex = steps.findIndex((step) => step.uses?.startsWith('actions/download-artifact@'));
+      const publishIndex = steps.findIndex((step) => step.uses === './.github/actions/publish-channel');
+
+      expect(checkoutIndex).toBeGreaterThan(-1);
+      expect(setupIndex).toBeGreaterThan(checkoutIndex);
+      expect(downloadIndex).toBeGreaterThan(checkoutIndex);
+      expect(publishIndex).toBeGreaterThan(setupIndex);
+      expect(publishIndex).toBeGreaterThan(downloadIndex);
+
+      for (const job of Object.values(workflow.jobs)) {
+        for (const step of job.steps ?? []) {
+          expect(step.run ?? '').not.toContain('gh release delete');
+        }
+      }
+    }
+    for (const step of actionSteps) {
+      expect(step.run ?? '').not.toContain('gh release delete');
+    }
+  });
+
+  it('nightly.yml keys Playwright install on matrix.kind only and all release/channel workflows share build steps', () => {
+    const nightly = loadWorkflow('nightly.yml');
+    const e2eSteps = expectJobSteps(nightly, 'e2e');
+    const playwrightStep = e2eSteps.find((step) => step.run?.includes('playwright install'));
+    if (!playwrightStep) throw new Error('nightly.yml e2e job is missing playwright install step');
+    expect(playwrightStep.if).toBe("matrix.kind == 'ui' || matrix.kind == 'screenshot'");
+
+    for (const fileName of ['canary.yml', 'nightly.yml', 'release.yml']) {
+      const workflow = loadWorkflow(fileName);
+      expect(expectJob(workflow, 'build').uses).toBe('./.github/workflows/_build-images.yml');
+      const androidSteps = expectJobSteps(workflow, 'build-android');
+      expect(androidSteps.some((step) => step.uses === './.github/actions/build-android-apk')).toBe(true);
+    }
+  });
+});
