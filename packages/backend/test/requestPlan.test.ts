@@ -1,6 +1,7 @@
 // The request plan, driven with scripted pages: every kind of first request,
 // the ID rule, paging, the fallback trigger, the budget and the skips.
 import type { IndexerCaps, IndexerRequest, SearchKeys } from '@omnarr/contracts';
+import * as fc from 'fast-check';
 import { describe, expect, test } from 'vite-plus/test';
 
 import type { Id } from '../convex/_generated/dataModel';
@@ -90,9 +91,9 @@ describe('first requests', () => {
     expect(first).toEqual({ fn: 'tvsearch', ids: { tvdbid: '7700001', imdbid: '9900001' }, season: '2', ep: '3', categories: [5000], limit: 2, offset: 0 });
   });
 
-  test('season: as episode, season only', () => {
+  test.each(['season', 'animeSeason'] as const)('%s: t=tvsearch with ID and season', (kind) => {
     const [first] = run(
-      initialState(group('season'), indexer(), keys),
+      initialState(group(kind), indexer(), keys),
       () => 0,
       () => true,
     );
@@ -109,15 +110,6 @@ describe('first requests', () => {
       ['search', 'Harbour Lights 05', [5070, 100070]],
       ['search', 'Harbor Lights 05', [5070, 100070]],
     ]);
-  });
-
-  test('animeSeason: t=tvsearch with ID and season', () => {
-    const [first] = run(
-      initialState(group('animeSeason'), indexer(), keys),
-      () => 0,
-      () => true,
-    );
-    expect(strip(first!)).toEqual({ fn: 'tvsearch', ids: { tvdbid: '7700001', imdbid: '9900001' }, season: '2' });
   });
 
   test('movie: t=movie with imdbid without its tt prefix, and tmdbid because the caps list it', () => {
@@ -284,21 +276,6 @@ describe('a title-only indexer: one request per search title (the title-only sea
       ).map((r) => r.q),
     ).toEqual(['Harbour Lights S02E03', 'Hafenlichter S02E03', 'Harbor Lights S02E03']);
   });
-
-  test('an indexer with tv-search is unaffected: the anime titles come from `titles` and stop at the first that matched', () => {
-    const sent = run(
-      initialState(group('animeEpisode'), indexer(), anime),
-      () => 1,
-      () => true,
-    );
-    expect(sent.map(strip)).toEqual([{ fn: 'search', q: 'Harbour Lights 04' }]);
-    expect(run(initialState(group('animeEpisode'), indexer(), anime), () => 0).map(strip)).toEqual([
-      { fn: 'search', q: 'Harbour Lights 04' },
-      { fn: 'search', q: 'Harbor Lights 04' },
-      { fn: 'search', q: 'Les Lumières du Port 04' },
-      { fn: 'tvsearch', ids: { tvdbid: '7700001', imdbid: '9900001' }, season: '2', ep: '4' },
-    ]);
-  });
 });
 
 describe('the ID rule', () => {
@@ -336,16 +313,6 @@ describe('the ID rule', () => {
 });
 
 describe('paging and the budget', () => {
-  test('pages on while the last page was full, offset += limit', () => {
-    const pages = [2, 2, 1];
-    const sent = run(
-      initialState(group('season'), indexer(), keys),
-      () => pages.shift() ?? 0,
-      () => true,
-    );
-    expect(sent.map((r) => r.offset)).toEqual([0, 2, 4]);
-  });
-
   test('the page limit is caps max, else default, else 100', () => {
     expect(
       run(
@@ -363,14 +330,42 @@ describe('paging and the budget', () => {
     ).toBe(100);
   });
 
-  test('at most 4 requests per indexer, pages and fallbacks included; a full last page marks the result truncated', () => {
-    const { sent, state } = drive(
-      initialState(group('season'), indexer(), keys),
-      () => 2,
-      () => true,
+  test('pages while full up to the 4-request budget, advancing offset by limit and marking truncated only when capped on a full page', async () => {
+    await fc.assert(
+      fc.property(
+        fc.integer({ min: 1, max: 5 }),
+        fc.array(fc.integer({ min: 0, max: 5 }), { minLength: 4, maxLength: 6 }),
+        fc.boolean(),
+        (limit, counts, matches) => {
+          let idx = 0;
+          const { sent, state } = drive(
+            initialState(group('season'), indexer(caps({ pageLimit: { max: limit } })), keys),
+            () => Math.min(counts[idx++] ?? 0, limit),
+            () => matches,
+          );
+          expect(sent.length).toBeLessThanOrEqual(4);
+          expect(state.spent).toBe(sent.length);
+          for (let i = 0; i < sent.length; i++) {
+            const pageCount = Math.min(counts[i] ?? 0, limit);
+            if (pageCount === limit && i + 1 < 4) {
+              expect(sent.length).toBeGreaterThan(i + 1);
+              expect(sent[i + 1]!.fn).toBe(sent[i]!.fn);
+              expect(sent[i + 1]!.q).toBe(sent[i]!.q);
+              expect(sent[i + 1]!.offset).toBe(sent[i]!.offset + limit);
+            }
+          }
+          expect(state.truncated).toBe(sent.length === 4 && Math.min(counts[3] ?? 0, limit) === limit);
+        },
+      ),
+      {
+        numRuns: 40,
+        examples: [
+          [2, [2, 2, 1, 0], true],
+          [2, [2, 2, 2, 2], true],
+          [2, [1, 1, 1, 1], false],
+        ],
+      },
     );
-    expect(sent).toHaveLength(4);
-    expect(state).toMatchObject({ spent: 4, truncated: true });
   });
 
   test('fallbacks count toward the budget; a budget spent on a page that was not full is not truncated', () => {

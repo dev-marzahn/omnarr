@@ -191,14 +191,12 @@ describe('an anime episode arrives on RSS', () => {
 
   test('an item whose title matches two Works that neither IDs nor a year tell apart is stored for neither', async () => {
     const workId = await subscribeStarLantern();
-    const other = await t.run(async (ctx) => {
+    await t.run(async (ctx) => {
       const work = (await ctx.db.get(workId))!;
       const { _id, _creationTime, ...copy } = work;
       const otherId = await ctx.db.insert('works', { ...copy, title: 'Star Lantern (remake)' });
       await ctx.db.insert('workAliases', { workId: otherId, title: 'Star Lantern', normalized: 'star lantern', compact: 'starlantern', source: 'manual' });
-      return otherId;
     });
-    void other;
     const indexerId = await seedIndexer(t, { rssHighWaterMark: '0:old' });
     serve([item('sl13', '[SubsPlease] Star Lantern - 13 (1080p) [ABCD1234].mkv', '2026-11-15T10:00:00Z')]);
     await fetchRss(indexerId);
@@ -219,7 +217,7 @@ describe('an RSS item without IDs whose title differs from an alias', () => {
     expect((await rssAttempts()).map((a) => [a.workId, a.unitIds])).toEqual([[workId, [(await unitAt(workId, 2, 3))._id]]]);
   });
 
-  test("by a part's XEM name: the number is read within the name's scene season", async () => {
+  test("by a part's XEM name and by the show's name plus a TMDB season's name: each reads the number in the scene season", async () => {
     await seedXemList(t, [7700009]);
     const animeProfile = await t.run((ctx) => ctx.db.insert('releaseProfiles', shippedProfile('anime-1080p')));
     useFetchFakes({ series: [...SERIES, jojoParts()], xem: { shows: { 7700009: { all: jojoPartsShape, names: jojoPartsNames } } } });
@@ -234,29 +232,14 @@ describe('an RSS item without IDs whose title differs from an alias', () => {
     });
     await settleSearches(t);
     const indexerId = await seedIndexer(t, { rssHighWaterMark: '0:old' });
-    serve([item('sbr', '[Erai-raws] JoJo no Kimyou na Bouken-Steel Ball Run-01 [1080p][ABCD0003].mkv', '2026-11-15T10:00:00Z')]);
+    serve([
+      item('sbr-xem', '[Erai-raws] JoJo no Kimyou na Bouken-Steel Ball Run-01 [1080p][ABCD0003].mkv', '2026-11-15T10:00:00Z'),
+      item('sbr-tmdb', "[Anku & mutagenb] JoJo's Bizarre Adventure Steel Ball Run - 03 [1080p rus].mkv", '2026-11-15T10:01:00Z'),
+    ]);
     await fetchRss(indexerId);
-    expect((await rssAttempts()).map((a) => [a.workId, a.unitIds])).toEqual([[workId, [(await unitAt(workId, 6, 1))._id]]]);
-  });
-
-  test("by the show's name and a TMDB season's name: the Work is found and the number read in the season's scene season (the part-title fix)", async () => {
-    await seedXemList(t, [7700009]);
-    const animeProfile = await t.run((ctx) => ctx.db.insert('releaseProfiles', shippedProfile('anime-1080p')));
-    useFetchFakes({ series: [...SERIES, jojoParts()], xem: { shows: { 7700009: { all: jojoPartsShape, names: jojoPartsNames } } } });
-    await fetchXem(t);
-    const { workId } = await admin.action(api.api.library.subscribe, {
-      tmdbId: '900009',
-      kind: 'series',
-      libraryId: libraries.series,
-      releaseProfileId: animeProfile,
-      seasons: [5, 6],
-      numberingScheme: 'anime',
-    });
-    await settleSearches(t);
-    const indexerId = await seedIndexer(t, { rssHighWaterMark: '0:old' });
-    serve([item('sbr', "[Anku & mutagenb] JoJo's Bizarre Adventure Steel Ball Run - 03 [1080p rus].mkv", '2026-11-15T10:00:00Z')]);
-    await fetchRss(indexerId);
-    expect((await rssAttempts()).map((a) => [a.workId, a.unitIds])).toEqual([[workId, [(await unitAt(workId, 6, 3))._id]]]);
+    expect((await rssAttempts()).map((a) => [a.workId, [...a.unitIds].sort()])).toEqual([
+      [workId, [(await unitAt(workId, 6, 1))._id, (await unitAt(workId, 6, 3))._id].sort()],
+    ]);
   });
 
   test('by one side of a dual title (`中文名 / English Title`, test-install backlog)', async () => {
@@ -281,16 +264,15 @@ describe('rss.dispatch (every 5 minutes)', () => {
   test('starts a fetch for each enabled indexer whose effective interval has passed, and none for the others', async () => {
     serve([]);
     const due = await seedIndexer(t, { rssLastFetchAt: Date.now() - 20 * 60_000 });
-    const early = await seedIndexer(t, { host: 'early.fake', rssLastFetchAt: Date.now() - 5 * 60_000 });
-    const limited = await seedIndexer(t, { host: 'limited.fake', rssLastFetchAt: Date.now() - 20 * 60_000, apiLimit: { max: 100, source: 'user' } });
-    const disabled = await seedIndexer(t, { host: 'off.fake', enabled: false });
+    await seedIndexer(t, { host: 'early.fake', rssLastFetchAt: Date.now() - 5 * 60_000 });
+    await seedIndexer(t, { host: 'limited.fake', rssLastFetchAt: Date.now() - 20 * 60_000, apiLimit: { max: 100, source: 'user' } });
+    await seedIndexer(t, { host: 'off.fake', enabled: false });
     await t.mutation(internal.pipeline.rss.dispatch, {});
     await settleSearches(t);
     const fetched = (await t.run((ctx) => ctx.db.query('indexers').collect())).filter(
       (i) => i.rssLastFetchAt !== undefined && i.rssLastFetchAt > Date.now() - 60_000,
     );
     expect(fetched.map((i) => i._id)).toEqual([due]);
-    void [early, limited, disabled];
   });
 
   test('skips the indexers of a protocol whose client row is disabled, so RSS starts no Grab for it', async () => {
@@ -358,7 +340,6 @@ describe('a Nyaa indexer', () => {
   });
 
   test('a full feed of new items is followed by the listing page 2, without q', async () => {
-    await subscribeStarLantern();
     const fake = serveNyaa(
       Array.from({ length: 80 }, (_, i) =>
         nyaaItem(4000 + i, `[Group${i}] Other Show - 01 (1080p).mkv`, new Date(Date.parse('2026-11-15T10:00:00Z') + i * 60_000).toISOString()),

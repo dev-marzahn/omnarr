@@ -38,10 +38,10 @@ describe('runs', () => {
 
   const timeline = async () => (await h.admin.query(api.api.units.timeline, { unitId: (await h.unit(workId, 1, 1))._id }))!;
 
-  test('shows both runs, newest first, with their stages, outcome and the reason the first one failed', async () => {
-    const { runs, state, workTitle } = await timeline();
+  test('shows both runs, their stages, decision records, events, blocklisted reason and open issues', async () => {
+    const first = await timeline();
+    const { runs, state, workTitle, events, issues } = first;
     expect(workTitle).toBe('Harbour Lights');
-    // The Matroska file needs a remux, so steps.finish's decide started its preparation.
     expect(state).toBe('preparing');
     expect(runs.map((run) => [run.title, run.state, run.outcome, run.failureCode])).toEqual([
       [E1_RELEASES[1]!.title, 'done', 'imported', undefined],
@@ -61,35 +61,29 @@ describe('runs', () => {
     expect(failed.download).toMatchObject({ clientStatus: { stage: 'FAILURE/HEALTH' } });
     expect(runs[0]!.search.trigger).toBe('nextBest');
     expect(failed.search.trigger).toBe('subscribe');
-  });
 
-  test("joins each run's decision records, with reasons and ranks, and never a download URL", async () => {
-    const { runs } = await timeline();
-    const first = runs[1]!.search.candidates;
-    expect(first.map((c) => [c.title, c.outcome, c.rank, c.coversUnit])).toEqual(
+    const candidates = failed.search.candidates;
+    expect(candidates.map((c) => [c.title, c.outcome, c.rank, c.coversUnit])).toEqual(
       expect.arrayContaining([
         [E1.title, 'picked', 1, true],
         [E1_RELEASES[1]!.title, 'rejected', 2, true],
       ]),
     );
-    const loser = first.find((c) => c.title === E1_RELEASES[1]!.title)!;
+    const loser = candidates.find((c) => c.title === E1_RELEASES[1]!.title)!;
     expect(loser).toMatchObject({ reason: 'lowerScore', indexerName: 'indexer.fake', quality: 'bluray-1080p' });
     expect(loser.breakdown.every((entry) => entry.kind === 'format' || entry.kind === 'preparation')).toBe(true);
-    // The next-best search saw the first release blocklisted.
-    expect(runs[0]!.search.candidates.find((c) => c.title === E1.title)).toMatchObject({ outcome: 'rejected', reason: 'blocklisted' });
+    expect(runs[0]!.search.candidates.find((c) => c.title === E1.title)).toMatchObject({
+      outcome: 'rejected',
+      reason: 'blocklisted',
+      blocklisted: { at: expect.any(Number), reason: 'missingArticles' },
+    });
     expect(JSON.stringify(runs)).not.toContain(INDEXER_KEY);
     expect(JSON.stringify(runs)).not.toContain('getnzb');
-  });
 
-  test('lists events outside runs: the searches of the Unit', async () => {
-    const { events } = await timeline();
     expect(events.filter((e) => e.stage === 'search').length).toBeGreaterThanOrEqual(2);
-  });
 
-  test('every candidate carries its parsed fields, score, breakdown and predicted preparation, read from the stored record', async () => {
-    const { runs } = await timeline();
     const stored = await h.all('candidates');
-    for (const row of runs[1]!.search.candidates) {
+    for (const row of candidates) {
       const record = stored.find((candidate) => candidate._id === row.candidateId)!;
       expect(row).toMatchObject({
         parsed: record.parsed,
@@ -100,18 +94,10 @@ describe('runs', () => {
         covers: [expect.objectContaining({ tmdbSeason: 1, tmdbEpisode: 1 })],
       });
     }
-    // The pick was automatic: no "Picked by you" on either run.
     expect(runs.map((run) => run.pickedBy)).toEqual(['auto', 'auto']);
-    expect(runs[1]!.search.candidates.find((c) => c.outcome === 'picked')!.pickedBy).toBe('auto');
-  });
+    expect(candidates.find((c) => c.outcome === 'picked')!.pickedBy).toBe('auto');
 
-  test("the failed run's blocklisted release says when and why it was blocklisted", async () => {
-    const { runs } = await timeline();
-    expect(runs[0]!.search.candidates.find((c) => c.title === E1.title)!.blocklisted).toEqual({ at: expect.any(Number), reason: 'missingArticles' });
-  });
-
-  test('a Unit with an open Issue carries it, with its fixes, for the alert on its Timeline tab', async () => {
-    expect((await timeline()).issues).toEqual([]);
+    expect(issues).toEqual([]);
     const unitId = (await h.unit(workId, 1, 1))._id;
     await h.t.run((ctx) => raiseIssue(ctx, { code: 'pipelineError', unitId, detail: 'The run stopped.' }));
     expect((await timeline()).issues).toEqual([expect.objectContaining({ failureCode: 'pipelineError', fixActions: ['dismiss'], detail: 'The run stopped.' })]);

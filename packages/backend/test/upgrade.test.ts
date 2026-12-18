@@ -5,10 +5,12 @@
 import { runToCompletion } from '@convex-dev/migrations';
 import migrationsComponent from '@convex-dev/migrations/test';
 import { createNewznabHandler, type FakeItem } from '@omnarr/e2e/fakes/newznab';
+import { parseRelease } from '@omnarr/parser';
 import { beforeEach, describe, expect, test, vi } from 'vite-plus/test';
 
 import { api, components, internal } from '../convex/_generated/api';
 import type { Doc, Id } from '../convex/_generated/dataModel';
+import type { MutationCtx } from '../convex/_generated/server';
 import { recomputeUnits } from '../convex/lib/derivedState';
 import { raiseIssue } from '../convex/lib/issues';
 import { UPGRADE_PAGE_SIZE, UPGRADE_READ_CAP, upgradeSearchPage } from '../convex/pipeline/upgrades';
@@ -62,20 +64,86 @@ const searchNow = async () => {
   await h.settle();
 };
 
+const FOLDER = 'Harbour Lights (2021) [tmdbid-900001]';
+const UNTIERED_RELEASE = parseRelease(UNTIERED.title, 'series');
+
+async function seedPrimaryFile(
+  ctx: Pick<MutationCtx, 'db'>,
+  opts: {
+    playbackProfileId: Id<'playbackProfiles'>;
+    path: string;
+    inode: string;
+    release: ReturnType<typeof parseRelease>;
+    unitIds: Id<'units'>[];
+    markReady?: boolean;
+  },
+) {
+  const fileId = await ctx.db.insert('files', {
+    path: opts.path,
+    sizeBytes: 1_000_000,
+    inode: opts.inode,
+    probe: FITTING_PROBE,
+    origin: 'download',
+    role: 'source',
+    release: opts.release,
+  });
+  for (const [part, unitId] of opts.unitIds.entries()) {
+    await ctx.db.insert('fileUnits', { fileId, unitId, ...(opts.unitIds.length > 1 ? { part: part + 1 } : {}) });
+    await ctx.db.insert('fileVersions', { unitId, fileId, kind: 'primary', playbackProfileId: opts.playbackProfileId, fits: true });
+    if (opts.markReady) await ctx.db.patch(unitId, { derivedState: 'ready', firstPlayableAt: Date.now() });
+  }
+}
+
 beforeEach(async () => {
-  // The shipped profile's tiers, plus this test's groups.
-  await h.t.run(async (ctx) => {
+  await h.indexer([UNTIERED]);
+  w = await h.worker();
+  const seeded = await h.t.run(async (ctx) => {
     const profile = (await ctx.db.get(h.libraries.releaseProfileId))!;
     const add = (formatId: string, group: string) => (entry: Doc<'releaseProfiles'>['groupTiers'][number]) =>
       entry.formatId === formatId ? { ...entry, groups: [...entry.groups, group] } : entry;
     await ctx.db.patch(profile._id, { groupTiers: profile.groupTiers.map(add('group.tier1', 'TIERONE')).map(add('group.tier2', 'TIERTWO')) });
+    const library = (await ctx.db.get(h.libraries.series))!;
+    const id = await ctx.db.insert('works', {
+      libraryId: h.libraries.series,
+      kind: 'series',
+      title: 'Harbour Lights',
+      year: 2021,
+      numberingScheme: 'standard',
+      releaseProfileId: h.libraries.releaseProfileId,
+      monitorNewUnits: true,
+      folder: FOLDER,
+    });
+    await ctx.db.insert('externalIds', { workId: id, provider: 'tmdb', value: '900001' });
+    await ctx.db.insert('workAliases', { workId: id, title: 'Harbour Lights', normalized: 'harbour lights', compact: 'harbourlights', source: 'tmdb' });
+    const now = Date.now();
+    const units: Id<'units'>[] = [];
+    for (let ep = 1; ep <= 6; ep++) {
+      units.push(
+        await ctx.db.insert('units', {
+          workId: id,
+          kind: 'episode',
+          tmdbSeason: 1,
+          tmdbEpisode: ep,
+          title: `Episode ${ep}`,
+          airDateUtc: Date.UTC(2021, 0, ep),
+          monitored: true,
+          derivedState: ep === 1 ? 'ready' : 'wanted',
+          lastSearchAt: now,
+          ...(ep === 1 ? { firstPlayableAt: now } : {}),
+        }),
+      );
+    }
+    await seedPrimaryFile(ctx, {
+      playbackProfileId: library.playbackProfileId,
+      path: `/data/library/series/${FOLDER}/Season 01/Harbour Lights S01E01 [WEBDL-1080p][AAC 2.0][h264]-GRPB.mp4`,
+      inode: '2049:1',
+      release: UNTIERED_RELEASE,
+      unitIds: [units[0]!],
+    });
+    return { id, first: (await ctx.db.get(units[0]!))! };
   });
-  await h.indexer([UNTIERED]);
-  w = await h.worker();
-  workId = await h.subscribe();
-  e1 = await h.unit(workId, 1, 1);
-  await runGrab({ probe: FITTING_PROBE, files: fitting('Harbour.Lights.S01E01.1080p.WEB-DL.AAC2.0.H.264-GRPB') });
-  expect((await unit()).derivedState).toBe('ready');
+  workId = seeded.id;
+  e1 = seeded.first;
 });
 
 /** The one indexer now also lists these releases. */
@@ -150,7 +218,7 @@ describe('what stops an upgrade', () => {
     list(TIER1_HEVC);
     await searchNow();
     expect(await candidateOf(TIER1_HEVC.title)).toMatchObject({ outcome: 'rejected', reason: 'notAnUpgrade' });
-    expect(await grabs()).toHaveLength(1);
+    expect(await grabs()).toEqual([]);
   });
 
   test('a current file that needed a video transcode is replaced by a release that does not, even a lower-scored one', async () => {
@@ -292,7 +360,10 @@ describe('the other triggers', () => {
 });
 
 test('migration 0004: a Grab from before upgrades becomes an initial one; an upgrade keeps its kind', async () => {
-  list(TIER1);
+  const e2 = await h.unit(workId, 1, 2);
+  list(release('s1e2', 'Harbour.Lights.S01E02.1080p.WEB-DL.AAC2.0.H.264-GRPB'), TIER1);
+  await h.admin.mutation(api.api.units.searchNow, { unitIds: [e2._id] });
+  await h.settle();
   await searchNow();
   const [first, upgrade] = await grabs();
   await h.t.run(async (ctx) => {
@@ -329,14 +400,18 @@ describe('an old file that holds two episodes', () => {
   beforeEach(async () => {
     e2 = await h.unit(workId, 1, 2);
     e3 = await h.unit(workId, 1, 3);
-    list(PAIR);
-    await search(e2);
-    // The episode search for E02 imports the file for E03 too.
-    await runGrab({ probe: FITTING_PROBE, files: fitting(PAIR_NAME) });
-    expect((await h.get(e2._id))!.derivedState).toBe('ready');
-    expect((await h.get(e3._id))!.derivedState).toBe('ready');
-    pairPath = (await pathsOf(e2._id))[0]!;
-    expect(await pathsOf(e3._id)).toEqual([pairPath]);
+    pairPath = `/data/library/series/${FOLDER}/Season 01/Harbour Lights S01E02-E03 [WEBDL-1080p][AAC 2.0][h264]-GRPB.mp4`;
+    await h.t.run(async (ctx) => {
+      const library = (await ctx.db.get(h.libraries.series))!;
+      await seedPrimaryFile(ctx, {
+        playbackProfileId: library.playbackProfileId,
+        path: pairPath,
+        inode: '2049:23',
+        release: parseRelease(PAIR_NAME, 'series'),
+        unitIds: [e2._id, e3._id],
+        markReady: true,
+      });
+    });
   });
 
   test("a release of one of its episodes isn't an upgrade: it is rejected with partialUpgrade, and no Grab starts", async () => {

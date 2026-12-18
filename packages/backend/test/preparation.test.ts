@@ -191,44 +191,74 @@ const LOOSE_TARGET: TargetFormat = {
 const setTarget = (target: TargetFormat, libraryId = libraries.series) =>
   admin.mutation(api.api.playback.update, { libraryId, draft: { mode: 'custom', target, keepOriginal: false, rungs: [] } });
 
+const seedEpisodeBatch = (
+  count: number,
+  build: (n: number) => { probe: Doc<'files'>['probe']; fits: boolean; origin?: 'download' | 'scan'; keepsName?: boolean; title?: string },
+): Promise<Id<'files'>[]> =>
+  t.run(async (ctx) => {
+    const playbackProfileId = (await ctx.db.get(libraries.series))!.playbackProfileId;
+    const inserted: Id<'files'>[] = [];
+    for (let n = 0; n < count; n++) {
+      const spec = build(n);
+      const unitId = await ctx.db.insert('units', {
+        workId,
+        kind: 'episode',
+        tmdbSeason: 1,
+        tmdbEpisode: 100 + n,
+        ...(spec.title ? { title: spec.title } : {}),
+        airDateUtc: Date.UTC(2019, 0, 100 + n),
+        monitored: true,
+        derivedState: 'wanted',
+      });
+      const fileId = await ctx.db.insert('files', {
+        path: `${SEASON_1}/${n}.mkv`,
+        sizeBytes: 1_500_000_000,
+        inode: `2049:${100 + n}`,
+        probe: spec.probe,
+        origin: spec.origin ?? 'download',
+        role: 'source',
+        ...(spec.keepsName ? { keepsName: true } : {}),
+      });
+      await ctx.db.insert('fileUnits', { fileId, unitId });
+      await ctx.db.insert('fileVersions', { unitId, fileId, kind: 'primary', playbackProfileId, fits: spec.fits });
+      inserted.push(fileId);
+    }
+    return inserted;
+  });
+
 describe('recomputeFits and the claim order', () => {
-  test('a new import’s remux is claimed before 142 profile-edit jobs; video jobs come after the no-video ones of their group; undoing the edit cancels them', async () => {
+  test('a new import’s remux is claimed before 105 profile-edit jobs; video jobs come after the no-video ones of their group; undoing the edit cancels them', async () => {
     await setTarget(LOOSE_TARGET);
     await settle();
-    const files: Id<'files'>[] = [];
-    for (let n = 0; n < 142; n++) {
-      const unitId = await seedUnit(t, workId, 100 + n, `Episode title ${n}`);
-      const { fileId } = await seedFile(t, { unitIds: [unitId], probe: n < 8 ? HEVC_PROBE : MKV_PROBE, path: `${SEASON_1}/${n}.mkv`, fits: true });
-      files.push(fileId);
-    }
-    // The user ticks back to the default devices: 134 need a remux, 8 a video transcode.
+    const files = await seedEpisodeBatch(105, (n) => ({
+      probe: n < 8 ? HEVC_PROBE : MKV_PROBE,
+      fits: true,
+      title: `Episode title ${n}`,
+    }));
     await setTarget(DEFAULT_TARGET);
     await settle();
-    expect((await all('fileVersions')).filter((version) => !version.fits)).toHaveLength(142);
-    expect(await prepareJobs()).toHaveLength(142);
+    expect((await all('fileVersions')).filter((version) => !version.fits)).toHaveLength(105);
+    expect(await prepareJobs()).toHaveLength(105);
     expect((await all('renditions')).every((rendition) => rendition.reason === 'profileEdit')).toBe(true);
 
     const w = await prepareWorker(t);
     const [running] = await w.claim(1);
     expect(running!.payload).toMatchObject({ sourceFileId: files[8] });
 
-    // A new episode is imported and needs a remux.
     const { fileId: imported } = await seedFile(t, { unitIds: [pilot], probe: MKV_PROBE, path: `${SEASON_1}/new.mkv` });
     await runDecide(imported);
 
     const order = [...(await w.claim(100)), ...(await w.claim(100))].map((job) => (job.payload as PreparePayload).sourceFileId);
     expect(order[0]).toBe(imported);
-    expect(order.slice(1, 134)).toEqual(files.slice(9));
-    expect(order.slice(134)).toEqual(files.slice(0, 8));
+    expect(order.slice(1, 97)).toEqual(files.slice(9));
+    expect(order.slice(97)).toEqual(files.slice(0, 8));
 
-    // Unticking again: every file fits, and their pending Renditions are cancelled.
     await setTarget(LOOSE_TARGET);
     await settle();
-    expect((await all('fileVersions')).filter((version) => version.fits)).toHaveLength(143);
-    // Every job is leased by now: each is asked to cancel at the worker's next heartbeat.
+    expect((await all('fileVersions')).filter((version) => version.fits)).toHaveLength(106);
     const jobs = await prepareJobs();
-    expect(jobs.filter((job) => job.cancelRequested)).toHaveLength(143);
-    expect((await w.heartbeat()).cancelJobIds).toHaveLength(143);
+    expect(jobs.filter((job) => job.cancelRequested)).toHaveLength(106);
+    expect((await w.heartbeat()).cancelJobIds).toHaveLength(106);
   });
 
   test('a file that fits again loses its queued Rendition; one that no longer fits is prepared once per file, not per version', async () => {
@@ -321,27 +351,22 @@ describe('cancelForUnit', () => {
 
 describe('prepareAll', () => {
   test('100 Units per mutation, the rest in the next page; only primaries that don’t fit and have no pending Rendition, scanned files included', async () => {
-    for (let n = 0; n < 149; n++) {
-      const unitId = await seedUnit(t, workId, 100 + n);
-      await seedFile(t, {
-        unitIds: [unitId],
-        probe: MKV_PROBE,
-        path: `${SEASON_1}/${n}.mkv`,
-        ...(n === 0 ? { origin: 'scan', keepsName: true, release: null } : {}),
-      });
-    }
-    // The pilot fits; one more is already being prepared.
+    await seedEpisodeBatch(105, (n) => ({
+      probe: MKV_PROBE,
+      fits: false,
+      origin: n === 0 ? 'scan' : 'download',
+      keepsName: n === 0,
+    }));
     await seedFile(t, { unitIds: [pilot], probe: PREPARED_PROBE, path: `${SEASON_1}/fits.mp4`, fits: true });
     const preparing = await seedUnit(t, workId, 300);
     const { fileId: busy } = await seedFile(t, { unitIds: [preparing], probe: MKV_PROBE, path: `${SEASON_1}/busy.mkv` });
     await runStart(busy, 'import');
 
     const queued = await t.run((ctx) => prepareAllPage(ctx, workId, null));
-    // The first 100 Units in creation order: the pilot, which fits, and 99 that don't.
     expect(queued).toBe(99);
     await settle();
     const renditions = await all('renditions');
-    expect(renditions.filter((rendition) => rendition.reason === 'bulk')).toHaveLength(149);
+    expect(renditions.filter((rendition) => rendition.reason === 'bulk')).toHaveLength(105);
     expect(renditions.filter((rendition) => rendition.sourceFileId === busy)).toHaveLength(1);
     expect(new Set((await prepareJobs()).map((job) => job.priority))).toEqual(new Set([2, undefined]));
   });

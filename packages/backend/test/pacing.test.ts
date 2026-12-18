@@ -1,4 +1,5 @@
 // The pacing slot one site indexer's requests share.
+import * as fc from 'fast-check';
 import { afterEach, beforeEach, expect, test, vi } from 'vite-plus/test';
 
 import { api, internal } from '../convex/_generated/api';
@@ -19,27 +20,35 @@ const pacingRows = () => t.run((ctx) => ctx.db.query('indexerPacing').collect())
 const slots = (reservation: { waitMs: number } | { skip: true }, intervalMs: number) =>
   'skip' in reservation ? 'skip' : Math.round(reservation.waitMs / intervalMs);
 
-test('two concurrent reservations get slots one interval apart, and a third the one after', async () => {
-  const indexerId = await seedIndexer(t, { kind: 'nyaa' });
-  const reserve = async () =>
-    slots(await t.mutation(internal.indexers.pacing.reserve, { indexerId, intervalMs: 5_000, longestWaitMs: MAX_PACING_WAIT_MS }), 5_000);
-  expect((await Promise.all([reserve(), reserve()])).sort((a, b) => String(a).localeCompare(String(b)))).toEqual([0, 1]);
-  expect(await reserve()).toBe(2);
-  // Once the slots have passed, the next request goes at once.
-  vi.advanceTimersByTime(60_000);
-  expect(await reserve()).toBe(0);
-});
-
-test('a reservation more than 5 minutes away is a skip and writes nothing', async () => {
-  const indexerId = await seedIndexer(t, { kind: 'nyaa' });
-  const reserve = async () =>
-    slots(await t.mutation(internal.indexers.pacing.reserve, { indexerId, intervalMs: 100_000, longestWaitMs: MAX_PACING_WAIT_MS }), 100_000);
-  expect([await reserve(), await reserve(), await reserve()]).toEqual([0, 1, 2]);
-  // The fourth slot is just under 300 s away (the clock moved), so it's taken; the fifth, at 400 s, isn't.
-  expect(await reserve()).toBe(3);
-  const before = await pacingRows();
-  expect(await reserve()).toBe('skip');
-  expect(await pacingRows()).toEqual(before);
+test('reservations get slots one interval apart up to longestWaitMs, skip beyond it without writing, and reset once slots pass', async () => {
+  await fc.assert(
+    fc.asyncProperty(fc.integer({ min: 5_000, max: 120_000 }), fc.integer({ min: 2, max: 6 }), async (intervalMs, count) => {
+      const indexerId = await seedIndexer(t, { kind: 'nyaa' });
+      const reserve = async () =>
+        slots(await t.mutation(internal.indexers.pacing.reserve, { indexerId, intervalMs, longestWaitMs: MAX_PACING_WAIT_MS }), intervalMs);
+      const firstTwo = (await Promise.all([reserve(), reserve()])).sort((a, b) => String(a).localeCompare(String(b)));
+      expect(firstTwo).toEqual([0, 1]);
+      for (let i = 2; i < count; i++) {
+        const before = await pacingRows();
+        const result = await reserve();
+        if (i * intervalMs > MAX_PACING_WAIT_MS) {
+          expect(result).toBe('skip');
+          expect(await pacingRows()).toEqual(before);
+        } else {
+          expect(result).toBe(i);
+        }
+      }
+      vi.advanceTimersByTime(MAX_PACING_WAIT_MS + intervalMs);
+      expect(await reserve()).toBe(0);
+    }),
+    {
+      numRuns: 10,
+      examples: [
+        [5_000, 3],
+        [100_000, 5],
+      ],
+    },
+  );
 });
 
 test('removing an indexer deletes its pacing row', async () => {

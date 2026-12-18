@@ -9,7 +9,7 @@ import type { Id } from '../convex/_generated/dataModel';
 import { workflow } from '../convex/pipeline/workflow';
 import { FITTING_PROBE, type FakeWorker } from './fakeWorker';
 import { E1, pipelineHarness, release } from './harness';
-import { worker } from './setup';
+import { seedIndexer, worker } from './setup';
 
 const h = pipelineHarness();
 let w: FakeWorker;
@@ -18,8 +18,6 @@ let w: FakeWorker;
 const HDTV = release('s2e1-hdtv', 'Harbour.Lights.S02E01.720p.HDTV.x264-GRPC');
 
 beforeEach(async () => {
-  await h.indexer([E1, HDTV]);
-  await h.subscribe([1, 2]);
   w = await h.worker();
 });
 
@@ -31,6 +29,8 @@ const ageEverything = (ms: number) =>
 
 describe('candidate TTL (hourly)', () => {
   test('deletes expired candidates, and keeps those of an attempt that led to a Grab', async () => {
+    await h.indexer([E1, HDTV]);
+    await h.subscribe([1, 2]);
     const before = await h.all('candidates');
     const picked = before.filter((row) => row.expiresAt === undefined);
     expect(picked.length).toBeGreaterThan(0);
@@ -74,7 +74,16 @@ describe('artifact TTL (hourly)', () => {
   });
 
   test("keeps a TMDB image, which is stored too but isn't an artifact", async () => {
-    const workId = (await h.all('works'))[0]!._id;
+    const workId = await h.t.run((ctx) =>
+      ctx.db.insert('works', {
+        libraryId: h.libraries.series,
+        kind: 'series',
+        title: 'Show',
+        numberingScheme: 'standard',
+        releaseProfileId: h.libraries.releaseProfileId,
+        monitorNewUnits: true,
+      }),
+    );
     const storageId = await h.t.run((ctx) => ctx.storage.store(new Blob(['<svg/>'])));
     await h.t.run((ctx) => ctx.db.insert('images', { workId, path: '/poster.jpg', size: 'w342', storageId, fetchedAt: Date.now() }));
     vi.setSystemTime(Date.now() + DEFAULT_LIMITS.artifactTtlMs + 60 * 60_000);
@@ -96,34 +105,36 @@ describe('job and run retention (daily)', () => {
     for (const job of await w.claim('maintenance')) await w.complete(job, { class: 'maintenance', action: 'removeDownload', removed: true });
   }
 
-  test('deletes the jobs and the workflow records of a Grab finished more than 30 days ago', async () => {
+  test('keeps a Grab finished less than 30 days ago, and deletes its jobs and workflow records after 30 days', async () => {
+    await h.indexer([E1, HDTV]);
+    await h.subscribe([1, 2]);
     await finishRun();
     const [grab] = await h.all('grabs');
     const status = () => h.t.run((ctx) => workflow.status(ctx, grab!.workflowId!));
     expect((await status()).type).toBe('completed');
-    await ageEverything(DEFAULT_LIMITS.jobRetentionMs + 60_000);
+
+    await ageEverything(DEFAULT_LIMITS.jobRetentionMs - 86_400_000);
+    await h.t.mutation(internal.pipeline.retention.cleanUpRuns, {});
+    expect((await h.all('jobs')).length).toBeGreaterThan(0);
+
+    await ageEverything(86_400_000 + 60_000);
     await h.t.mutation(internal.pipeline.retention.cleanUpRuns, {});
     await h.settle();
 
     expect(await h.all('jobs')).toEqual([]);
     await expect(status()).rejects.toThrow();
-    // The Grab itself, its events and its decision records stay: the timeline reads them.
     expect(await h.all('grabs')).toHaveLength(1);
-  });
-
-  test('keeps a Grab finished less than 30 days ago', async () => {
-    await finishRun();
-    await ageEverything(DEFAULT_LIMITS.jobRetentionMs - 86_400_000);
-    await h.t.mutation(internal.pipeline.retention.cleanUpRuns, {});
-    expect((await h.all('jobs')).length).toBeGreaterThan(0);
   });
 });
 
 describe('relay job retention (daily)', () => {
+  let indexerId: Id<'indexers'>;
+  beforeEach(async () => {
+    indexerId = await seedIndexer(h.t, { kind: 'nyaa' });
+  });
   const relayJobs = async () => (await h.all('jobs')).filter((job) => job.class === 'indexer');
 
   test('deletes the indexer jobs an action left behind, cancels a leased one, and keeps those under an hour old', async () => {
-    const indexerId = (await h.all('indexers'))[0]!._id;
     const enqueue = () => h.t.mutation(internal.indexers.relay.enqueue, { payload: { class: 'indexer', action: 'rss', indexerId } });
     // The action died after the worker answered, while the worker ran it, and before any worker claimed it.
     const answered = await enqueue();
@@ -149,7 +160,6 @@ describe('relay job retention (daily)', () => {
   });
 
   test("removes failed, cancelled (the relay timeout's leftover) and waiting ones, and keeps another class's jobs past the cutoff", async () => {
-    const indexerId = (await h.all('indexers'))[0]!._id;
     const relayJob = async (status: 'failed' | 'cancelled' | 'waiting') => {
       const jobId = await h.t.mutation(internal.indexers.relay.enqueue, { payload: { class: 'indexer', action: 'rss', indexerId } });
       await h.t.run((ctx) => ctx.db.patch(jobId, { status }));
@@ -172,7 +182,6 @@ describe('relay job retention (daily)', () => {
   });
 
   test('runs as the daily retention chain’s last step', async () => {
-    const indexerId = (await h.all('indexers'))[0]!._id;
     await h.t.mutation(internal.indexers.relay.enqueue, { payload: { class: 'indexer', action: 'rss', indexerId } });
     vi.setSystemTime(Date.now() + DEFAULT_LIMITS.relayJobAbandonedMs + 60_000);
     await h.t.mutation(internal.pipeline.retention.cleanUpRuns, {});
