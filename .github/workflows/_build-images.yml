@@ -1,0 +1,67 @@
+name: Build images
+
+on:
+  workflow_call:
+    inputs:
+      version:
+        required: true
+        type: string
+      ref:
+        required: false
+        type: string
+        default: ''
+      registry:
+        required: false
+        type: string
+        default: ghcr.io/dev-marzahn
+    outputs:
+      omnarr-backend:
+        value: ${{ jobs.build.outputs.omnarr-backend }}
+      omnarr-worker:
+        value: ${{ jobs.build.outputs.omnarr-worker }}
+      omnarr-web:
+        value: ${{ jobs.build.outputs.omnarr-web }}
+
+permissions:
+  contents: read
+  packages: write
+
+jobs:
+  build:
+    name: Build ${{ matrix.image }}
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        include:
+          - image: omnarr-backend
+            dockerfile: packages/backend/Dockerfile
+          - image: omnarr-worker
+            dockerfile: apps/worker/Dockerfile
+          - image: omnarr-web
+            dockerfile: apps/web/Dockerfile
+    outputs:
+      omnarr-backend: ${{ steps.digest.outputs.omnarr-backend }}
+      omnarr-worker: ${{ steps.digest.outputs.omnarr-worker }}
+      omnarr-web: ${{ steps.digest.outputs.omnarr-web }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ inputs.ref }}
+      - uses: docker/setup-qemu-action@c7c53464625b32c7a7e944ae62b3e17d2b600130
+      - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f
+      - uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - id: build
+        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8
+        with:
+          context: .
+          file: ${{ matrix.dockerfile }}
+          platforms: linux/amd64,linux/arm64
+          build-args: OMNARR_VERSION=${{ inputs.version }}
+          secrets: tmdb_token=${{ secrets.TMDB_TOKEN }}
+          outputs: type=image,name=${{ inputs.registry }}/${{ matrix.image }},push-by-digest=true,name-canonical=true,push=true
+      - id: digest
+        run: echo "${{ matrix.image }}=${{ steps.build.outputs.digest }}" >> "$GITHUB_OUTPUT"

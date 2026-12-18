@@ -1,12 +1,6 @@
 # The worker image. Build from the repository root:
 #
 #   docker build -f apps/worker/Dockerfile -t omnarr-worker .
-#
-# CI's worker-image job also builds the `test` stage and runs
-# apps/worker's tests in it, against the image's own ffmpeg and unar:
-#
-#   docker build -f apps/worker/Dockerfile --target test -t omnarr-worker-test .
-#   docker run --rm omnarr-worker-test
 
 FROM oven/bun:1.4.4 AS build
 WORKDIR /src

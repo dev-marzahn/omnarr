@@ -10,6 +10,7 @@ on:
 permissions:
   contents: write
   packages: write
+  actions: read
 
 concurrency:
   group: release
@@ -20,13 +21,19 @@ env:
   VERSION: ${{ inputs.version }}
 
 jobs:
-  # Before any image is built: the release can push what it pins.
   preflight:
-    name: On main, with the deploy key
+    name: On main, with the deploy key and a green nightly
     runs-on: ubuntu-latest
-    # The environment holds the key and admits only main.
     environment: release
+    outputs:
+      sha: ${{ steps.nightly.outputs.sha }}
     steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+        with:
+          node-version: 24
       - env:
           HAS_DEPLOY_KEY: ${{ secrets.RELEASE_DEPLOY_KEY != '' }}
           HAS_ANDROID_KEYSTORE: ${{ secrets.ANDROID_KEYSTORE_BASE64 != '' }}
@@ -36,45 +43,35 @@ jobs:
           if [ "$HAS_DEPLOY_KEY" != true ]; then echo "The release environment's secret RELEASE_DEPLOY_KEY is missing (CONTRIBUTING.md, Releases)."; exit 1; fi
           if [ "$HAS_ANDROID_KEYSTORE" != true ]; then echo "The release environment's secret ANDROID_KEYSTORE_BASE64 is missing (CONTRIBUTING.md, Releases)."; exit 1; fi
           if [ "$HAS_ANDROID_KEYSTORE_PASSWORD" != true ]; then echo "The release environment's secret ANDROID_KEYSTORE_PASSWORD is missing (CONTRIBUTING.md, Releases)."; exit 1; fi
+      - name: Resolve and verify green nightly commit
+        id: nightly
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          if ! git fetch --force origin refs/tags/nightly:refs/tags/nightly; then
+            echo "No nightly tag found on origin: refusing release."
+            exit 1
+          fi
+          sha=$(git rev-parse --verify "nightly^{commit}")
+          node scripts/ci-nightly.ts verify-nightly --repo "$GITHUB_REPOSITORY" --sha "$sha"
+          case "$VERSION" in
+            *-*) ;;
+            *)
+              if git fetch origin release 2>/dev/null && ! git merge-base --is-ancestor origin/release "$sha"; then
+                echo "Refusing release: origin/release ($(git rev-parse --short origin/release)) is not an ancestor of nightly ($sha). Run a new nightly on a newer commit before cutting another release."
+                exit 1
+              fi
+              ;;
+          esac
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
 
   build:
-    name: Build ${{ matrix.image }}
     needs: preflight
-    runs-on: ubuntu-latest
-    strategy:
-      matrix:
-        include:
-          - image: omnarr-backend
-            dockerfile: packages/backend/Dockerfile
-          - image: omnarr-worker
-            dockerfile: apps/worker/Dockerfile
-          - image: omnarr-web
-            dockerfile: apps/web/Dockerfile
-    outputs:
-      omnarr-backend: ${{ steps.digest.outputs.omnarr-backend }}
-      omnarr-worker: ${{ steps.digest.outputs.omnarr-worker }}
-      omnarr-web: ${{ steps.digest.outputs.omnarr-web }}
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: docker/setup-qemu-action@c7c53464625b32c7a7e944ae62b3e17d2b600130 # v3.7.0
-      - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3.12.0
-      - uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3.7.0
-        with:
-          registry: ghcr.io
-          username: ${{ github.actor }}
-          password: ${{ secrets.GITHUB_TOKEN }}
-      # By digest only: no tag points at the images until step 3.
-      - id: build
-        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6.19.2
-        with:
-          context: .
-          file: ${{ matrix.dockerfile }}
-          platforms: linux/amd64,linux/arm64
-          build-args: OMNARR_VERSION=${{ env.VERSION }}
-          secrets: tmdb_token=${{ secrets.TMDB_TOKEN }}
-          outputs: type=image,name=${{ env.REGISTRY }}/${{ matrix.image }},push-by-digest=true,name-canonical=true,push=true
-      - id: digest
-        run: echo "${{ matrix.image }}=${{ steps.build.outputs.digest }}" >> "$GITHUB_OUTPUT"
+    uses: ./.github/workflows/_build-images.yml
+    with:
+      version: ${{ inputs.version }}
+      ref: ${{ needs.preflight.outputs.sha }}
+    secrets: inherit
 
   build-android:
     name: Build Android TV APK
@@ -83,71 +80,18 @@ jobs:
     environment: release
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880
         with:
-          distribution: temurin
-          java-version: 21
-      - uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c
+          ref: ${{ needs.preflight.outputs.sha }}
+      - uses: ./.github/actions/build-android-apk
         with:
-          gradle-version: 8.13
-      - name: Build and sign APK
-        working-directory: apps/android
-        env:
-          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
-          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
-        run: |
-          keystore="$RUNNER_TEMP/omnarr-tv.jks"
-          printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 --decode > "$keystore"
-          trap 'rm -f "$keystore"' EXIT
-          ANDROID_KEYSTORE_PATH="$keystore" gradle testReleaseUnitTest assembleRelease -PomnarrVersion="$VERSION"
-          cp app/build/outputs/apk/release/app-release.apk "$RUNNER_TEMP/omnarr-tv-$VERSION.apk"
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
-        with:
-          name: omnarr-tv-apk
-          path: ${{ runner.temp }}/omnarr-tv-${{ env.VERSION }}.apk
-          retention-days: 1
-
-  # Step 2: the previous release's compose files and images, then these digests.
-  test:
-    name: Upgrade test
-    needs: build
-    runs-on: ubuntu-latest
-    timeout-minutes: 90
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
-        with:
-          node-version: 24
-      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
-        with:
-          bun-version: 1.4.4
-      - run: bun install --frozen-lockfile
-      - uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3.7.0
-        with:
-          registry: ghcr.io
-          username: ${{ github.actor }}
-          password: ${{ secrets.GITHUB_TOKEN }}
-      - name: The newest release before this one
-        id: from
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          from=$(gh release list --exclude-drafts --limit 100 --json tagName --jq '.[].tagName' | grep -Fvx "v$VERSION" | head -n 1 | sed 's/^v//')
-          echo "version=$from" >> "$GITHUB_OUTPUT"
-          if [ -z "$from" ]; then echo "No release yet: the upgrade test is skipped."; fi
-      - name: stackUpgrade
-        if: steps.from.outputs.version != ''
-        env:
-          E2E_FROM_VERSION: ${{ steps.from.outputs.version }}
-          E2E_TO_VERSION: ${{ env.VERSION }}
-          E2E_TO_BACKEND_IMAGE: ${{ env.REGISTRY }}/omnarr-backend@${{ needs.build.outputs.omnarr-backend }}
-          E2E_TO_WORKER_IMAGE: ${{ env.REGISTRY }}/omnarr-worker@${{ needs.build.outputs.omnarr-worker }}
-          E2E_TO_WEB_IMAGE: ${{ env.REGISTRY }}/omnarr-web@${{ needs.build.outputs.omnarr-web }}
-        run: node e2e/run.ts stackUpgrade
+          version: ${{ env.VERSION }}
+          artifact-suffix: ${{ env.VERSION }}
+          keystore-base64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          keystore-password: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
 
   release:
     name: Pin and release
-    needs: [build, build-android, test]
+    needs: [preflight, build, build-android]
     runs-on: ubuntu-latest
     environment: release
     steps:
@@ -155,24 +99,24 @@ jobs:
         with:
           name: omnarr-tv-apk
           path: ${{ runner.temp }}
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
-          # The commit the images were built from, not main's newest: the release
-          # pins what it built and tested.
-          ref: ${{ github.sha }}
-          # The previous release's tag, for the notes' changed pins.
+          ref: ${{ needs.preflight.outputs.sha }}
           fetch-depth: 0
-          # Pushes go out with the deploy key (see the top).
           ssh-key: ${{ secrets.RELEASE_DEPLOY_KEY }}
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
-        with:
-          node-version: 24
-      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
-        with:
-          bun-version: 1.4.4
-      - run: bun install --frozen-lockfile
-      - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3.12.0
-      - uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3.7.0
+      - uses: ./.github/actions/setup-workspace
+      - name: Pin compose.yml and compose.vpn.merged.yml
+        env:
+          BACKEND: ${{ needs.build.outputs.omnarr-backend }}
+          WORKER: ${{ needs.build.outputs.omnarr-worker }}
+          WEB: ${{ needs.build.outputs.omnarr-web }}
+        run: |
+          printf '{"omnarr-backend":"%s","omnarr-worker":"%s","omnarr-web":"%s"}\n' "$BACKEND" "$WORKER" "$WEB" > "$RUNNER_TEMP/digests.json"
+          node scripts/pin-images.ts --version "$VERSION" --digests "$RUNNER_TEMP/digests.json"
+          node scripts/merge-vpn-compose.ts
+          node scripts/check-ports.ts
+      - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f
+      - uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
@@ -186,17 +130,9 @@ jobs:
           docker buildx imagetools create -t "$REGISTRY/omnarr-backend:$VERSION" "$REGISTRY/omnarr-backend@$BACKEND"
           docker buildx imagetools create -t "$REGISTRY/omnarr-worker:$VERSION" "$REGISTRY/omnarr-worker@$WORKER"
           docker buildx imagetools create -t "$REGISTRY/omnarr-web:$VERSION" "$REGISTRY/omnarr-web@$WEB"
-          printf '{"omnarr-backend":"%s","omnarr-worker":"%s","omnarr-web":"%s"}\n' "$BACKEND" "$WORKER" "$WEB" > "$RUNNER_TEMP/digests.json"
-      - name: Pin compose.yml and compose.vpn.merged.yml
-        run: |
-          node scripts/pin-images.ts --version "$VERSION" --digests "$RUNNER_TEMP/digests.json"
-          node scripts/merge-vpn-compose.ts
-          node scripts/check-ports.ts
-      # One atomic push: main, release and the tag move together or not at all.
-      # It fails if main moved since the release started (a merge meanwhile);
-      # start a new run then. A re-run whose tag is already on origin
-      # releases that tag's commit instead of making a second one.
       - name: Commit and tag
+        env:
+          NIGHTLY_SHA: ${{ needs.preflight.outputs.sha }}
         run: |
           if git ls-remote --exit-code --tags origin "refs/tags/v$VERSION" > /dev/null; then
             echo "v$VERSION is already on origin: releasing its commit."
@@ -209,13 +145,28 @@ jobs:
           git switch --detach
           git commit -am "Release $VERSION"
           git tag "v$VERSION"
-          # A pre-release leaves `release` at the newest release.
-          refs=(HEAD:refs/heads/main "refs/tags/v$VERSION")
-          case "$VERSION" in *-*) ;; *) refs+=(HEAD:refs/heads/release) ;; esac
+          release_sha=$(git rev-parse HEAD)
+          git fetch origin main
+          main_sha=$(git rev-parse origin/main)
+          if [ "$main_sha" = "$NIGHTLY_SHA" ]; then
+            refs=("$release_sha:refs/heads/main" "refs/tags/v$VERSION")
+          else
+            git switch --detach origin/main
+            git merge --no-commit -s ours "v$VERSION"
+            node scripts/pin-images.ts --version "$VERSION" --digests "$RUNNER_TEMP/digests.json"
+            node scripts/merge-vpn-compose.ts
+            node scripts/check-ports.ts
+            git add compose.yml compose.vpn.merged.yml
+            git commit -m "Pin release $VERSION"
+            main_pin_sha=$(git rev-parse HEAD)
+            refs=("$main_pin_sha:refs/heads/main" "refs/tags/v$VERSION")
+          fi
+          case "$VERSION" in *-*) ;; *) refs+=("$release_sha:refs/heads/release") ;; esac
           if ! git push --atomic origin "${refs[@]}"; then
             echo "The push was refused: main moved since this release started, or the deploy key can't pass the rulesets. Nothing was pushed. Start a new run of the workflow (gh workflow run release.yml); re-running this one would build on the same old commit and be refused again."
             exit 1
           fi
+          git switch --detach "v$VERSION"
       - name: Create the GitHub release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -223,10 +174,7 @@ jobs:
         run: |
           prerelease=""
           case "$VERSION" in *-*) prerelease="--prerelease" ;; esac
-          # The newest GitHub release before this one: releases before the
-          # release commit reached main have their commit off main, so git
-          # describe from HEAD wouldn't find them.
-          previous=$(gh release list --exclude-drafts --limit 100 --json tagName --jq '.[].tagName' | grep -Fvx "v$VERSION" | head -n 1 || true)
+          previous=$(node scripts/ci-nightly.ts previous-release --exclude "v$VERSION" || true)
           notes="$RUNNER_TEMP/notes.md"
           : > "$notes"
           jellyfin_image='jellyfin/jellyfin:'
@@ -236,10 +184,8 @@ jobs:
             echo "**This release removes Jellyfin. Follow \"Upgrading from a release that included Jellyfin\" in docs/install.md to remove the old container and import your household's watch state.**" >> "$notes"
             echo >> "$notes"
           fi
-          # Every pin that changed since the previous release.
           echo "Pins:" >> "$notes"
           git diff --unified=0 "${previous:-HEAD~1}" -- compose.yml compose.vpn.yml | grep '^+ *image:' | sed 's/^+ *image: */- /' | sort -u >> "$notes"
-          # The worker's ffmpeg configure line and Debian package versions, for the source offer.
           image="$REGISTRY/omnarr-worker@$WORKER"
           { echo; echo "ffmpeg in the worker image:"; echo '```'; docker run --rm --entrypoint cat "$image" /licenses/ffmpeg-configure.txt; echo '```'
             echo; echo "<details><summary>The worker image's Debian packages</summary>"; echo; echo '```'

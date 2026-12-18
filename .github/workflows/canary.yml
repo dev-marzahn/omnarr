@@ -1,0 +1,68 @@
+name: Canary
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  packages: write
+
+concurrency:
+  group: canary
+  cancel-in-progress: false
+
+env:
+  REGISTRY: ghcr.io/dev-marzahn
+  CHANNEL: canary
+
+jobs:
+  build:
+    uses: ./.github/workflows/_build-images.yml
+    with:
+      version: canary
+    secrets: inherit
+
+  build-android:
+    name: Build Android TV APK
+    runs-on: ubuntu-latest
+    environment: release
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+        with:
+          node-version: 24
+      - name: Compute channel Android version
+        id: ver
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: echo "version=$(node scripts/ci-nightly.ts channel-version)" >> "$GITHUB_OUTPUT"
+      - uses: ./.github/actions/build-android-apk
+        with:
+          version: ${{ steps.ver.outputs.version }}
+          artifact-suffix: ${{ env.CHANNEL }}
+          keystore-base64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          keystore-password: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+
+  publish:
+    name: Publish canary
+    needs: [build, build-android]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - uses: ./.github/actions/setup-workspace
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: omnarr-tv-apk
+          path: ${{ runner.temp }}
+      - uses: ./.github/actions/publish-channel
+        with:
+          channel: ${{ env.CHANNEL }}
+          registry: ${{ env.REGISTRY }}
+          backend: ${{ needs.build.outputs.omnarr-backend }}
+          worker: ${{ needs.build.outputs.omnarr-worker }}
+          web: ${{ needs.build.outputs.omnarr-web }}
+          apk-path: ${{ runner.temp }}/omnarr-tv-${{ env.CHANNEL }}.apk
+          notes: Canary build from commit ${{ github.sha }} (built before heavy nightly suites).
+          token: ${{ secrets.GITHUB_TOKEN }}
