@@ -1,3 +1,4 @@
+import * as fc from 'fast-check';
 import { describe, expect, test } from 'vite-plus/test';
 
 import { crc32, yencPart } from './yenc.ts';
@@ -24,7 +25,7 @@ describe('yencPart', () => {
     expect(lines[1]).toBe('=ypart begin=4 end=6');
     // '4', '5', '6' shifted by 42.
     expect(lines[2]).toBe('^_`');
-    expect(lines[3]).toBe(`=yend size=3 part=2 pcrc32=${crc32(file.subarray(3, 6)).toString(16).padStart(8, '0')} crc32=cbf43926`);
+    expect(lines[3]).toBe('=yend size=3 part=2 pcrc32=b1a8c371 crc32=cbf43926');
     expect(lines).toHaveLength(4);
   });
 
@@ -41,21 +42,24 @@ describe('yencPart', () => {
     expect(lines).toEqual([`=n\t. ${'A'.repeat(122)}=\``, '=`\tA=I']);
   });
 
-  test('breaks lines after 128 characters', () => {
-    const file = repeat(0x17, 300);
-    const lines = dataLines(yencPart({ file, name: 'a', part: 1, total: 1, begin: 0, end: 300 }));
-    expect(lines.map((line) => line.length)).toEqual([128, 128, 44]);
-  });
-
-  test('encodes every byte value so that a yEnc decoder gets the bytes back', () => {
-    const file = Uint8Array.from({ length: 1000 }, (_, index) => (index * 7) % 256);
-    const encoded = dataLines(yencPart({ file, name: 'a', part: 1, total: 1, begin: 0, end: 1000 })).join('');
-    const decoded: number[] = [];
-    for (let index = 0; index < encoded.length; index++) {
-      let code = encoded.charCodeAt(index);
-      if (code === 0x3d) code = encoded.charCodeAt(++index) - 64;
-      decoded.push((code - 42 + 256) % 256);
-    }
-    expect(Uint8Array.from(decoded)).toEqual(file);
+  test('encodes any byte sequence so a yEnc decoder gets the bytes back, with lines wrapped after 128 characters', () => {
+    expect(dataLines(yencPart({ file: repeat(0x17, 300), name: 'a', part: 1, total: 1, begin: 0, end: 300 })).map((line) => line.length)).toEqual([
+      128, 128, 44,
+    ]);
+    return fc.assert(
+      fc.property(fc.uint8Array({ minLength: 1, maxLength: 600 }), (file) => {
+        const lines = dataLines(yencPart({ file, name: 'a', part: 1, total: 1, begin: 0, end: file.length }));
+        for (const line of lines.slice(0, -1)) expect(line.length).toBeGreaterThanOrEqual(128);
+        for (const line of lines) expect(line.length).toBeLessThanOrEqual(129);
+        const encoded = lines.join('');
+        const decoded: number[] = [];
+        for (let index = 0; index < encoded.length; index++) {
+          let code = encoded.charCodeAt(index);
+          if (code === 0x3d) code = encoded.charCodeAt(++index) - 64;
+          decoded.push((code - 42 + 256) % 256);
+        }
+        expect(Uint8Array.from(decoded)).toEqual(file);
+      }),
+    );
   });
 });

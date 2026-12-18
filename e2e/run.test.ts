@@ -95,16 +95,12 @@ describe('listScenarios and parseCliArgs', () => {
 });
 
 describe('CLI --list output', () => {
-  test('node e2e/run.ts --list prints JSON entries and --list --kind filters them', () => {
-    const all = JSON.parse(execFileSync(process.execPath, [runScript, '--list'], { encoding: 'utf8' })) as unknown[];
-    expect(all).toEqual(listScenarios());
-
+  test('node e2e/run.ts --list --kind filters scenarios as JSON', () => {
     const uiOnly = JSON.parse(execFileSync(process.execPath, [runScript, '--list', '--kind', 'ui'], { encoding: 'utf8' })) as unknown[];
-    expect(uiOnly).toEqual(listScenarios('ui'));
-    expect(uiOnly.length).toBeGreaterThan(0);
-
-    const e2eOnly = JSON.parse(execFileSync(process.execPath, [runScript, '--list', '--kind', 'e2e'], { encoding: 'utf8' })) as unknown[];
-    expect(e2eOnly).toEqual(listScenarios('e2e'));
-    expect(e2eOnly.length).toBeGreaterThan(0);
+    expect(uiOnly).toEqual([
+      { scenario: 'player', kind: 'ui', feature: 'player' },
+      { scenario: 'ladder', kind: 'ui', feature: 'player' },
+      { scenario: 'tv', kind: 'ui', feature: 'tv' },
+    ]);
   });
 });

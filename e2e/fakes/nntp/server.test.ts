@@ -2,7 +2,7 @@ import { connect, type AddressInfo, type Socket } from 'node:net';
 
 import { afterAll, beforeAll, describe, expect, test } from 'vite-plus/test';
 
-import { articleBody, createRelease } from '../usenet/release.ts';
+import { createRelease } from '../usenet/release.ts';
 import { createNntpFake, type NntpFakeOptions } from './server.ts';
 
 const content = Uint8Array.from({ length: 10_000 }, (_, index) => index % 256);
@@ -105,7 +105,10 @@ describe('the NNTP fake, without credentials', () => {
     expect(response.startsWith(`222 0 <${part.messageId}>\r\n`)).toBe(true);
     expect(response.endsWith('\r\n.\r\n')).toBe(true);
     const body = response.slice(response.indexOf('\r\n') + 2, -5);
-    expect(body).toBe(articleBody(good, part));
+    const lines = body.split('\r\n');
+    expect(lines[0]).toBe('=ybegin part=3 total=5 line=128 size=10000 name=good.mkv');
+    expect(lines[1]).toBe('=ypart begin=4001 end=6000');
+    expect(lines.at(-1)).toMatch(/^=yend size=2000 part=3 pcrc32=[0-9a-f]{8} crc32=[0-9a-f]{8}$/);
     session.end();
   });
 

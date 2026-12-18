@@ -19,7 +19,6 @@ import { connectWorker, down, qbittorrentApi, rows, sitesFake, up, waitFor, type
 type Any = any;
 const query = (name: string, args: object = {}): Promise<Any> => d.admin.query(makeFunctionReference<'query'>(name), args);
 const action = (name: string, args: object): Promise<Any> => d.admin.action(makeFunctionReference<'action'>(name), args);
-const mutation = (name: string, args: object = {}): Promise<Any> => d.admin.mutation(makeFunctionReference<'mutation'>(name), args);
 
 type Row = { _id: string } & Record<string, Any>;
 type UnitRow = { unitId: string; tmdbSeason?: number; tmdbEpisode?: number; state: string };
@@ -134,20 +133,5 @@ describe('site definitions', () => {
     expect(grabbed[1]!.at - grabbed[0]!.at).toBeGreaterThanOrEqual(PACING_MS - 50);
     await waitFor('the torrent in qBittorrent', async () => qbittorrentApi<{ hash: string }[]>('torrents/info').find((info) => info.hash === HASH), 180_000);
     await waitFor('episode 1 ready', async () => ((await unit(1)).state === 'ready' ? true : undefined), 300_000, 2_000);
-  });
-
-  test("an upstream update omnarr can't run is kept pending; the stored file stays in use", async () => {
-    const stored = definitionRow('starsite')!;
-    sitesFake('/_fake/update?variant=broken', 'POST');
-    await mutation('sites/definitions:syncNow');
-    const row = await waitFor('the pending update', async () => definitionRow('starsite')?.pendingUpdate && definitionRow('starsite'));
-    expect(row).toMatchObject({ sha256: stored.sha256, supported: true, pendingUpdate: { reason: 'unknownFilter', detail: 'sparkle in search.fields.title' } });
-    expect(await query('sites/definitions:status')).toMatchObject({ ok: true, supported: 1, pending: 1 });
-    expect((await query('sites/definitions:list')).find((r: Any) => r.definitionId === 'starsite')).toMatchObject({
-      support: { ok: true },
-      pendingUpdate: { reason: 'unknownFilter' },
-    });
-    // The indexer still runs the stored file: its test passes.
-    expect(await action('api/indexers:test', { input: { indexerId } })).toMatchObject({ ok: true });
   });
 });

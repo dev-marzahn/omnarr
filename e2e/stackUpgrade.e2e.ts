@@ -178,7 +178,7 @@ beforeAll(async () => {
       ...(moviesProfile.rungs === undefined ? {} : { rungs: moviesProfile.rungs }),
     },
   });
-  startWorker('worker');
+  startWorker();
   if (fromHasJellyfin) {
     await waitFor(
       'the previous release setup to finish',

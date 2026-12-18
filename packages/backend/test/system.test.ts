@@ -72,12 +72,24 @@ describe('system.status', () => {
     });
   });
 
-  test('an old worker is shown as rejected, with the version expected, and the banner says mismatch', async () => {
+  test('an old worker is rejected without capabilities, shows the mismatch banner, and a matching worker clears it', async () => {
     await connect(PROTOCOL_VERSION - 1, 'old');
     await t.mutation(internal.jobs.queue.supervise, {});
     const { worker: w, banner } = await status();
     expect(banner).toBe('protocolMismatch');
     expect(w).toMatchObject({ workerId: 'old', connected: false, accepted: false, protocolVersion: PROTOCOL_VERSION - 1, expectedVersion: PROTOCOL_VERSION });
+    const rejected = await t.run((ctx) =>
+      ctx.db
+        .query('workerSessions')
+        .filter((q) => q.eq(q.field('workerId'), 'old'))
+        .first(),
+    );
+    expect(rejected).not.toHaveProperty('capabilities');
+
+    await connect();
+    const cleared = await status();
+    expect(cleared.banner).toBeUndefined();
+    expect(cleared.worker?.connected).toBe(true);
   });
 
   test('a worker gone quiet for 60 s is shown disconnected, with the offline banner', async () => {

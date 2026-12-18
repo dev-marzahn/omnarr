@@ -4,6 +4,7 @@ import { mkdirSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from 'node:
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
+import * as fc from 'fast-check';
 import { afterEach, describe, expect, test } from 'vite-plus/test';
 
 import { cachedMediaPath, projectFor, releaseSlot, slotCount, slotHolders, tryTakeSlot, type SlotProbe } from './host.ts';
@@ -20,10 +21,11 @@ afterEach(() => {
 });
 
 /** Every holder alive, unless named dead; no stack running unless named. */
-const probe = (dead: number[] = [], running: string[] = [], now = Date.now()): SlotProbe => ({
+const probe = (dead: number[] = [], running: string[] = [], now = Date.now(), wait: (ms: number) => void = () => {}): SlotProbe => ({
   alive: (pid) => !dead.includes(pid),
   running: (project) => running.includes(project),
   now: () => now,
+  wait,
 });
 const own = (dir: string, n: number, project: string, pid: number) => {
   mkdirSync(join(dir, 'slots', String(n)), { recursive: true });
@@ -65,9 +67,12 @@ describe('projectFor', () => {
     expect(projectFor('...')).toBe('omnarr-e2e');
   });
 
-  test('stays a valid compose project name', () => {
-    for (const folder of ['x'.repeat(200), '__a b__', 'ÄÖÜ-worktree']) expect(projectFor(folder)).toMatch(/^[a-z0-9][a-z0-9_-]{0,62}$/);
-  });
+  test('stays a valid compose project name for any folder', () =>
+    fc.assert(
+      fc.property(fc.string({ minLength: 0, maxLength: 200 }), (folder) => {
+        expect(projectFor(folder)).toMatch(/^[a-z0-9][a-z0-9_-]{0,62}$/);
+      }),
+    ));
 });
 
 describe('slots', () => {
@@ -84,6 +89,13 @@ describe('slots', () => {
     tryTakeSlot('a', 1, dir, probe());
     releaseSlot('a', dir);
     expect(tryTakeSlot('b', 1, dir, probe())).toBe(1);
+  });
+
+  test('an empty cache reports no holders and ignores a release', () => {
+    const dir = cache();
+    expect(slotHolders(dir)).toEqual([]);
+    expect(() => releaseSlot('a', dir)).not.toThrow();
+    expect(slotHolders(dir)).toEqual([]);
   });
 
   test('a project that holds a slot gets it again (a kept stack run once more)', () => {
@@ -123,9 +135,17 @@ describe('slots', () => {
   test("another taker's fresh lock: waits about a second, then answers no slot rather than take one", () => {
     const dir = cache();
     mkdirSync(join(dir, 'slots', '.lock'), { recursive: true });
-    const started = Date.now();
-    expect(tryTakeSlot('a', 1, dir, probe())).toBeUndefined();
-    expect(Date.now() - started).toBeGreaterThanOrEqual(900);
+    const waits: number[] = [];
+    expect(
+      tryTakeSlot(
+        'a',
+        1,
+        dir,
+        probe([], [], Date.now(), (ms) => waits.push(ms)),
+      ),
+    ).toBeUndefined();
+    expect(waits).toHaveLength(20);
+    expect(waits.reduce((sum, ms) => sum + ms, 0)).toBe(1_000);
   });
 
   test('E2E_SLOTS: 2 by default, a whole number of 1 or more', () => {

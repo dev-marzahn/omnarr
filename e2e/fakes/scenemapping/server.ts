@@ -26,6 +26,8 @@ export const SCENE_MAPPINGS = [
   { mappingId: 's-e2e000000000000000000006', tvdbId: 7700001, title: 'Harbour', searchTitle: 'Harbour', season: -1, filterRegex: '(?i)^Harbour\\.S01E' },
 ];
 
+export type SceneMapping = (typeof SCENE_MAPPINGS)[number];
+
 export type SceneMappingRequest = { at: number; path: string; userAgent?: string };
 
 export function createSceneMappingFake(): { server: Server; requests: SceneMappingRequest[] } {

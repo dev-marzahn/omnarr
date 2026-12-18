@@ -134,7 +134,6 @@ const layout = dataLayout(process.env.DATA_DIR ?? '/data');
 const backend = convexBackend({
   url: required('CONVEX_URL'),
   workerToken: workerToken(),
-  // Only for the version-mismatch checks: pretend to be another release.
   protocolVersion: process.env.WORKER_PROTOCOL_VERSION ? Number(process.env.WORKER_PROTOCOL_VERSION) : undefined,
   log,
 });

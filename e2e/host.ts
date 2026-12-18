@@ -35,7 +35,7 @@ export const CACHE = process.env.E2E_CACHE || join(homedir(), '.cache/omnarr-e2e
 export type SlotOwner = { project: string; pid: number; at: number };
 
 /** Whether the holder still holds its slot: its run is alive, or its stack still has containers (`E2E_KEEP`). */
-export type SlotProbe = { alive: (pid: number) => boolean; running: (project: string) => boolean; now: () => number };
+export type SlotProbe = { alive: (pid: number) => boolean; running: (project: string) => boolean; now: () => number; wait: (ms: number) => void };
 
 /** A slot dir without an owner file yet is being taken; after this long it was left behind half made. */
 const UNOWNED_MS = 60_000;
@@ -58,6 +58,9 @@ const realProbe: SlotProbe = {
     }
   },
   now: Date.now,
+  wait: (ms) => {
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+  },
 };
 
 const slotsDir = (cache: string) => join(cache, 'slots');
@@ -89,7 +92,7 @@ export function tryTakeSlot(project: string, count: number, cache = CACHE, probe
       // A taker that died mid-take left it.
       if (probe.now() - (statSync(lock, { throwIfNoEntry: false })?.mtimeMs ?? probe.now()) > 30_000) rmSync(lock, { recursive: true, force: true });
       else if (tries >= 20) return undefined;
-      else Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 50);
+      else probe.wait(50);
     }
   }
   try {

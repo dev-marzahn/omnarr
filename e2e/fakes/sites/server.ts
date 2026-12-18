@@ -10,7 +10,6 @@
 // and the control routes the scenario calls from inside the container:
 //
 //   GET  /_fake/requests            the request log, control routes left out
-//   POST /_fake/update?variant=…    `broken` serves Star Site's failing update, `good` the first
 //
 //   SITES_FAKE_PORT=4160 SITES_ORIGIN=http://sites:4160 node e2e/fakes/sites/server.ts
 import { createServer, type Server } from 'node:http';
@@ -50,7 +49,6 @@ function listing(torrents: TorrentEntry[]): string {
 export function createSitesFake(options: { origin: string }): { server: Server; requests: SitesRequest[] } {
   const requests: SitesRequest[] = [];
   const torrents = starTorrents();
-  let broken = false;
   const send = (res: import('node:http').ServerResponse, status: number, type: string, body: string | Uint8Array) => {
     res.writeHead(status, { 'content-type': type });
     res.end(body);
@@ -58,12 +56,6 @@ export function createSitesFake(options: { origin: string }): { server: Server; 
   const server = createServer((req, res) => {
     const url = new URL(req.url ?? '/', options.origin);
     if (url.pathname === '/_fake/requests') return send(res, 200, 'application/json', JSON.stringify(requests));
-    if (url.pathname === '/_fake/update' && req.method === 'POST') {
-      const variant = url.searchParams.get('variant');
-      if (variant !== 'broken' && variant !== 'good') return send(res, 400, 'text/plain', 'variant must be broken or good');
-      broken = variant === 'broken';
-      return void res.writeHead(204).end();
-    }
     requests.push({
       at: Date.now(),
       method: req.method ?? 'GET',
@@ -71,7 +63,7 @@ export function createSitesFake(options: { origin: string }): { server: Server; 
       query: url.searchParams.toString(),
       userAgent: req.headers['user-agent'] ?? '',
     });
-    if (url.pathname === '/12/package.zip') return send(res, 200, 'application/zip', zipStored(packageFiles(options.origin, broken)));
+    if (url.pathname === '/12/package.zip') return send(res, 200, 'application/zip', zipStored(packageFiles(options.origin)));
     if (url.pathname === '/star/latest') return send(res, 200, 'text/html; charset=utf-8', listing(torrents));
     if (url.pathname === '/star/search') {
       const q = url.searchParams.get('q') ?? '';

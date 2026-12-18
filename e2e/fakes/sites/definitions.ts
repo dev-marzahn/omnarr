@@ -4,11 +4,10 @@
 //
 //   starsite     a public anime tracker (the fake site in server.ts): HTML rows
 //                without magnets, so a grab goes through the download block;
-//   starsite, broken  the same file with a filter omnarr doesn't know;
 //   privy        a private site: listed, unsupported (privateInP2);
 //   nyaasi       listed, unsupported (builtIn): Nyaa is added from the Site list.
 
-export const STAR_SITE = (origin: string, filter = 'trim') => `---
+export const STAR_SITE = (origin: string) => `---
 id: starsite
 name: Star Site
 description: "The e2e's made-up public anime tracker"
@@ -52,7 +51,7 @@ search:
     title:
       selector: td.name a
       filters:
-        - name: ${filter}
+        - name: trim
     details:
       selector: td.name a
       attribute: href
@@ -128,9 +127,8 @@ search:
       selector: a
 `;
 
-/** The package's files: `broken` swaps in Star Site's failing update. */
-export const packageFiles = (origin: string, broken: boolean): Record<string, string> => ({
-  'starsite.yml': STAR_SITE(origin, broken ? 'sparkle' : 'trim'),
+export const packageFiles = (origin: string): Record<string, string> => ({
+  'starsite.yml': STAR_SITE(origin),
   'privy.yml': PRIVY,
   'nyaasi.yml': NYAA_LIKE,
 });

@@ -85,7 +85,7 @@ export async function signedInAdmin(browser: Browser, d: Deployment, viewport?: 
 
 export const unitPage = ({ workId, unitId }: Published) => `/watch/${workId}/${unitId}`;
 
-export const streamOrigin = () => `http://127.0.0.1:${ports.stream}`;
+const streamOrigin = () => `http://127.0.0.1:${ports.stream}`;
 
 const fileUrlPrefix = () => `${streamOrigin()}/v1/file/`;
 
@@ -93,7 +93,7 @@ export const isFileResponse = (response: Response) => response.url().startsWith(
 
 export const fileTokenOf = (fileUrl: string) => fileUrl.slice(fileUrlPrefix().length).split('?')[0]!;
 
-export function tokenParts(token: string): { payload: string; signature: string } {
+function tokenParts(token: string): { payload: string; signature: string } {
   const [payload, signature, ...rest] = token.split('.');
   if (!payload || !signature || rest.length > 0) throw new Error(`Not a signed stream token: ${token}`);
   return { payload, signature };

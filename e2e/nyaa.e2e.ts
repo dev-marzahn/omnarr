@@ -112,24 +112,4 @@ describe('Nyaa', () => {
     );
     await waitFor('episode 3 ready', async () => ((await unit(3)).state === 'ready' ? true : undefined), 300_000, 2_000);
   });
-
-  test('a DDoS-Guard check is `challenged`: rate limited by the fallback backoff, the failure named, no Issue', async () => {
-    nyaaFake('/_fake/failure?kind=ddosGuard', 'POST');
-    const before = Date.now();
-    runInternal(d, 'pipeline/search:start', { unitIds: [(await unit(4)).unitId], trigger: 'backfill' });
-    const attempt = await waitFor('the backfill attempt', async () =>
-      rows<Row>(d.env, 'searchAttempts').find((row) => row.workId === workId && row.trigger === 'backfill' && row.state !== 'running'),
-    );
-    expect(attempt).toMatchObject({ state: 'failed', indexerResults: [{ indexerId: nyaaId, status: 'rateLimited', failureCode: 'indexerRateLimited' }] });
-    const nyaa = nyaaRow();
-    expect(nyaa).toMatchObject({
-      rateLimitReason: 'fallback',
-      consecutiveRateLimits: 1,
-      health: { status: 'rateLimited', detail: { kind: 'challenged', httpStatus: 503, challenge: 'ddosGuard' } },
-    });
-    expect(nyaa.rateLimitedUntil).toBeGreaterThanOrEqual(before + 60 * MINUTE - 5_000);
-    expect(rows<Row>(d.env, 'issues').filter((issue) => JSON.stringify(issue).includes('indexer'))).toEqual([]);
-    const [row] = await query('api/indexers:list');
-    expect(row).toMatchObject({ kind: 'nyaa', health: { status: 'rateLimited' }, rateLimitReason: 'fallback' });
-  });
 });

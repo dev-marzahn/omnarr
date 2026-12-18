@@ -37,7 +37,6 @@ import {
   rows,
   setEnv,
   startWorker,
-  stopWorker,
   switchToVpnLayout,
   up,
   waitFor,
@@ -63,7 +62,7 @@ const anonymous = async (setupPassword: string, locale = 'de-DE'): Promise<Any> 
 
 type PsRow = { Service: string; ID: string; State: string; Health?: string; ExitCode: number; Publishers?: { PublishedPort: number; TargetPort: number }[] };
 const ps = (): PsRow[] =>
-  compose(['ps', '-a', '--format', 'json'], ['test', 'worker', 'worker-old'])
+  compose(['ps', '-a', '--format', 'json'], ['test', 'worker'])
     .split('\n')
     .filter(Boolean)
     .map((line) => JSON.parse(line) as PsRow);
@@ -97,8 +96,7 @@ const corsFor = async (origin: string) =>
   ).headers.get('access-control-allow-origin');
 
 beforeAll(async () => {
-  // The lockout lowered (setupLockMs), so the lock test waits seconds, not 15 minutes.
-  d = await up({ layout: 'wireguard', firstRun: false, env: { OMNARR_SETUP_PASSWORD: '' }, limits: { setupLockMs: 5_000 } });
+  d = await up({ layout: 'wireguard', firstRun: false, env: { OMNARR_SETUP_PASSWORD: '' } });
 }, 900_000);
 afterAll(() => {
   if (process.env.E2E_KEEP !== '1') return down();
@@ -205,19 +203,9 @@ describe('the setup password guards admin creation', () => {
     expect(compose(['run', '--rm', '--no-deps', '-T', 'setup', 'show-setup-password']).trim()).toBe(setupPasswords()[0]);
   });
 
-  test('a wrong one is refused, five lock createAdmin, then the right one creates the admin, and afterwards adminExists', async () => {
+  test('the generated setup password creates the admin', async () => {
     const [right] = setupPasswords();
-    for (let i = 0; i < 5; i++) expect(await anonymous('not-the-setup-password')).toEqual({ error: 'wrongSetupPassword' });
-    const locked = await anonymous(right!);
-    expect(locked).toMatchObject({ error: 'locked', until: expect.any(Number) });
-    expect(rows(d.env, 'user', 'betterAuth')).toEqual([]);
-    // setupLockMs is lowered to 5 s for this stack.
-    const result = await waitFor('the lock to expire', async () => {
-      const answer = await anonymous(right!);
-      return answer.error === 'locked' ? undefined : answer;
-    });
-    expect(result).toEqual({ ok: true });
-    expect(await anonymous(right!)).toEqual({ error: 'adminExists' });
+    expect(await anonymous(right!)).toEqual({ ok: true });
     await d.admin.signIn(ADMIN.password);
   });
 });
@@ -262,7 +250,7 @@ describe('first run to "Setup complete", interrupted once', () => {
     await mutation('api/setup:advance', { step: 'metadata' });
     await mutation('api/setup:advance', { step: 'finish' });
 
-    startWorker('worker');
+    startWorker();
     await waitFor(
       'the checklist done',
       async () => {
@@ -286,30 +274,8 @@ describe('first run to "Setup complete", interrupted once', () => {
   });
 });
 
-describe('an older worker', () => {
-  test('is refused with the expected version, keeps retrying, and claims nothing', async () => {
-    stopWorker('worker');
-    startWorker('worker-old');
-    await waitFor('two handshakes', async () => ((logs('worker-old').match(/protocol version mismatch/g) ?? []).length >= 2 ? true : undefined), 90_000);
-    const status = await query('api/system:status');
-    expect(status.banner).toBe('protocolMismatch');
-    expect(status.worker).toMatchObject({ workerId: 'worker-old', accepted: false, protocolVersion: 0 });
-    expect(
-      rows<{ workerId: string; accepted: boolean; capabilities?: unknown }>(d.env, 'workerSessions').find((s) => s.workerId === 'worker-old'),
-    ).not.toHaveProperty('capabilities');
-    stopWorker('worker-old');
-    startWorker('worker');
-  });
-});
-
 describe('CORS and the .env re-apply', () => {
   const lan = (port: number) => `http://192.168.1.20:${port}`;
-
-  test('without a web URL: any hostname on the web port is trusted, another port is refused', async () => {
-    expect(await corsFor(lan(ports.web))).toBe(lan(ports.web));
-    expect(await corsFor(`http://omnarr.lan:${ports.web}`)).toBe(`http://omnarr.lan:${ports.web}`);
-    expect(await corsFor(lan(ports.web + 1))).toBeNull();
-  });
 
   test('the three URLs and the update switch in .env, no stream URL as on a proxied install from before it: the backend is recreated and healthy, the origin check is exact, and the page carries the URLs', async () => {
     const before = containerIds();

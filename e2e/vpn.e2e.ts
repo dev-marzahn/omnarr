@@ -129,7 +129,7 @@ const vpnUp = (when: string, { exitIp, timeoutMs = 300_000 }: { exitIp?: string;
 
 beforeAll(async () => {
   d = await up(VPN_STACK);
-  startWorker('worker');
+  startWorker();
 }, 900_000);
 afterAll(() => {
   if (process.env.E2E_KEEP !== '1') return down();
@@ -354,7 +354,7 @@ describe('an install upgraded from 100.0.2, whose worker wrote vpn/ and whose co
     await down();
     useRelease(await publishedRelease('100.0.2'));
     d = await up(VPN_STACK);
-    startWorker('worker');
+    startWorker();
     conf = await wireguardPeerConf();
   }, 900_000);
 

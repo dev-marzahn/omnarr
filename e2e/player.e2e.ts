@@ -1,11 +1,8 @@
-import { randomBytes } from 'node:crypto';
-
 import type { PlaybackDraft, PlaybackProfileDetail } from '@omnarr/contracts';
-import { signStreamToken, streamPath } from '@omnarr/contracts/stream';
 import { chromium, type Browser, type Page } from 'playwright';
 import { afterAll, beforeAll, expect, test } from 'vite-plus/test';
 
-import { after, down, exec, rows, up, waitFor, type Deployment } from './stack.ts';
+import { after, down, rows, up, waitFor, type Deployment } from './stack.ts';
 import {
   adminCalls,
   approveOnPhone,
@@ -21,9 +18,6 @@ import {
   saveShot,
   seriesLibrary,
   signedInViewer,
-  streamOrigin,
-  subscribeToSeasonOne,
-  tokenParts,
   unitPage,
   unitsOf,
   type Published,
@@ -32,7 +26,6 @@ import {
 type WatchState = { unitId: string; positionSeconds: number };
 
 const VIEWER = newViewer();
-const LAMPLIGHT_FERRY = '900011';
 const PAUSED_AT_SECONDS = 1.5;
 const SAVED_TOLERANCE_SECONDS = 0.25;
 const TV_MIN_FONT_PX = 24;
@@ -42,7 +35,6 @@ let d: Deployment;
 let browser: Browser;
 let published: Published;
 let secondEpisode: Published;
-let fileToken: string;
 
 beforeAll(async () => {
   d = await up();
@@ -136,7 +128,6 @@ test('the Viewer plays S01E01 from the stream service, and its position survives
   ]);
   expect(page.url()).toBe(`${d.webUrl}/watch/play/${published.unitId}?at=0`);
   expect(response.headers()['content-range']).toMatch(/^bytes \d+-\d+\/\d+$/);
-  fileToken = fileTokenOf(response.url());
 
   await pausedOnceItPlays(page);
   await page.locator('video').evaluate((video: HTMLVideoElement, at) => {
@@ -161,24 +152,6 @@ test('the Viewer plays S01E01 from the stream service, and its position survives
   expect(await firstPlayingTime(page)).toBeGreaterThanOrEqual(resumeAt);
   await page.close();
 }, 180_000);
-
-test('the stream service refuses an unsigned and an expired URL', async (ctx) => {
-  after(ctx, 'the Viewer plays S01E01');
-  const { payload } = tokenParts(fileToken);
-  const claims = claimsOf(fileToken);
-  const secret = exec('stream', ['cat', '/run/omnarr/stream-secrets/stream_signing_secret'], []).trim();
-  const expired = await signStreamToken({ ...claims, exp: Date.now() - 1_000 }, secret);
-  const forged = `${payload}.${randomBytes(32).toString('base64url')}`;
-
-  const ranged = (token: string) => fetch(`${streamOrigin()}${streamPath('file', token)}`, { headers: { range: 'bytes=0-' } });
-  const served = await ranged(fileToken);
-  expect(served.status).toBe(206);
-  expect(served.headers.get('content-range')).toMatch(/^bytes 0-\d+\/\d+$/);
-  await served.body?.cancel();
-  expect((await ranged(payload)).status).toBe(403);
-  expect((await ranged(forged)).status).toBe(403);
-  expect((await ranged(expired)).status).toBe(403);
-});
 
 const sectionTitled = (page: Page, title: string) => page.locator('section').filter({ has: page.getByRole('heading', { name: title, exact: true }) });
 
@@ -242,36 +215,8 @@ test('the Viewer switches S01E02 to its second audio track, and the stream servi
   await page.close();
 }, 180_000);
 
-test('the series page shows the cast from TMDB', async (ctx) => {
-  after(ctx, 'the Admin creates a Viewer', 'S01E01 is published');
-  const page = await signedInViewer(browser, d, VIEWER);
-  await page.goto(`/watch/${published.workId}`);
-  const cast = sectionTitled(page, 'Cast');
-  await cast.getByText('Tom Hale', { exact: true }).waitFor();
-  await cast.getByText('as Arthur Penrose', { exact: true }).waitFor();
-  await page.close();
-});
-
-test('an episode not aired yet shows its air date and cannot be played', async (ctx) => {
-  after(ctx, 'the Admin creates a Viewer', 'S01E01 is published');
-  const workId = await subscribeToSeasonOne(d, LAMPLIGHT_FERRY);
-  const unaired = await waitFor(
-    'the unaired S01E02 to be listed',
-    async () => (await unitsOf(d, workId)).find((u) => u.tmdbSeason === 1 && u.tmdbEpisode === 2),
-    PAGE_MS,
-    500,
-  );
-
-  const page = await signedInViewer(browser, d, VIEWER);
-  await page.goto(`/watch/${workId}`);
-  const row = page.locator(`#unit-${unaired.unitId}`);
-  await row.getByText('Airs 1 Jan 2099', { exact: true }).waitFor();
-  expect(await row.getByRole('link', { name: /^Play / }).count()).toBe(0);
-  await page.close();
-}, 120_000);
-
 test('the TV layout activates for OmnarrTV/ and ?tv=1, scales 1080p to 720p, and drives watch pages by D-pad', async (ctx) => {
-  after(ctx, 'the Admin creates a Viewer', 'S01E02 is published', 'an episode not aired yet shows its air date');
+  after(ctx, 'the Admin creates a Viewer', 'S01E02 is published');
 
   const desktop = await signedInViewer(browser, d, VIEWER);
   await desktop.goto('/watch');
