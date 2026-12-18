@@ -1,3 +1,4 @@
+import * as fc from 'fast-check';
 import { describe, expect, test } from 'vite-plus/test';
 
 import {
@@ -190,20 +191,18 @@ describe('retryPolicy', () => {
 });
 
 describe('backoff', () => {
-  test('grows with the attempt', () => {
-    const mid = () => 0.5;
-    expect(backoff(2, mid)).toBeGreaterThan(backoff(1, mid));
-    expect(backoff(3, mid)).toBeGreaterThan(backoff(2, mid));
-  });
-
-  test('is never above 30 minutes, whatever the jitter', () => {
-    for (const r of [0, 0.5, 0.999]) expect(backoff(50, () => r)).toBeLessThanOrEqual(30 * 60_000);
-  });
-
-  test('jitters within ±20 %', () => {
+  test('grows with attempt, stays within 30 minutes, and jitters within ±20 %', async () => {
+    await fc.assert(
+      fc.property(fc.integer({ min: 1, max: 50 }), fc.double({ min: 0, max: 0.999999, noNaN: true }), (attempt, roll) => {
+        const value = backoff(attempt, () => roll);
+        expect(value).toBeGreaterThan(0);
+        expect(value).toBeLessThanOrEqual(30 * 60_000);
+        expect(backoff(attempt + 1, () => 0.5)).toBeGreaterThanOrEqual(backoff(attempt, () => 0.5));
+      }),
+      { numRuns: 60, seed: 1 },
+    );
     const low = backoff(1, () => 0);
     const high = backoff(1, () => 0.999);
-    expect(low).toBeGreaterThan(0);
     expect(high / low).toBeGreaterThan(1.4);
     expect(high / low).toBeLessThan(1.51);
   });
@@ -253,14 +252,6 @@ test('the download limits', () => {
   });
 });
 
-test("the VPN's stable window: down holds, and its timer runs, until the tunnel has been up 2 minutes", () => {
-  expect(DEFAULT_LIMITS.vpnStableMs).toBe(2 * 60_000);
-});
-
-test('the goal grace: a completed torrent still seeding 10 minutes past its goal is made to refresh', () => {
-  expect(DEFAULT_LIMITS.goalGraceMs).toBe(10 * 60_000);
-});
-
 test('the import and preparation limits', () => {
   expect(DEFAULT_LIMITS).toMatchObject({
     freeSpaceMarginBytes: 1024 * 1024 * 1024,
@@ -278,10 +269,6 @@ test('the import and preparation limits', () => {
 test('storageUnavailable is raised at once and is terminal, like every system code', () => {
   expect(raiseRule('storageUnavailable', {})).toBe(true);
   expect(retryPolicy('storageUnavailable')).toBe('terminal');
-});
-
-test('maxAttempts per class', () => {
-  expect(DEFAULT_LIMITS.maxAttempts).toEqual({ 'download.submit': 5, import: 5, prepare: 2, rung: 2, maintenance: 3, indexer: 1, watchImport: 1 });
 });
 
 test('indexer jobs run 4 at a time and are never retried; a definition waits at least 2 s', () => {

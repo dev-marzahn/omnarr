@@ -34,13 +34,13 @@ services:
   });
 
   test.each([
-    ['short syntax', `ports: ['6789:6789']`],
-    ['a host address', `ports: ['127.0.0.1:16789:6789']`],
-    ['a protocol', `ports: ['6789:6789/tcp']`],
-    ['only the container port', `ports: ['6789']`],
-    ['a range', `ports: ['6780-6790:6780-6790']`],
-    ['long syntax', `ports: [{ target: 6789, published: 8000 }]`],
-  ])('fails NZBGet’s WebUI published with %s', (_name, ports) => {
+    `ports: ['6789:6789']`,
+    `ports: ['127.0.0.1:16789:6789']`,
+    `ports: ['6789:6789/tcp']`,
+    `ports: ['6789']`,
+    `ports: ['6780-6790:6780-6790']`,
+    `ports: [{ target: 6789, published: 8000 }]`,
+  ])('fails NZBGet’s WebUI published in compose syntax %s', (ports) => {
     expect(check(`services:\n  nzbget:\n    image: nzbgetcom/nzbget\n    ${ports}\n`)).toEqual(['nzbget: publishes the NZBGet WebUI port 6789']);
   });
 

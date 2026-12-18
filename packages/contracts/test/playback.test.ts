@@ -1,3 +1,4 @@
+import * as fc from 'fast-check';
 import { describe, expect, test } from 'vite-plus/test';
 
 import { DEFAULT_DEVICES, targetForDevices } from '../src/devices.ts';
@@ -420,25 +421,33 @@ describe('compare', () => {
 });
 
 describe('subtitleFormatOf', () => {
-  test.each(['subrip', 'ass', 'ssa', 'webvtt', 'mov_text', 'text'])('%s is text', (codec) => {
-    expect(subtitleFormatOf(codec)).toBe('text');
-  });
-
-  test.each(['hdmv_pgs_subtitle', 'dvd_subtitle', 'dvb_subtitle', 'xsub'])('%s is image', (codec) => {
-    expect(subtitleFormatOf(codec)).toBe('image');
-  });
-
-  test('a codec neither list names is neither', () => {
-    expect(subtitleFormatOf('eia_608')).toBeUndefined();
+  test.each([
+    ['subrip', 'text'],
+    ['ass', 'text'],
+    ['ssa', 'text'],
+    ['webvtt', 'text'],
+    ['mov_text', 'text'],
+    ['text', 'text'],
+    ['hdmv_pgs_subtitle', 'image'],
+    ['dvd_subtitle', 'image'],
+    ['dvb_subtitle', 'image'],
+    ['xsub', 'image'],
+    ['eia_608', undefined],
+  ] as const)('%s → %s', (codec, expected) => {
+    expect(subtitleFormatOf(codec)).toBe(expected);
   });
 });
 
 describe('mostExpensive', () => {
-  test('video > audio > subtitle > remux, whatever the order', () => {
-    expect(mostExpensive(['remux', 'subtitle', 'audio', 'video'])).toBe('video');
-    expect(mostExpensive(['remux', 'audio', 'subtitle'])).toBe('audio');
-    expect(mostExpensive(['remux', 'subtitle'])).toBe('subtitle');
-    expect(mostExpensive(['remux'])).toBe('remux');
+  test('video > audio > subtitle > remux, whatever the order', async () => {
+    const order = ['remux', 'subtitle', 'audio', 'video'] as const;
+    await fc.assert(
+      fc.property(fc.array(fc.constantFrom(...order), { minLength: 1, maxLength: 8 }), (steps) => {
+        const expected = order[Math.max(...steps.map((step) => order.indexOf(step)))]!;
+        expect(mostExpensive(steps)).toBe(expected);
+      }),
+      { numRuns: 40, seed: 1 },
+    );
   });
 
   test('an empty plan is none', () => {

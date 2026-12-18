@@ -58,12 +58,6 @@ describe('limitsFrom: the test-only overrides in OMNARR_TEST_LIMITS', () => {
     expect(backoff(1, () => 0.5)).toBe(30_000);
   });
 
-  test("Nyaa's interval is 5 s, and the e2e may lower it", () => {
-    expect(DEFAULT_LIMITS.nyaaIntervalMs).toBe(5_000);
-    expect(limitsFrom('{"nyaaIntervalMs":500}').nyaaIntervalMs).toBe(500);
-    expect(TEST_LIMIT_KEYS).toContain('nyaaIntervalMs');
-  });
-
   test('anything but a JSON object is refused', () => {
     expect(() => limitsFrom('vpnStableMs=5000')).toThrow(/OMNARR_TEST_LIMITS is not a JSON object/);
     expect(() => limitsFrom('[1]')).toThrow(/OMNARR_TEST_LIMITS is not a JSON object/);

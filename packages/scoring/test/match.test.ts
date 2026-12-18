@@ -1,5 +1,6 @@
 import type { IndexerItem, ParsedRelease } from '@omnarr/contracts';
 import { parseRelease } from '@omnarr/parser';
+import * as fc from 'fast-check';
 import { describe, expect, test } from 'vite-plus/test';
 
 import type { Id } from '../src/ids.ts';
@@ -89,16 +90,27 @@ describe('matchTitle', () => {
   describe('a season named after an alias', () => {
     const anime = { episodes: [{ absolute: 2 }] };
 
-    test.each(['long harbor s2', 'long harbor s02', 'long harbor season 2', 'long harbor 2nd season'])(
-      '%s matches long harbor with season 2, without an ID',
-      (title) => {
-        expect(matchTitle(release({ normalizedTitle: title, ...anime }), item(), harbor)).toEqual({
-          ok: true,
-          aliasId: 'a2',
-          alias: { kind: 'namedSeason', season: 2 },
-        });
-      },
-    );
+    test('season-marked alias variants match the base alias with that season', async () => {
+      const ordinal = (n: number) => (n === 2 ? '2nd' : n === 3 ? '3rd' : `${n}th`);
+      const formats = [
+        (n: number) => `long harbor s${n}`,
+        (n: number) => `long harbor s${String(n).padStart(2, '0')}`,
+        (n: number) => `long harbor season ${n}`,
+        (n: number) => `long harbor ${ordinal(n)} season`,
+      ];
+      await fc.assert(
+        fc.property(fc.integer({ min: 2, max: 12 }), (season) => {
+          for (const format of formats) {
+            expect(matchTitle(release({ normalizedTitle: format(season), ...anime }), item(), harbor)).toEqual({
+              ok: true,
+              aliasId: 'a2',
+              alias: { kind: 'namedSeason', season },
+            });
+          }
+        }),
+        { numRuns: 20, seed: 1 },
+      );
+    });
 
     test('a title that is an alias itself and also an alias with a season mark names that season, through itself', () => {
       const withOwnAlias: WorkForMatch = { ...harbor, aliases: [...harbor.aliases, { aliasId: alias('a3'), normalized: 'long harbor 2nd season' }] };

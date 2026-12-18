@@ -1,3 +1,4 @@
+import * as fc from 'fast-check';
 import { describe, expect, test } from 'vite-plus/test';
 
 import {
@@ -518,16 +519,23 @@ describe('libraryFileName: the extras-suffix rewrite', () => {
     expect(Object.keys(CASES).sort()).toEqual([...JELLYFIN_EXTRAS_SUFFIXES].sort());
   });
 
-  for (const [suffix, [group, expected]] of Object.entries(CASES)) {
-    test(`a group that ends the name in \`${suffix}\` is written in brackets`, () => {
-      expect(name(group)).toBe(expected);
-    });
-  }
+  test.each(Object.entries(CASES))('a group that ends the name in `%s` is written in brackets', (_suffix, [group, expected]) => {
+    expect(name(group)).toBe(expected);
+  });
 
-  test('trailing digits and mixed case still match', () => {
-    expect(name('Other2')).toBe(`${BASE}[Other2].mkv`);
+  test('trailing digits still match an extras suffix', async () => {
+    await fc.assert(
+      fc.property(fc.integer({ min: 0, max: 9999 }), (digits) => {
+        for (const [group] of Object.values(CASES)) {
+          expect(name(`${group}${digits}`)).toBe(`${BASE}[${group}${digits}].mkv`);
+        }
+      }),
+      { numRuns: 20, seed: 1 },
+    );
+  });
+
+  test('mixed case still matches an extras suffix', () => {
     expect(name('oThEr')).toBe(`${BASE}[oThEr].mkv`);
-    expect(name('Scene123')).toBe(`${BASE}[Scene123].mkv`);
   });
 
   test("a group that contains a suffix without ending in one keeps TRaSH's `-{Group}`", () => {
