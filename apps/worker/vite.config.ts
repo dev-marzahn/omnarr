@@ -10,4 +10,9 @@ export default defineConfig({
     dts: false,
     deps: { alwaysBundle: [/./], onlyBundle: false },
   },
+  test: {
+    coverage: {
+      include: ['src/**/*.ts'],
+    },
+  },
 });

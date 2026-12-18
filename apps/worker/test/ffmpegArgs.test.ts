@@ -2,9 +2,10 @@
 // case is the exact argument list. Comparisons are written by
 // hand, as `compare` would give them.
 import { type AudioStream, type Comparison, compare, type ProbeSummary, type SubtitleStream, type TargetFormat, type VideoStream } from '@omnarr/contracts';
+import * as fc from 'fast-check';
 import { describe, expect, test } from 'vite-plus/test';
 
-import { encodeRateUnder, mainArgs, SHORTEST_CLIP_ASSUMED_MS, outputContainer, rungArgs, subtitleArgs, videoEncoder } from '../src/media/ffmpegArgs.ts';
+import { mainArgs, outputContainer, rungArgs, subtitleArgs, videoEncoder } from '../src/media/ffmpegArgs.ts';
 
 const SRC = '/data/library/series/Show (2021)/Season 01/Show (2021) - S01E01.mkv';
 const OUT_MP4 = '/data/staging/job1/out.mp4';
@@ -220,24 +221,22 @@ describe('mainArgs', () => {
     expect(args).toEqual([...HEAD, ...META, '-map', '0:0', ...X264, ...BT709, '-maxrate', '7987k', '-bufsize', '15974k', '-sn', ...MP4]);
   });
 
-  test.each([1_000, 10_000, 120_000, 1_320_000, 7_200_000])(
-    'a %i ms Primary encoded under an 8000 kbps cap that overshoots -maxrate by a whole VBV buffer still fits the target',
-    (durationMs) => {
-      const target: TargetFormat = { ...DEFAULT_TARGET, video: { ...DEFAULT_TARGET.video, maxBitrateKbps: 8000 } };
-      const { maxrateKbps, bufsizeKbps } = encodeRateUnder(8000, durationMs);
-      const worstKbps = Math.ceil(maxrateKbps + bufsizeKbps / (durationMs / 1000));
-      const output: ProbeSummary = { container: 'mp4', durationMs, streams: [h264({ bitRateKbps: worstKbps })] };
-      expect(compare(output, target).fits).toBe(true);
-    },
-  );
-
-  test('a source of unknown duration is capped as a 10 s clip, so its worst overshoot still fits a target any longer output is measured against', () => {
-    const target: TargetFormat = { ...DEFAULT_TARGET, video: { ...DEFAULT_TARGET.video, maxBitrateKbps: 8000 } };
-    const rate = encodeRateUnder(8000, undefined);
-    expect(rate).toEqual(encodeRateUnder(8000, SHORTEST_CLIP_ASSUMED_MS));
-    const worstKbps = Math.ceil(rate.maxrateKbps + rate.bufsizeKbps / (SHORTEST_CLIP_ASSUMED_MS / 1000));
-    const output: ProbeSummary = { container: 'mp4', durationMs: SHORTEST_CLIP_ASSUMED_MS, streams: [h264({ bitRateKbps: worstKbps })] };
-    expect(compare(output, target).fits).toBe(true);
+  test('any capped Primary (known or unknown duration) that overshoots -maxrate by a whole -bufsize still fits the target', async () => {
+    const flagKbps = (args: string[], flag: string) => Number(args[args.indexOf(flag) + 1]!.replace(/k$/, ''));
+    await fc.assert(
+      fc.property(fc.option(fc.integer({ min: 1_000, max: 7_200_000 }), { nil: undefined }), fc.integer({ min: 500, max: 20_000 }), (durationMs, cap) => {
+        const target: TargetFormat = { ...DEFAULT_TARGET, video: { ...DEFAULT_TARGET.video, maxBitrateKbps: cap } };
+        const sourceProbe: ProbeSummary = { container: 'matroska', ...(durationMs === undefined ? {} : { durationMs }), streams: [h264()] };
+        const args = mainArgs(SRC, plan([transcodeVideo('bitrate', 'h264', 'h264')]), target, { output: OUT_MP4, sourceProbe });
+        const maxrateKbps = flagKbps(args, '-maxrate');
+        const bufsizeKbps = flagKbps(args, '-bufsize');
+        const measuredMs = durationMs ?? 10_000;
+        const worstKbps = Math.ceil(maxrateKbps + bufsizeKbps / (measuredMs / 1000));
+        const output: ProbeSummary = { container: 'mp4', durationMs: measuredMs, streams: [h264({ bitRateKbps: worstKbps })] };
+        expect(compare(output, target).fits).toBe(true);
+      }),
+      { numRuns: 40 },
+    );
   });
 
   test('filters in order: deinterlace, HDR to SDR, the resolution cap, then the text burn-in', () => {

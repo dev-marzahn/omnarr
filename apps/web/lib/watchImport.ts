@@ -153,7 +153,7 @@ export function hideNoticeForSession(storage: NoticeStorage | null, sessionId: s
   }
 }
 
-export const shouldRequestInspect = (dismissed: boolean, runState: WatchImportRun['state'] | undefined): boolean => !dismissed && runState !== 'running';
+const shouldRequestInspect = (dismissed: boolean, runState: WatchImportRun['state'] | undefined): boolean => !dismissed && runState !== 'running';
 
 export type WatchImportInspectState = {
   inspectError: string | null;
@@ -253,9 +253,9 @@ const plural = (count: number, singular: string, pluralWord: string) => `${count
 
 const stripTrailingPeriod = (text: string) => text.trim().replace(/\.+$/, '');
 
-export const formatJellyfinDate = (timestamp: number): string => DATE_FORMAT.format(new Date(timestamp));
+const formatJellyfinDate = (timestamp: number): string => DATE_FORMAT.format(new Date(timestamp));
 
-export function formatImportWhen(timestamp: number, now: number = Date.now()): string {
+function formatImportWhen(timestamp: number, now: number = Date.now()): string {
   const date = new Date(timestamp);
   const current = new Date(now);
   const startOfDay = (d: Date) => new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
@@ -291,13 +291,13 @@ export function runTotals(run: Pick<WatchImportRun, 'viewers'>): { resume: numbe
   );
 }
 
-export function lastImportedLine(run: Pick<WatchImportRun, 'startedAt' | 'finishedAt' | 'viewers'>, now?: number): string {
+function lastImportedLine(run: Pick<WatchImportRun, 'startedAt' | 'finishedAt' | 'viewers'>, now?: number): string {
   const totals = runTotals(run);
   const when = formatImportWhen(run.finishedAt ?? run.startedAt, now);
   return `Last imported ${when} · ${plural(totals.resume, 'resume point', 'resume points')}, ${totals.watched} watched, ${totals.kept} already in omnarr`;
 }
 
-export const unreadableTitle = (reason: string): string => `Jellyfin's data couldn't be read: ${stripTrailingPeriod(reason)}.`;
+const unreadableTitle = (reason: string): string => `Jellyfin's data couldn't be read: ${stripTrailingPeriod(reason)}.`;
 
 export const stoppedTitle = (reason: string | undefined): string =>
   `The import stopped: ${stripTrailingPeriod(reason || WATCH_IMPORT_COPY.reasons.unexpectedStop)}.`;

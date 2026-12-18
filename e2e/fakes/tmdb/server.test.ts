@@ -52,6 +52,11 @@ describe('the TMDB fake', () => {
     ]);
     const season = (await get('/tv/900001/season/1?api_key=k')).body;
     expect(season.episodes).toHaveLength(6);
+    expect((season.episodes as { air_date: string; overview: string; still_path: string; runtime: number }[])[0]).toMatchObject({
+      overview: 'Season 1, episode 1.',
+      still_path: '/still-910100.jpg',
+      runtime: 45,
+    });
     expect((season.episodes as { air_date: string }[])[1]!.air_date).toBe('2021-03-11');
     expect((await get('/tv/900001/external_ids?api_key=k')).body).toEqual({ id: 900001, imdb_id: 'tt9900001', tvdb_id: 7700001 });
   });
@@ -84,15 +89,6 @@ describe('the TMDB fake', () => {
     expect(episodes).toHaveLength(24);
     expect(episodes[12]).toMatchObject({ season_number: 2, episode_number: 1, order: 12 });
     expect((await get('/tv/episode_group/unknown?api_key=k')).status).toBe(404);
-  });
-
-  test('gives episodes an overview, a still and a runtime', async () => {
-    const season = (await get('/tv/900001/season/1?api_key=k')).body;
-    expect((season.episodes as object[])[0]).toMatchObject({
-      overview: expect.any(String),
-      still_path: expect.stringMatching(/^\//),
-      runtime: expect.any(Number),
-    });
   });
 
   test('appends release dates, external IDs and titles to a movie', async () => {

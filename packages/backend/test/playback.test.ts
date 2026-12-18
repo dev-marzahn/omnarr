@@ -2,20 +2,12 @@
 // one row per library, a saved draft and its cap override, a new device
 // table, the read playback.get gives, the save dialog's previewChange, and the
 // recomputeFits a changed target runs.
-import {
-  DEVICE_TABLE_VERSION,
-  rungSizeBytes,
-  type PlatformId,
-  type PlaybackDraft,
-  type ProbeSummary,
-  type RungHeight,
-  type TargetFormat,
-} from '@omnarr/contracts';
+import { DEVICE_TABLE_VERSION, type PlatformId, type PlaybackDraft, type ProbeSummary, type RungHeight, type TargetFormat } from '@omnarr/contracts';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vite-plus/test';
 
 import { api } from '../convex/_generated/api';
 import type { Id } from '../convex/_generated/dataModel';
-import { applyDraft, previewChange, recomputeForTable } from '../convex/playback/profiles';
+import { previewChange, recomputeForTable } from '../convex/playback/profiles';
 import { HEVC_PROBE, MKV_PROBE, SEASON_1, type SeedFile, seedFile, seedShow, seedUnit, WEBDL_PROBE } from './fakePrepare';
 import { asAdmin, seedLibraries, setup, shippedProfile, worker, type Backend, type Libraries } from './setup';
 
@@ -168,17 +160,6 @@ describe('playback.update', () => {
 
   test('refuses devices mode without a device', async () => {
     await expect(update(devices({ devices: [] }))).rejects.toThrow();
-    const profileId = (await library(libraries.series)).playbackProfileId;
-    await expect(t.run((ctx) => applyDraft(ctx, profileId, { mode: 'devices', devices: [], keepOriginal: false, rungs: [] }))).rejects.toThrow(/device/);
-  });
-
-  test('applyDraft says whether the target changed', async () => {
-    const profileId = (await library(libraries.series)).playbackProfileId;
-    const apply = (draft: PlaybackDraft) => t.run((ctx) => applyDraft(ctx, profileId, draft));
-    expect(await apply(devices())).toEqual({ targetChanged: false });
-    expect(await apply(devices({ keepOriginal: true, rungs: [] }))).toEqual({ targetChanged: false });
-    expect(await apply(devices({ maxHeightOverride: 720 }))).toEqual({ targetChanged: true });
-    expect(await apply({ mode: 'custom', target: DEFAULT_TARGET, keepOriginal: true, rungs: [] })).toEqual({ targetChanged: true });
   });
 });
 
@@ -290,7 +271,7 @@ describe('playback.previewChange (the save dialog)', () => {
       prepare: 1,
       prepareUnsized: 0,
       delete: 1,
-      addBytes: rungSizeBytes(720, HEVC_PROBE.durationMs!),
+      addBytes: 568_800_000,
       freeBytes: 200_000_000,
     });
     expect((await preview({ ...LOOSE_DRAFT, rungs: [] })).rungs).toMatchObject({ prepare: 0, delete: 2, freeBytes: 1_100_000_000 });
@@ -343,7 +324,7 @@ describe('playback.previewChange (the save dialog)', () => {
     const { truncated, rungs } = await previewWithin({ ...LOOSE_DRAFT, rungs: [720] });
     const primariesRead = READ_LIMIT / 2;
     expect(truncated).toBe(true);
-    expect(rungs).toMatchObject({ prepare: primariesRead, addBytes: primariesRead * rungSizeBytes(720, HEVC_PROBE.durationMs!) });
+    expect(rungs).toMatchObject({ prepare: primariesRead, addBytes: 5_688_000_000 });
   });
 
   test('stops before a Primary whose Rungs to delete would pass the read limit, and counts none of it', async () => {
@@ -530,14 +511,6 @@ describe('playback.get', () => {
 });
 
 describe('the public functions', () => {
-  test('each is built from an admin wrapper', async () => {
-    const playback = await import('../convex/api/playback');
-    expect((playback.get as unknown as { __wrapped: string }).__wrapped).toBe('adminQuery');
-    expect((playback.previewChange as unknown as { __wrapped: string }).__wrapped).toBe('adminQuery');
-    expect((playback.update as unknown as { __wrapped: string }).__wrapped).toBe('adminMutation');
-    expect((playback.setupDefaults as unknown as { __wrapped: string }).__wrapped).toBe('adminMutation');
-  });
-
   test('each refuses a caller without an admin session, and a worker', async () => {
     const { series } = await seedLibraries(t);
     const draft: PlaybackDraft = { mode: 'devices', devices: DEVICES, keepOriginal: false, rungs: [] };

@@ -160,7 +160,7 @@ describe('config convergence', () => {
     let release!: () => void;
     const held = runtime.withClientLock('nzbget', () => new Promise<void>((resolve) => (release = resolve)));
     const passing = reconciler().pass();
-    await new Promise((resolve) => setTimeout(resolve, 10));
+    await new Promise((resolve) => setImmediate(resolve));
     expect(client.applied).toEqual([]);
     release();
     await Promise.all([held, passing]);

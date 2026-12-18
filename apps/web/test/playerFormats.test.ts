@@ -1,7 +1,7 @@
 import { heightClass, type PlayableSources, type PlaySource, type PlaySourceFormat } from '@omnarr/contracts';
 import { afterEach, describe, expect, test, vi } from 'vite-plus/test';
 
-import { decodes, type DecodeSupport, mediaTypesOf, preparingHere } from '../lib/playerFormats';
+import { decodes, type DecodeSupport, preparingHere } from '../lib/playerFormats';
 import { heightMenu, playableHeights, qualityLabel } from '../lib/playerHeights';
 
 type Frame = { width: number; height: number };
@@ -32,27 +32,39 @@ const chrome: DecodeSupport = { typeSupported: (type) => !type.startsWith('video
 const heightsOn = (device: DecodeSupport, sources = LADDER) => playableHeights(sources, (candidate) => decodes(candidate, device));
 
 describe('what this device decodes', () => {
+  const askedTypesOf = (candidate: PlaySourceFormat): string[] => {
+    const asked: string[] = [];
+    decodes(candidate, {
+      typeSupported: (mime) => {
+        asked.push(mime);
+        return false;
+      },
+      hdrDisplay: true,
+    });
+    return asked;
+  };
+
   test('the type asked of the browser names the container and both codecs at a level fit for the height', () => {
-    expect(mediaTypesOf(RUNG_1080)).toEqual(['video/mp4; codecs="avc1.640028,mp4a.40.2"']);
-    expect(mediaTypesOf(RUNG_480)).toEqual(['video/mp4; codecs="avc1.64001E,mp4a.40.2"']);
+    expect(askedTypesOf(RUNG_1080)).toEqual(['video/mp4; codecs="avc1.640028,mp4a.40.2"']);
+    expect(askedTypesOf(RUNG_480)).toEqual(['video/mp4; codecs="avc1.64001E,mp4a.40.2"']);
     expect(
-      mediaTypesOf(
+      askedTypesOf(
         format({ width: 1920, height: 1080 }, { codec: 'av1', profile: undefined, bitDepth: 10 }, { container: 'webm', audio: { codec: 'opus', channels: 2 } }),
       ),
     ).toEqual(['video/webm; codecs="av01.0.08M.10,opus"']);
-    expect(mediaTypesOf(format({ width: 1280, height: 720 }, { profile: 'Main' }, { audio: { codec: 'eac3', channels: 6 } }))).toEqual([
+    expect(askedTypesOf(format({ width: 1280, height: 720 }, { profile: 'Main' }, { audio: { codec: 'eac3', channels: 6 } }))).toEqual([
       'video/mp4; codecs="avc1.4D401F,ec-3"',
     ]);
   });
 
   test('Baseline and Constrained Baseline are told apart', () => {
-    expect(mediaTypesOf(format({ width: 854, height: 480 }, { profile: 'Baseline' }))[0]).toContain('avc1.42001E');
-    expect(mediaTypesOf(format({ width: 854, height: 480 }, { profile: 'Constrained Baseline' }))[0]).toContain('avc1.42E01E');
+    expect(askedTypesOf(format({ width: 854, height: 480 }, { profile: 'Baseline' }))[0]).toContain('avc1.42001E');
+    expect(askedTypesOf(format({ width: 854, height: 480 }, { profile: 'Constrained Baseline' }))[0]).toContain('avc1.42E01E');
   });
 
   test('Chrome has no Matroska type, so an MKV is also asked about by its codecs in MP4, and plays where they decode', () => {
     const mkv = format({ width: 1920, height: 1080 }, {}, { container: 'matroska' });
-    expect(mediaTypesOf(mkv)).toEqual(['video/x-matroska; codecs="avc1.640028,mp4a.40.2"', 'video/mp4; codecs="avc1.640028,mp4a.40.2"']);
+    expect(askedTypesOf(mkv)).toEqual(['video/x-matroska; codecs="avc1.640028,mp4a.40.2"', 'video/mp4; codecs="avc1.640028,mp4a.40.2"']);
     expect(decodes(mkv, chrome)).toBe(true);
     expect(preparingHere({ formats: [mkv], rungDue: true }, (candidate) => decodes(candidate, chrome))).toBe(false);
   });

@@ -15,7 +15,6 @@ import {
   changesNoFile,
   codecLabel,
   deviceLines,
-  draftOf,
   draftTarget,
   editDirectly,
   KEEP_ORIGINAL,
@@ -291,7 +290,12 @@ describe('the Universal ladder', () => {
     const draft = startingDraft(stored);
     expect(draft.rungs).toEqual([720]);
     expect(changeLine(draft, stored)).toBe('You changed the Universal ladder');
-    expect(startingDraft(detail({ rungs: [1080] }))).toEqual(draftOf(detail({ rungs: [1080] })));
+    expect(startingDraft(detail({ rungs: [1080] }))).toEqual({
+      mode: 'devices',
+      devices: ['desktopBrowser', 'androidPhone'],
+      keepOriginal: false,
+      rungs: [1080],
+    });
   });
 
   test('the cap of a target edited directly unticks too', () => {
@@ -300,7 +304,7 @@ describe('the Universal ladder', () => {
   });
 
   test('a draft whose Rungs fit the cap is returned as it is, and no cap fits every Rung', () => {
-    const draft = draftOf(detail({ rungs: [720] }));
+    const draft = startingDraft(detail({ rungs: [720] }));
     expect(withRungsUnderCap(draft)).toBe(draft);
     const uncapped = editDirectly({ mode: 'devices', devices: ['desktopBrowser'], maxHeightOverride: null, keepOriginal: false, rungs: [1080, 720, 480] });
     expect(withRungsUnderCap(uncapped).rungs).toEqual([1080, 720, 480]);
@@ -308,10 +312,10 @@ describe('the Universal ladder', () => {
 
   test('ticking a Rung is a change; the order it was ticked in is not', () => {
     const stored = detail({ rungs: [1080, 720] });
-    expect(changeLine({ ...draftOf(stored), rungs: [720, 1080] }, stored)).toBeUndefined();
-    expect(changeLine({ ...draftOf(stored), rungs: [720] }, stored)).toBe('You changed the Universal ladder');
-    expect(changeLine({ ...draftOf(stored), rungs: [720, 720] }, stored)).toBe('You changed the Universal ladder');
-    expect(changeLine({ ...draftOf(stored), rungs: [720, 480] }, stored)).toBe('You changed the Universal ladder');
+    expect(changeLine({ ...startingDraft(stored), rungs: [720, 1080] }, stored)).toBeUndefined();
+    expect(changeLine({ ...startingDraft(stored), rungs: [720] }, stored)).toBe('You changed the Universal ladder');
+    expect(changeLine({ ...startingDraft(stored), rungs: [720, 720] }, stored)).toBe('You changed the Universal ladder');
+    expect(changeLine({ ...startingDraft(stored), rungs: [720, 480] }, stored)).toBe('You changed the Universal ladder');
   });
 });
 
@@ -345,8 +349,8 @@ describe('the device cards', () => {
 
 describe('the draft', () => {
   test('from the stored profile, in either mode', () => {
-    expect(draftOf(detail())).toEqual({ mode: 'devices', devices: ['desktopBrowser', 'androidPhone'], keepOriginal: false, rungs: [] });
-    expect(draftOf(detail({ maxHeightOverride: null }))).toEqual({
+    expect(startingDraft(detail())).toEqual({ mode: 'devices', devices: ['desktopBrowser', 'androidPhone'], keepOriginal: false, rungs: [] });
+    expect(startingDraft(detail({ maxHeightOverride: null }))).toEqual({
       mode: 'devices',
       devices: ['desktopBrowser', 'androidPhone'],
       maxHeightOverride: null,
@@ -354,7 +358,12 @@ describe('the draft', () => {
       rungs: [],
     });
     const target = targetForDevices(['fireTv']);
-    expect(draftOf(detail({ mode: 'custom', target, keepOriginal: true, rungs: [720] }))).toEqual({ mode: 'custom', target, keepOriginal: true, rungs: [720] });
+    expect(startingDraft(detail({ mode: 'custom', target, keepOriginal: true, rungs: [720] }))).toEqual({
+      mode: 'custom',
+      target,
+      keepOriginal: true,
+      rungs: [720],
+    });
   });
 
   test("its target: the devices' with the cap override, or the one edited directly", () => {
@@ -378,12 +387,12 @@ describe('the draft', () => {
 
   test('the line beside Save says what changed', () => {
     const stored = detail();
-    expect(changeLine(draftOf(stored), stored)).toBeUndefined();
+    expect(changeLine(startingDraft(stored), stored)).toBeUndefined();
     expect(changeLine({ mode: 'devices', devices: ['desktopBrowser'], keepOriginal: false, rungs: [] }, stored)).toBe('You changed the device list');
     expect(changeLine({ mode: 'devices', devices: ['desktopBrowser', 'androidPhone'], maxHeightOverride: null, keepOriginal: true, rungs: [] }, stored)).toBe(
       'You changed the resolution cap and "Keep the original"',
     );
-    expect(changeLine(editDirectly(draftOf(stored)), stored)).toBe('You edited the target');
+    expect(changeLine(editDirectly(startingDraft(stored)), stored)).toBe('You edited the target');
   });
 });
 

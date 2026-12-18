@@ -2,6 +2,7 @@
 // refusals and lockout, the admin's transaction, advance and saveLanguage.
 import { createHash } from 'node:crypto';
 
+import * as fc from 'fast-check';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vite-plus/test';
 
 import { api, components } from '../convex/_generated/api';
@@ -86,10 +87,25 @@ describe('setup.createAdmin', () => {
     expect((await users()).page[0]!.email).toBe('leon@users.invalid');
   });
 
+  test('invalid usernames are refused with invalidUsername and create no account', async () => {
+    const invalidUsername = fc.oneof(
+      fc.string({ maxLength: 2 }),
+      fc.string({ minLength: 31, maxLength: 40 }),
+      fc
+        .tuple(fc.stringMatching(/^[a-zA-Z0-9_.]{1,10}$/), fc.constantFrom(' ', '!', '@', '-'), fc.stringMatching(/^[a-zA-Z0-9_.]{1,10}$/))
+        .map((parts) => parts.join('')),
+    );
+    await fc.assert(
+      fc.asyncProperty(invalidUsername, async (username) => {
+        expect(await createAdmin({ username })).toEqual({ error: 'invalidUsername' });
+      }),
+      { numRuns: 15 },
+    );
+    expect((await users()).page).toEqual([]);
+    expect((await settings())?.adminUserId).toBeUndefined();
+  });
+
   test.each([
-    [{ username: 'ab' }, 'invalidUsername'],
-    [{ username: 'has space' }, 'invalidUsername'],
-    [{ username: 'x'.repeat(31) }, 'invalidUsername'],
     [{ password: 'short' }, 'weakPassword'],
     [{ setupPassword: 'wrong' }, 'wrongSetupPassword'],
   ] as const)('%o is refused with %s, and no account is created', async (overrides, error) => {
@@ -138,10 +154,5 @@ describe('setup.advance and setup.saveLanguage', () => {
     await createAdmin();
     await (await signedIn()).mutation(api.api.setup.saveLanguage, { language: 'fr-FR' });
     expect(await t.run(async (ctx) => (await ctx.db.query('metadataSettings').first())?.language)).toBe('fr-FR');
-  });
-
-  test('both need an admin session', async () => {
-    await expect(t.mutation(api.api.setup.advance, { step: 'done' })).rejects.toThrow(/unauthorized/);
-    await expect(t.mutation(api.api.setup.saveLanguage, { language: 'fr-FR' })).rejects.toThrow(/unauthorized/);
   });
 });

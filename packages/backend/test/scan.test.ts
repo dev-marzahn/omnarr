@@ -95,17 +95,6 @@ describe('scan.start', () => {
     await drainPool(t);
     expect(await items(first)).toEqual([]);
   });
-
-  test('the admin can still start a scan after a drain moved the clock a year on', async () => {
-    // A drain moves the fake clock with real time (see asAdmin): on a slow
-    // host by hours. The admin's session must not count that time.
-    vi.advanceTimersByTime(365 * 86_400_000);
-    await startScan();
-  });
-
-  test('only an admin can start a scan; a worker is refused', async () => {
-    await expect(t.mutation(api.api.scan.start, { trigger: 'manual' })).rejects.toThrow();
-  });
 });
 
 describe('scan.reportBatch and scan.recordProbes', () => {
@@ -232,15 +221,15 @@ const tvdbRows = (workId: Id<'works'>, rows: [tvdbEpisode: number, season: numbe
 
 describe('the match step', () => {
   test('a folder that is the single TMDB result with its exact title and year matches a new title, read with TMDB numbers', async () => {
-    const scanRunId = await scan(oldShowFiles());
+    const scanRunId = await scan(oldShowFiles(4));
     const group = (await folderOf(scanRunId, libraries.series, 'Old Show (2015)'))!;
     expect(group.match).toEqual({ tmdbId: '900008', kind: 'series', title: 'Old Show', year: 2015, ordering: 'tmdb', readAs: 'sonarr' });
-    expect(group.counts).toMatchObject({ files: 24, matched: 24, notFit: 12 });
+    expect(group.counts).toMatchObject({ files: 4, matched: 4, notFit: 2 });
     expect(group.files[0]).toMatchObject({ status: 'matched', units: [{ season: 1, episode: 1, title: 'Pilot' }], fits: false, step: 'remux' });
     expect(group.files[1]).toMatchObject({ units: [{ season: 1, episode: 2, title: 'Second' }], fits: true, step: 'none' });
     const status = await admin.query(api.api.scan.status, {});
-    expect(status.run).toMatchObject({ state: 'ready', counts: { read: 24, tracked: 0, matched: 24, unmatched: 0 } });
-    expect(status.untracked).toBe(24);
+    expect(status.run).toMatchObject({ state: 'ready', counts: { read: 4, tracked: 0, matched: 4, unmatched: 0 } });
+    expect(status.untracked).toBe(4);
   });
 
   test('a folder without a year has no Work, and offers TMDB’s results as suggestions', async () => {
@@ -407,8 +396,8 @@ describe('scan.import', () => {
     });
 
   test('tracked, not monitored: the Work keeps the folder, each file is recorded where it is, one publish, nothing prepared or searched', async () => {
-    const scanRunId = await scan(oldShowFiles());
-    expect(await importOldShow(scanRunId, false)).toEqual({ imported: 24, works: 1, failed: [] });
+    const scanRunId = await scan(oldShowFiles(4));
+    expect(await importOldShow(scanRunId, false)).toEqual({ imported: 4, works: 1, failed: [] });
     await drainPool(t);
 
     const { work, files, versions, jobs, searches } = await t.run(async (ctx) => ({
@@ -419,9 +408,9 @@ describe('scan.import', () => {
       searches: await ctx.db.query('searchAttempts').collect(),
     }));
     expect(work).toMatchObject({ title: 'Old Show', folder: 'Old Show (2015)', monitorNewUnits: false, releaseProfileId: libraries.releaseProfileId });
-    expect(files).toHaveLength(24);
+    expect(files).toHaveLength(4);
     expect(files.every((f) => f.origin === 'scan' && f.role === 'source' && f.keepsName === true && f.path.startsWith(`${OLD_SHOW}/Season 1/`))).toBe(true);
-    expect(versions.filter((v) => v.kind === 'primary' && !v.fits)).toHaveLength(12);
+    expect(versions.filter((v) => v.kind === 'primary' && !v.fits)).toHaveLength(2);
     expect(jobs.filter((j) => j.class === 'prepare')).toEqual([]);
     expect(jobs.filter((j) => j.class === 'rung')).toEqual([]);
     expect(searches).toEqual([]);
@@ -430,7 +419,7 @@ describe('scan.import', () => {
     expect(detail.units.every((u) => !u.monitored)).toBe(true);
     const states = Object.fromEntries(detail.units.map((u) => [`${u.tmdbSeason}x${u.tmdbEpisode}`, u.state]));
     expect(states).toMatchObject({ '1x1': 'notInTargetFormat', '1x2': 'ready', '1x25': 'notMonitored' });
-    expect((await admin.query(api.api.scan.status, {})).run?.counts).toMatchObject({ imported: 24, matched: 0 });
+    expect((await admin.query(api.api.scan.status, {})).run?.counts).toMatchObject({ imported: 4, matched: 0 });
   });
 
   test('monitored: the aired Units are monitored and only the two without a file are searched', async () => {

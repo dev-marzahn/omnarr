@@ -4,7 +4,6 @@
 //
 //   GET  /_fake/requests            the request log, control routes left out
 //   POST /_fake/publish             lists the held entries, published now
-//   POST /_fake/failure?kind=…      ddosGuard, brokenPage, or none
 //
 // With NYAA_CATALOGUE=e2e it lists the nyaa scenario's torrents
 // (../torrent/catalogue.ts), magnets naming the web seed's tracker, and 80
@@ -16,7 +15,7 @@ import { createServer, type Server } from 'node:http';
 import { fileURLToPath } from 'node:url';
 
 import { nyaaCatalogue, TRACKER_URL } from '../torrent/catalogue.ts';
-import { createNyaaHandler, type NyaaFailure, type NyaaHandler, type NyaaItem } from './handler.ts';
+import { createNyaaHandler, type NyaaHandler, type NyaaItem } from './handler.ts';
 
 /** The guids `/_fake/publish` lists; the rest are listed from the start. */
 const HELD = new Set(['sl-n-03']);
@@ -51,8 +50,6 @@ export function e2eNyaaItems(): { listed: NyaaItem[]; held: NyaaItem[] } {
   };
 }
 
-const FAILURES = ['ddosGuard', 'brokenPage'] as const;
-
 export function createNyaaFake(options: { origin: string; listed: NyaaItem[]; held?: NyaaItem[] }): { server: Server } & Omit<NyaaHandler, 'handle'> {
   const fake = createNyaaHandler({ items: options.listed, origin: options.origin });
   let listed = options.listed;
@@ -67,13 +64,6 @@ export function createNyaaFake(options: { origin: string; listed: NyaaItem[]; he
       listed = [...listed, ...held.map((item) => ({ ...item, publishedAt: new Date().toISOString() }))];
       held = [];
       fake.setItems(listed);
-      return void res.writeHead(204).end();
-    }
-    if (url.pathname === '/_fake/failure' && req.method === 'POST') {
-      const kind = url.searchParams.get('kind');
-      const failure = FAILURES.find((name) => name === kind);
-      if (!failure && kind !== 'none') return void res.writeHead(400).end(`kind must be ${FAILURES.join(', ')} or none`);
-      fake.setFailure(failure ? ({ kind: failure } as NyaaFailure) : undefined);
       return void res.writeHead(204).end();
     }
     const headers = new Headers();

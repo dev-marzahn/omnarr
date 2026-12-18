@@ -29,31 +29,35 @@ function fakeAuth() {
 /** A Convex client that, like ConvexClient, fetches a token only when setAuth is called. */
 function fakeConvex() {
   const tokens: (string | null)[] = [];
+  const pending: Promise<void>[] = [];
   const convex: ConvexAuthTarget = {
     setAuth: vi.fn((fetchToken: () => Promise<string | null | undefined>) => {
-      void fetchToken().then((token) => tokens.push(token ?? null));
+      pending.push(fetchToken().then((token) => void tokens.push(token ?? null)));
     }),
   };
-  return { convex, tokens };
+  return { convex, tokens, settled: () => Promise.all(pending) };
 }
 
 describe('connectConvexAuth', () => {
   test('a sign-in after the client started gives Convex the new session token, without a reload', async () => {
     const { auth, signIn } = fakeAuth();
-    const { convex, tokens } = fakeConvex();
+    const { convex, tokens, settled } = fakeConvex();
     connectConvexAuth(convex, auth);
-    await vi.waitFor(() => expect(tokens).toEqual([null]));
+    await settled();
+    expect(tokens).toEqual([null]);
 
     signIn('session-jwt');
-    await vi.waitFor(() => expect(tokens).toEqual([null, 'session-jwt']));
+    await settled();
+    expect(tokens).toEqual([null, 'session-jwt']);
   });
 
   test('a sign-out drops the token', async () => {
     const { auth, signIn, signOut } = fakeAuth();
-    const { convex, tokens } = fakeConvex();
+    const { convex, tokens, settled } = fakeConvex();
     connectConvexAuth(convex, auth);
     signIn('session-jwt');
     signOut();
-    await vi.waitFor(() => expect(tokens.at(-1)).toBeNull());
+    await settled();
+    expect(tokens.at(-1)).toBeNull();
   });
 });

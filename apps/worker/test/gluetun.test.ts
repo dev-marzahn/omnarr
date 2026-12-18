@@ -1,7 +1,7 @@
 // The gluetun reader against a fake of v3.41.3's control and
 // health servers: the API key on every control call, a 5 s timeout, and only
 // the three read routes the key's role allows, plus the health server.
-import { afterEach, beforeEach, describe, expect, test } from 'vite-plus/test';
+import { afterEach, beforeEach, describe, expect, test, vi } from 'vite-plus/test';
 
 import { gluetunReader, type GluetunReader } from '../src/clients/gluetun.ts';
 import { startFakeGluetun, type FakeGluetun } from './fakes/gluetun.ts';
@@ -16,7 +16,10 @@ beforeEach(async () => {
   fake = await startFakeGluetun(KEY);
   reader = gluetunReader({ url: fake.url, healthUrl: fake.url, apiKey: KEY });
 });
-afterEach(() => fake.close());
+afterEach(async () => {
+  vi.useRealTimers();
+  await fake.close();
+});
 
 describe('the control API', () => {
   test('reads the VPN status, the public IP and the forwarded port, each with X-API-Key', async () => {
@@ -46,13 +49,19 @@ describe('the control API', () => {
   });
 
   test('a call that takes longer than the timeout fails', async () => {
-    fake.delayMs = 300;
-    const quick = gluetunReader({ url: fake.url, healthUrl: fake.url, apiKey: KEY, timeoutMs: 50 });
-    await expect(quick.vpnStatus(signal)).rejects.toThrow('Gluetun did not answer in time (GET /v1/vpn/status).');
-  });
-
-  test('the default timeout is 5 s', () => {
-    expect(gluetunReader({ url: fake.url, healthUrl: fake.url, apiKey: KEY }).timeoutMs).toBe(5000);
+    const gate = Promise.withResolvers<void>();
+    fake.hold = gate.promise;
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      const quick = gluetunReader({ url: fake.url, healthUrl: fake.url, apiKey: KEY, timeoutMs: 25 });
+      const pending = quick.vpnStatus(signal).catch((caught: unknown) => caught);
+      await vi.advanceTimersByTimeAsync(25);
+      const error = await pending;
+      expect(error).toBeInstanceOf(Error);
+      expect((error as Error).message).toBe('Gluetun did not answer in time (GET /v1/vpn/status).');
+    } finally {
+      gate.resolve();
+    }
   });
 
   test('an unreachable gluetun fails without its URL', async () => {

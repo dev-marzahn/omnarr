@@ -93,7 +93,15 @@ describe('upsertBatch', () => {
       supported: true,
       pendingUpdate: { sha256: 'a2', reason: 'unknownFilter', detail: 'foo in search.fields.title' },
     });
-    // A later fixed file replaces it and clears the pending update.
+    expect(await files()).toEqual({ alpha: 'id: alpha\n# a1' });
+    const admin = await asAdmin(t);
+    expect(await admin.query(api.sites.definitions.list, {})).toEqual([
+      expect.objectContaining({
+        definitionId: 'alpha',
+        support: { ok: true },
+        pendingUpdate: { sha256: 'a2', reason: 'unknownFilter', detail: 'foo in search.fields.title' },
+      }),
+    ]);
     await upsert([row('alpha', 'a3')]);
     const [fixed] = await stored();
     expect(fixed).toMatchObject({ sha256: 'a3', supported: true });

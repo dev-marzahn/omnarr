@@ -84,20 +84,29 @@ describe('issues.list and issues.counts', () => {
   });
 
   test('a fix that is running moves its Issue to In progress with the stage; the run succeeding resolves it', async () => {
-    const issue = await badReleaseAtLimit();
-    await act(issue._id, 'tryNextBest');
+    const [initial] = await h.all('grabs');
+    await h.admin.mutation(api.api.units.cancelGrab, { grabId: initial!._id });
+    await h.settle();
+    const e1 = await h.unit(workId, 1, 1);
+    const issueId = await h.t.run((ctx) => raiseIssue(ctx, { code: 'missingArticles', unitId: e1._id, grabId: initial!._id }));
+    await act(issueId, 'tryNextBest');
 
     // The next-best search is running: nothing to click until it ends.
-    expect((await list()).inProgress).toEqual([expect.objectContaining({ issueId: issue._id, inProgress: expect.objectContaining({ stage: 'searching' }) })]);
+    expect((await list()).inProgress).toEqual([expect.objectContaining({ issueId, inProgress: expect.objectContaining({ stage: 'searching' }) })]);
     await h.settle();
     const grab = (await h.all('grabs')).at(-1)!;
     expect((await list()).inProgress).toEqual([expect.objectContaining({ inProgress: { grabId: grab._id, stage: 'grabbed' } })]);
     expect(await counts()).toEqual({ needsAction: 0, inProgress: 1, system: 0 });
 
-    await succeed();
+    await w.submitAll();
+    await h.settle();
+    await w.completed(await h.activeDownload(grab._id));
+    await h.settle();
+    await w.importAll();
+    await h.settle();
     const after = await list();
     expect([after.needsAction, after.inProgress]).toEqual([[], []]);
-    expect(after.resolved).toEqual([expect.objectContaining({ issueId: issue._id, state: 'resolved', resolvedAt: expect.any(Number) })]);
+    expect(after.resolved).toEqual([expect.objectContaining({ issueId, state: 'resolved', resolvedAt: expect.any(Number) })]);
   });
 
   test('a paused run is not running: its workflowPaused Issue needs action', async () => {

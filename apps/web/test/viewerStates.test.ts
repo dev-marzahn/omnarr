@@ -5,7 +5,7 @@ import type { PlayerWorkState, PlaySourceFormat, WorkKind } from '@omnarr/contra
 import { describe, expect, test } from 'vite-plus/test';
 
 import { dayWords, localDate, msToNextLocalDay, shortDate } from '../lib/viewerDates';
-import { isPlayable, shownState, stateBadge, titleBlock, unitSentence } from '../lib/viewerStates';
+import { isPlayable, stateBadge, titleBlock, unitSentence } from '../lib/viewerStates';
 
 const TODAY = '2026-11-30';
 const KINDS: WorkKind[] = ['series', 'movie'];
@@ -49,9 +49,8 @@ describe('dates', () => {
 
 describe('the Viewer states', () => {
   test('an airs date already past reads as Coming soon; today and later keep it', () => {
-    expect(shownState({ name: 'airs', airDate: '2026-11-29' }, TODAY)).toEqual({ name: 'comingSoon' });
-    expect(shownState({ name: 'airs', airDate: TODAY }, TODAY)).toEqual({ name: 'airs', airDate: TODAY });
     expect(stateBadge({ name: 'airs', airDate: '2026-11-29' }, 'series', TODAY)?.label).toBe('Coming soon');
+    expect(stateBadge({ name: 'airs', airDate: TODAY }, 'series', TODAY)?.label).toBe('Airs today');
   });
 
   test('only Playable plays, whatever the date', () => {

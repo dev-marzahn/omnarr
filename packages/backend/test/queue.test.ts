@@ -1,4 +1,5 @@
 import { DEFAULT_LIMITS, type JobPayload, PROTOCOL_VERSION } from '@omnarr/contracts';
+import * as fc from 'fast-check';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vite-plus/test';
 
 import { api, internal } from '../convex/_generated/api';
@@ -49,11 +50,6 @@ describe('enqueue', () => {
     expect(second).toBe(first);
     expect(await t.run((ctx) => ctx.db.query('jobs').collect())).toHaveLength(1);
   });
-
-  test('takes maxAttempts from DEFAULT_LIMITS for the class', async () => {
-    const jobId = await enqueue();
-    expect(await job(jobId)).toMatchObject({ class: 'maintenance', status: 'queued', attempt: 0, maxAttempts: DEFAULT_LIMITS.maxAttempts.maintenance });
-  });
 });
 
 describe('queue', () => {
@@ -87,39 +83,26 @@ describe('claim', () => {
     const prioritized = (key: string, priority?: number) =>
       t.mutation(internal.jobs.queue.enqueue, { payload: cleanStaging(`/${key}`), idempotencyKey: key, ...(priority === undefined ? {} : { priority }) });
 
-    test('the lowest priority first, the oldest first within a priority, and an absent priority reads as 0', async () => {
-      const video = await prioritized('video', 3);
-      const profileEdit = await prioritized('profileEdit', 2);
-      const none = await prioritized('none');
-      const zero = await prioritized('zero', 0);
-      const laterProfileEdit = await prioritized('laterProfileEdit', 2);
-      expect((await claim(5)).map((leased) => leased.jobId)).toEqual([none, zero, profileEdit, laterProfileEdit, video]);
-    });
-
-    test('an older priority-0 job comes before a newer job without one', async () => {
-      const zero = await prioritized('zero', 0);
-      const none = await prioritized('none');
-      expect((await claim(2)).map((leased) => leased.jobId)).toEqual([zero, none]);
-    });
-
-    test('is stored when given above 0; 0 is stored as absent, so both sort as one priority', async () => {
-      const given = await prioritized('given', 2);
-      const zero = await prioritized('zero', 0);
-      const none = await prioritized('none');
-      expect((await job(given))!.priority).toBe(2);
-      expect((await job(zero))!.priority).toBeUndefined();
-      expect((await job(none))!.priority).toBeUndefined();
-      expect(await t.query(api.jobs.queue.queue, { ...worker, classes: ['maintenance'] })).toEqual([{ class: 'maintenance', count: 3 }]);
-      expect(await claim(3)).toHaveLength(3);
-    });
-
-    test('enqueueWith stores it too', async () => {
-      const jobId = await t.run(async (ctx) => {
-        const { enqueueWith } = await import('../convex/jobs/queue');
-        const { jobId } = await enqueueWith(ctx, { class: 'maintenance', idempotencyKey: 'with', priority: 3 }, async () => cleanStaging('/with'));
-        return jobId;
-      });
-      expect((await job(jobId))!.priority).toBe(3);
+    test('claims lowest priority first, oldest first within a priority, treating absent and 0 identically', async () => {
+      let run = 0;
+      await fc.assert(
+        fc.asyncProperty(fc.array(fc.option(fc.integer({ min: 0, max: 4 }), { nil: undefined }), { minLength: 1, maxLength: 6 }), async (priorities) => {
+          const prefix = `p${++run}`;
+          const enqueued: { id: Id<'jobs'>; effective: number; order: number; given: number | undefined }[] = [];
+          for (const [order, priority] of priorities.entries()) {
+            const id = await prioritized(`${prefix}-${order}`, priority);
+            enqueued.push({ id, effective: priority ?? 0, order, given: priority });
+          }
+          for (const entry of enqueued) {
+            expect((await job(entry.id))!.priority).toBe(entry.given && entry.given > 0 ? entry.given : undefined);
+          }
+          expect(await t.query(api.jobs.queue.queue, { ...worker, classes: ['maintenance'] })).toEqual([{ class: 'maintenance', count: enqueued.length }]);
+          const claimed = await claim(enqueued.length);
+          const expected = [...enqueued].sort((a, b) => a.effective - b.effective || a.order - b.order).map((entry) => entry.id);
+          expect(claimed.map((leased) => leased.jobId)).toEqual(expected);
+        }),
+        { numRuns: 15, examples: [[[3, 2, undefined, 0, 2]], [[0, undefined]]] },
+      );
     });
   });
 

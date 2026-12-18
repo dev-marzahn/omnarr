@@ -80,7 +80,7 @@ const endStoppedSearches = () => t.mutation(internal.pipeline.search.endStoppedS
 
 async function runClockFor(ms: number) {
   const until = Date.now() + ms;
-  while (Date.now() < until) await vi.advanceTimersByTimeAsync(1_000);
+  while (Date.now() < until) await vi.advanceTimersByTimeAsync(30_000);
 }
 
 const bookNyaaSlotsAhead = (ms: number) =>

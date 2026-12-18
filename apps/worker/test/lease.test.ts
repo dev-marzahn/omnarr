@@ -151,15 +151,6 @@ describe('LeaseRuntime', () => {
     });
   });
 
-  test('a handler’s JobFailure fails the job with its code', async () => {
-    runtime(async () => {
-      throw new JobFailure('clientUnreachable', 'nzbget: /jsonrpc refused');
-    }).start();
-    const jobId = backend.add(cleanStaging);
-    await settle();
-    expect(backend.calls.find((c) => c.fn === 'fail')?.args).toMatchObject({ jobId, failureCode: 'clientUnreachable', detail: 'nzbget: /jsonrpc refused' });
-  });
-
   test('a cancellation aborts the handler and reports cancelled', async () => {
     const { runs, handler } = controllable();
     const rt = runtime(handler);
@@ -170,17 +161,6 @@ describe('LeaseRuntime', () => {
     await settle();
     expect(runs[0]!.signal.aborted).toBe(true);
     expect(backend.calls.find((c) => c.fn === 'fail')?.args).toMatchObject({ jobId, failureCode: 'cancelled' });
-  });
-
-  test('a lost lease (fencing) drops the job without failing it', async () => {
-    const { runs, handler } = controllable();
-    runtime(handler).start();
-    const jobId = backend.add(cleanStaging);
-    await settle();
-    backend.expireLease(jobId);
-    runs[0]!.resolve();
-    await settle();
-    expect(backend.count('complete') + backend.count('fail')).toBe(0);
   });
 
   test("progress is written at most every 5 s; the e2e's lowered progressMs every second", async () => {

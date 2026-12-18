@@ -747,7 +747,7 @@ export async function createAdmin(d: Deployment, setupPassword = secrets.setupPa
 }
 
 export async function connectWorker(d: Deployment): Promise<void> {
-  startWorker('worker');
+  startWorker();
   await waitFor(
     'the worker to connect',
     async () => {
@@ -761,15 +761,13 @@ export async function connectWorker(d: Deployment): Promise<void> {
   );
 }
 
-/** Starts (or restarts) a worker profile: `worker`, or `worker-old` for the old-worker tests. */
-export const startWorker = (profile: 'worker' | 'worker-old') => compose(['up', '-d', profile], ['test', profile]);
+export const startWorker = () => compose(['up', '-d', 'worker'], ['test', 'worker']);
 
 /** The second indexer starts answering every request with its API limit (error 500). */
 export function limitSecondIndexer(): void {
   limitedFailure = 'limit500';
   compose(['up', '-d', '--wait', 'newznab-limited']);
 }
-export const stopWorker = (profile: 'worker' | 'worker-old') => compose(['stop', profile], ['test', profile]);
 /** The worker dies at once (SIGKILL, as `docker kill`), with no chance to release its jobs. */
 export const killWorker = () => compose(['kill', 'worker'], ['test', 'worker']);
 /**
@@ -796,12 +794,6 @@ export function sitesFake<T = void>(path: string, method: 'GET' | 'POST' = 'GET'
   return (out ? JSON.parse(out) : undefined) as T;
 }
 
-/** The scene-mapping fake's request log, read from inside its container (fakes/scenemapping/server.ts). */
-export function sceneMappingRequests(): { path: string; userAgent?: string }[] {
-  const script = `fetch('http://127.0.0.1:4150/_fake/requests').then(async (r) => process.stdout.write(await r.text()))`;
-  return JSON.parse(compose(['exec', '-T', 'scenemapping', 'node', '-e', script]));
-}
-
 /** The files under a folder of the /data volume, relative to it and sorted, read inside the running worker. */
 export const dataFiles = (folder: string): string[] =>
   compose(['exec', '-T', 'worker', 'find', folder, '-type', 'f'], ['test', 'worker'])
@@ -817,9 +809,9 @@ export const dataFolders = (folder: string): string[] =>
     .filter(Boolean)
     .map((path) => path.slice(folder.length + 1))
     .sort();
-export const logs = (service: string) => compose(['logs', '--no-color', service], ['test', 'worker', 'worker-old']);
+export const logs = (service: string) => compose(['logs', '--no-color', service], ['test', 'worker']);
 /** The same, each line with Docker's timestamp: the e2e measures job times from the worker's log. */
-export const timestampedLogs = (service: string) => compose(['logs', '--no-color', '--timestamps', service], ['test', 'worker', 'worker-old']);
+export const timestampedLogs = (service: string) => compose(['logs', '--no-color', '--timestamps', service], ['test', 'worker']);
 
 export function plantedSecrets(): string[] {
   const tryRead = (read: () => string[]): string[] => {
@@ -934,18 +926,7 @@ export async function down(): Promise<void> {
   const started = Date.now();
   spawnSync(
     'docker',
-    [
-      'compose',
-      '-p',
-      PROJECT,
-      ...composeFiles(),
-      ...['test', 'worker', 'worker-old'].flatMap((p) => ['--profile', p]),
-      'down',
-      '-v',
-      '--remove-orphans',
-      '--timeout',
-      '1',
-    ],
+    ['compose', '-p', PROJECT, ...composeFiles(), ...['test', 'worker'].flatMap((p) => ['--profile', p]), 'down', '-v', '--remove-orphans', '--timeout', '1'],
     {
       env: composeEnv(),
       stdio: 'ignore',

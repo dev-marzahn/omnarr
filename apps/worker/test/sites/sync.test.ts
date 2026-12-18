@@ -11,7 +11,7 @@ import { strToU8, zipSync } from 'fflate';
 import { afterEach, beforeEach, describe, expect, test } from 'vite-plus/test';
 
 import type { SitesBackend } from '../../src/convex.ts';
-import { BATCH_BYTES, BYTES_PER_SECOND, batches as splitBatches, syncDefinitions } from '../../src/sites/sync.ts';
+import { BATCH_BYTES, BYTES_PER_SECOND, syncDefinitions } from '../../src/sites/sync.ts';
 import { JSONSITE_YML, LANTERN_YML, variant } from './fixtures.ts';
 
 const LEASE = { jobId: 'job1' as UpsertDefinitionsRequest['jobId'], leaseEpoch: 1 };
@@ -35,7 +35,7 @@ function fakeBackend() {
 const NYAA_LIKE = variant(LANTERN_YML, 'id: lanternsite', 'id: nyaasi');
 const PRIVATE = variant(variant(LANTERN_YML, 'id: lanternsite', 'id: privy'), 'type: public', 'type: private');
 
-const zip = (files: Record<string, string>) => zipSync(Object.fromEntries(Object.entries(files).map(([name, text]) => [name, strToU8(text)])));
+const zip = (files: Record<string, string>) => zipSync(Object.fromEntries(Object.entries(files).map(([name, text]) => [name, strToU8(text)])), { level: 0 });
 
 let customDir: string;
 beforeEach(async () => {
@@ -108,7 +108,15 @@ describe('syncDefinitions', () => {
   test('more than 50 files go in batches of 50', async () => {
     const { backend, batches } = fakeBackend();
     const files = Object.fromEntries(Array.from({ length: 120 }, (_, i) => [`site${i}.yml`, variant(LANTERN_YML, 'id: lanternsite', `id: site${i}`)]));
-    await syncDefinitions({ backend, lease: LEASE, url: 'https://defs.test/master', customDir, fetch: async () => new Response(zip(files)), log: () => {} });
+    await syncDefinitions({
+      backend,
+      lease: LEASE,
+      url: 'https://defs.test/master',
+      customDir,
+      fetch: async () => new Response(zip(files)),
+      log: () => {},
+      sleep: async () => {},
+    });
     expect(batches.map((batch) => batch.rows.length)).toEqual([50, 50, 20]);
   });
 
@@ -156,10 +164,21 @@ describe('syncDefinitions', () => {
       expect(sent[i]! - sent[i - 1]!).toBeGreaterThanOrEqual((bytesOf(batches[i - 1]!) / BYTES_PER_SECOND) * 1000 - 0.001);
   });
 
-  test('a single row over 256 KB goes alone', () => {
-    const big = { definitionId: 'big', source: 'upstream' as const, sha256: 'b', yaml: 'x'.repeat(BATCH_BYTES), support: { ok: true as const } };
-    const small = { ...big, definitionId: 'small', yaml: 'y' };
-    expect(splitBatches([small, big, small]).map((batch) => batch.rows.map((row) => row.definitionId))).toEqual([['small'], ['big'], ['small']]);
+  test('a single row over 256 KB goes alone', async () => {
+    const { backend, batches } = fakeBackend();
+    const big = `${variant(LANTERN_YML, 'id: lanternsite', 'id: big')}\n# ${'x'.repeat(BATCH_BYTES)}\n`;
+    const smallA = variant(LANTERN_YML, 'id: lanternsite', 'id: a');
+    const smallB = variant(LANTERN_YML, 'id: lanternsite', 'id: b');
+    await syncDefinitions({
+      backend,
+      lease: LEASE,
+      url: 'https://defs.test/master',
+      customDir,
+      fetch: async () => new Response(zip({ 'a.yml': smallA, 'big.yml': big, 'b.yml': smallB })),
+      log: () => {},
+      sleep: async () => {},
+    });
+    expect(batches.map((batch) => batch.rows.map((row) => row.definitionId))).toEqual([['a'], ['big'], ['b']]);
   });
 
   test.each([

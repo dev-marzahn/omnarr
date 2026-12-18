@@ -11,6 +11,7 @@ import type { ClientStatus, DesiredClientConfig, FailureCode } from '@omnarr/con
 
 import { errorFailureCode, qbittorrentState } from '../failures.ts';
 import { JobFailure } from '../runtime/lease.ts';
+import { sleep, type Sleep } from '../runtime/timeout.ts';
 import type { ClientItem, ClientRuntimeReading, DownloadClient, FetchedRelease, SubmitOptions } from './downloadClient.ts';
 
 export type QbittorrentOptions = {
@@ -32,6 +33,7 @@ export type QbittorrentOptions = {
   /** How often an incomplete torrent's trackers are read (5 minutes). */
   trackerPollMs?: number;
   now?: () => number;
+  sleep?: Sleep;
 };
 
 export type QbittorrentClient = DownloadClient & {
@@ -138,6 +140,7 @@ export function qbittorrentClient(options: QbittorrentOptions): QbittorrentClien
   const base = `${options.url.replace(/\/+$/, '')}/api/v2/`;
   const timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
   const now = options.now ?? Date.now;
+  const wait = options.sleep ?? sleep;
   const trackerPollMs = options.trackerPollMs ?? 5 * 60_000;
   let cookie: string | undefined;
   /** Per incomplete torrent: its last tracker reading and when it was taken. */
@@ -262,11 +265,11 @@ export function qbittorrentClient(options: QbittorrentOptions): QbittorrentClien
 
   /** Polls `torrents/info?hashes=` until the new torrent is listed, for up to `addWaitMs`. */
   async function waitListed(hash: string, signal: AbortSignal): Promise<boolean> {
-    const deadline = Date.now() + (options.addWaitMs ?? 10_000);
+    const deadline = now() + (options.addWaitMs ?? 10_000);
     for (;;) {
       if ((await info({ hashes: hash }, signal)).length > 0) return true;
-      if (Date.now() >= deadline) return false;
-      await new Promise((resolve) => setTimeout(resolve, options.addPollMs ?? 250));
+      if (now() >= deadline) return false;
+      await wait(options.addPollMs ?? 250, signal);
     }
   }
 

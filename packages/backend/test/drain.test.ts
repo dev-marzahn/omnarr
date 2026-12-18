@@ -2,11 +2,12 @@ import { afterEach, beforeEach, expect, test, vi } from 'vite-plus/test';
 
 import { api, internal } from '../convex/_generated/api';
 import { TMDB_LIMITS } from '../convex/metadata/tmdb';
-import { asAdmin, drainPool, HELD_PUMPS_THAT_MEAN_REAL_WORK_HUNG, IDLE_STEP_MS, seedLibraries, setup, useMetadataFakes } from './setup';
+import { asAdmin, drainPool, IDLE_STEP_MS, seedLibraries, setup, useMetadataFakes } from './setup';
 
 const realSetTimeout = globalThis.setTimeout;
 const realTurn = () => new Promise((resolve) => realSetTimeout(resolve, 0));
-const STALLED_REAL_TURNS = HELD_PUMPS_THAT_MEAN_REAL_WORK_HUNG / 8;
+const DRAIN_HELD_PUMPS = 64;
+const STALLED_REAL_TURNS = DRAIN_HELD_PUMPS / 8;
 const HOUR = 3_600_000;
 
 type Fetch = typeof globalThis.fetch;
@@ -34,7 +35,7 @@ async function syncDrainedWith(wrapFetch: (tmdb: Fetch) => Fetch) {
   });
   await admin.mutation(api.api.metadata.syncNow, { workId });
   const before = { fake: Date.now(), real: vi.getRealSystemTime() };
-  await drainPool(t);
+  await drainPool(t, { heldPumps: DRAIN_HELD_PUMPS });
   const { metadata, images } = await t.run(async (ctx) => ({
     metadata: await ctx.db
       .query('workMetadata')
@@ -93,7 +94,7 @@ const everyRequestStallingFor =
     return tmdb(input, init);
   };
 
-const BRIEF_STALL_REAL_TURNS = 20;
+const BRIEF_STALL_REAL_TURNS = DRAIN_HELD_PUMPS / 16;
 
 test('images fetched and stored while every fetch stalls for real move the fake clock no further', async () => {
   const unstalled = await syncDrainedWith(everyRequestStallingFor(0));

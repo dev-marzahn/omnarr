@@ -9,8 +9,6 @@
 #   mounts it replaces the shipped bind (Compose merges mounts by target).
 #   OMNARR_DATA_DIR=e2e-data does the same for a release whose files still
 #   mount it in short syntax (stackUpgrade);
-# - the worker starts only with the `worker` profile, so the scenarios start
-#   it; `worker-old` poses as an older release;
 # - the fakes (TMDB, Newznab, NNTP, the Torznab fake, Nyaa, the web seed) and
 #   qBittorrent's internal `swarm` network, so no torrent traffic leaves the
 #   test, and qBittorrent publishes no port;
@@ -42,22 +40,6 @@ services:
       OMNARR_DEFINITIONS_URL: http://sites:4160
     volumes:
       - e2e-data:/data
-
-  # The same image posing as an older release.
-  worker-old:
-    profiles: [worker-old]
-    image: ${E2E_WORKER_IMAGE:?}
-    user: '1000:1000'
-    environment:
-      CONVEX_URL: http://backend:3210
-      WORKER_TOKEN_FILE: /run/omnarr/secrets/worker_token
-      WORKER_ID: worker-old
-      WORKER_PROTOCOL_VERSION: '0'
-      # Its handshake retry, among the rest, lowered as the worker's (the old-worker test waits for a second one).
-      OMNARR_TEST_LIMITS: ${E2E_TEST_LIMITS:-}
-    volumes:
-      - e2e-data:/data
-      - secrets:/run/omnarr/secrets:ro
 
   nzbget:
     volumes:

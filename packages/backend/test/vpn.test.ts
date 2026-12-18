@@ -40,18 +40,13 @@ describe('downloadClients.saveVpn', () => {
     expect(await qbittorrent()).toMatchObject({ enabled: true, configVersion: 1, vpn: { kind: 'wireguardFile', wireguardConf: WG_CONF } });
   });
 
-  test('a change raises configVersion; the same choice again changes nothing', async () => {
+  test('a change raises configVersion and keeps the stored config; the same choice again changes nothing', async () => {
     await saveVpn({ kind: 'wireguardFile', wireguardConf: WG_CONF });
     await saveVpn({ kind: 'wireguardFile', staticForwardedPort: 51413 });
     expect((await qbittorrent())!.configVersion).toBe(2);
-    await saveVpn({ kind: 'wireguardFile', staticForwardedPort: 51413 });
-    expect((await qbittorrent())!.configVersion).toBe(2);
-  });
-
-  test('a save without the config keeps the stored one', async () => {
-    await saveVpn({ kind: 'wireguardFile', wireguardConf: WG_CONF });
-    await saveVpn({ kind: 'wireguardFile', staticForwardedPort: 51413 });
     expect((await qbittorrent())!.vpn).toMatchObject({ wireguardConf: WG_CONF, staticForwardedPort: 51413 });
+    await saveVpn({ kind: 'wireguardFile', staticForwardedPort: 51413 });
+    expect((await qbittorrent())!.configVersion).toBe(2);
   });
 
   test('a WireGuard config with a hostname endpoint is refused with the reason', async () => {
@@ -186,7 +181,7 @@ describe('vpnWait', () => {
     await w.fail(job!, 'vpnDown', 'A VPN is chosen and it is not up.');
     const row = await h.get(job!.jobId);
     expect(row).toMatchObject({ status: 'waiting', attempt: 0, failureCode: 'vpnDown' });
-    expect(Math.abs(row!.availableAt! - (Date.now() + DEFAULT_LIMITS.vpnWaitRetryMs))).toBeLessThan(1000);
+    expect(row!.availableAt).toBe(Date.now() + DEFAULT_LIMITS.vpnWaitRetryMs);
     expect(await h.all('issues')).toEqual([]);
   });
 
@@ -195,7 +190,7 @@ describe('vpnWait', () => {
     try {
       const [job] = await w.claim('download.submit');
       await w.fail(job!, 'vpnDown', 'A VPN is chosen and it is not up.');
-      expect(Math.abs((await h.get(job!.jobId))!.availableAt! - (Date.now() + 5000))).toBeLessThan(1000);
+      expect((await h.get(job!.jobId))!.availableAt).toBe(Date.now() + 5000);
     } finally {
       vi.unstubAllEnvs();
     }

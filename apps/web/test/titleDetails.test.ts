@@ -2,7 +2,7 @@ import type { Id } from '@omnarr/backend/dataModel';
 import type { PlayerWork, TitleDetails } from '@omnarr/contracts';
 import { describe, expect, test } from 'vite-plus/test';
 
-import { certificationLabel, crewLine, episodeFacts, genresLine, titleFacts } from '../lib/titleDetails';
+import { castCharacter, certificationLabel, crewLine, episodeFacts, genresLine, titleFacts } from '../lib/titleDetails';
 
 const NO_DETAILS: TitleDetails = { genres: [], cast: [], crew: [] };
 
@@ -61,6 +61,12 @@ describe('title details', () => {
     expect(crewLine('series', details)).toEqual({ label: 'Created by', names: 'Dan Erickson' });
     expect(crewLine('movie', details)).toEqual({ label: 'Directed by', names: 'Ben Stiller' });
     expect([certificationLabel(NO_DETAILS), genresLine(NO_DETAILS), crewLine('series', NO_DETAILS)]).toEqual([undefined, undefined, undefined]);
+  });
+
+  test('a cast character is prefixed with "as", and absent when TMDB has none', () => {
+    expect(castCharacter('Arthur Penrose')).toBe('as Arthur Penrose');
+    expect(castCharacter(undefined)).toBeUndefined();
+    expect(castCharacter('')).toBe('');
   });
 });
 

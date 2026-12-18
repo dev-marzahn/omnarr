@@ -47,23 +47,21 @@ describe('normalizeTitle (the rule workAliases.normalized stores)', () => {
 });
 
 describe('normalizeReleaseTitle (the blocklist key)', () => {
-  test.each([
-    ['The.Long.Harbor.S01E02.1080p.WEB-DL.DDP5.1.H.264-GRPA', 'the long harbor s01e02 1080p web dl ddp5 1 h 264 grpa'],
-    ['The Long Harbor S01E02 1080p WEB-DL DDP5.1 H.264-GRPA', 'the long harbor s01e02 1080p web dl ddp5 1 h 264 grpa'],
-    ['The_Long_Harbor_S01E02_1080p_WEB-DL_DDP5.1_H.264-GRPA.mkv', 'the long harbor s01e02 1080p web dl ddp5 1 h 264 grpa'],
-  ])('reads separators and the extension alike: %s', (title, key) => {
-    expect(normalizeReleaseTitle(title)).toBe(key);
+  const BASE = 'The.Long.Harbor.S01E02.1080p.WEB-DL.DDP5.1.H.264-GRPA';
+  const BASE_KEY = 'the long harbor s01e02 1080p web dl ddp5 1 h 264 grpa';
+
+  test('reads dot, space and underscore separators and container extensions alike', () => {
+    const tokens = ['The', 'Long', 'Harbor', 'S01E02', '1080p', 'WEB-DL', 'DDP5.1', 'H.264-GRPA'];
+    expect(normalizeReleaseTitle(BASE)).toBe(BASE_KEY);
+    for (const sep of ['.', ' ', '_']) {
+      for (const ext of ['', '.mkv', '.mp4', '.MKV', '.avi']) {
+        expect(normalizeReleaseTitle(`${tokens.join(sep)}${ext}`)).toBe(BASE_KEY);
+      }
+    }
   });
 
-  test.each([
-    'The.Long.Harbor.S01E02.1080p.WEB-DL.DDP5.1.H.264-GRPA-Obfuscated',
-    'The.Long.Harbor.S01E02.1080p.WEB-DL.DDP5.1.H.264-GRPA-postbot',
-    'The.Long.Harbor.S01E02.1080p.WEB-DL.DDP5.1.H.264-GRPA[eztv]',
-    'The.Long.Harbor.S01E02.1080p.WEB-DL.DDP5.1.H.264-GRPA[rartv]',
-    'The.Long.Harbor.S01E02.1080p.WEB-DL.DDP5.1.H.264-GRPA-Scrambled',
-    'The.Long.Harbor.S01E02.1080p.WEB-DL.DDP5.1.H.264-GRPA-xpost',
-  ])('a re-post keeps the same key: %s', (title) => {
-    expect(normalizeReleaseTitle(title)).toBe(normalizeReleaseTitle('The.Long.Harbor.S01E02.1080p.WEB-DL.DDP5.1.H.264-GRPA'));
+  test.each(['-Obfuscated', '-postbot', '[eztv]', '[rartv]', '-Scrambled', '-xpost'])('a re-post suffix keeps the same key: %s', (suffix) => {
+    expect(normalizeReleaseTitle(`${BASE}${suffix}`)).toBe(BASE_KEY);
   });
 
   // The indexer lists one anime post under two spellings.

@@ -16,6 +16,7 @@ import {
 } from '@omnarr/contracts';
 
 import { JobFailure } from '../runtime/lease.ts';
+import { withTimeout } from '../runtime/timeout.ts';
 
 const run = promisify(execFile);
 
@@ -217,15 +218,15 @@ export function summarize(output: FfprobeOutput, frameSideData?: FfprobeSideData
  * path, never a URL.
  */
 export async function probe(path: string, signal: AbortSignal, options: { timeoutMs?: number } = {}): Promise<ProbeSummary> {
-  const ffprobe = async (args: string[]) => {
-    const { stdout } = await run('ffprobe', [...args, path], {
-      signal,
-      timeout: options.timeoutMs ?? DEFAULT_LIMITS.ffprobeTimeoutMs,
-      killSignal: 'SIGKILL',
-      maxBuffer: 16 * 1024 * 1024,
+  const ffprobe = async (args: string[]) =>
+    withTimeout(signal, options.timeoutMs ?? DEFAULT_LIMITS.ffprobeTimeoutMs, async (combined) => {
+      const { stdout } = await run('ffprobe', [...args, path], {
+        signal: combined,
+        killSignal: 'SIGKILL',
+        maxBuffer: 16 * 1024 * 1024,
+      });
+      return JSON.parse(stdout) as unknown;
     });
-    return JSON.parse(stdout) as unknown;
-  };
   try {
     const output = (await ffprobe(STREAM_ARGS)) as FfprobeOutput;
     const video = output.streams?.find((stream) => stream.codec_type === 'video' && stream.disposition?.attached_pic !== 1);

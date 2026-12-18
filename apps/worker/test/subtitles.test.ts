@@ -9,6 +9,7 @@ import { join } from 'node:path';
 import type { Comparison, ProbeSummary } from '@omnarr/contracts';
 import { afterEach, beforeEach, describe, expect, test } from 'vite-plus/test';
 
+import { runChild } from '../src/media/prepare.ts';
 import { summarize } from '../src/media/probe.ts';
 import { extractSubtitles } from '../src/media/subtitles.ts';
 import { MEDIA, mediaTools } from './fixtures/media/tools.ts';
@@ -47,6 +48,7 @@ const run = (comparison: Comparison, extra: { onProgress?: (fraction: number) =>
     outDir: join(dir, 'subs'),
     logPath: join(dir, 'ffmpeg.log'),
     signal: new AbortController().signal,
+    run: runChild,
     ...extra,
   });
 const ffmpegRuns = async () => (await readFile(join(dir, 'ffmpeg.log'), 'utf8')).match(/^\$ ffmpeg /gm)?.length ?? 0;

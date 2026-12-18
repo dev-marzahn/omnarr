@@ -14,6 +14,7 @@
     "ready": "vp run -r build && vp check && vp run -r test",
     "build": "vp run -r build",
     "test": "vp run -r test",
+    "coverage": "vp run -r --log grouped coverage --coverage.reporter=text-summary",
     "codegen": "node scripts/codegen.ts",
     "auth:schema": "node scripts/auth-schema.ts",
     "check-ports": "node scripts/check-ports.ts",
@@ -23,6 +24,7 @@
   },
   "devDependencies": {
     "@types/node": "catalog:",
+    "@vitest/coverage-v8": "catalog:",
     "typescript": "catalog:",
     "vite": "catalog:",
     "vite-plus": "catalog:"
@@ -52,6 +54,7 @@
     "@iconify-json/lucide": "1.2.149",
     "@nuxt/ui": "^4.12.2",
     "@types/node": "^26.6.6",
+    "@vitest/coverage-v8": "5.1.0",
     "auth": "1.7.25",
     "better-auth": "1.7.25",
     "convex": "^1.50.0",
@@ -60,6 +63,7 @@
     "cheerio": "1.2.0",
     "css-select": "7.0.0",
     "domhandler": "5.0.3",
+    "fast-check": "5.0.1",
     "fast-xml-parser": "5.12.1",
     "fflate": "0.8.3",
     "htmlparser2": "12.0.0",

@@ -7,9 +7,9 @@ import type {
   SetPinResult,
   SwitchDeviceViewerResult,
 } from '@omnarr/contracts';
-import { describe, expect, test, vi } from 'vite-plus/test';
+import { afterEach, beforeEach, describe, expect, test, vi } from 'vite-plus/test';
 
-import { classifyTvKey, moveWithinZone } from '../lib/focus';
+import { moveWithinZone } from '../lib/focus';
 import {
   callChangeServer,
   createCodePoller,
@@ -19,17 +19,7 @@ import {
   parseTvDeviceInfo,
   type CodeScreenState,
 } from '../lib/tvCodePoller';
-import {
-  createDeviceStore,
-  resolveTvLaunch,
-  TV_CODE_PATH,
-  TV_PIN_PATH,
-  TV_WHO_PATH,
-  tvAutoSwitchRoute,
-  tvLaunchDecision,
-  tvSessionEndedTarget,
-  type KeyValueStorage,
-} from '../lib/tvLaunch';
+import { createDeviceStore, resolveTvLaunch, TV_CODE_PATH, TV_PIN_PATH, TV_WHO_PATH, tvSessionEndedTarget, type KeyValueStorage } from '../lib/tvLaunch';
 import {
   appendPinDigit,
   backFromPinRoute,
@@ -98,9 +88,13 @@ describe('URL, device info and bridge helpers', () => {
 });
 
 describe('createCodePoller', () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+    vi.setSystemTime(1_000);
+  });
+  afterEach(() => vi.useRealTimers());
+
   test('requests a code, polls until approved, stores device token and exchanges session', async () => {
-    let clock = 1_000;
-    const scheduled: { fn: () => void; ms: number }[] = [];
     const store = createDeviceStore(memoryStorage(), memoryStorage());
     const states: CodeScreenState[] = [];
     const approved: string[] = [];
@@ -108,7 +102,7 @@ describe('createCodePoller', () => {
     const requestCode = vi.fn(async (): Promise<RequestDeviceCodeResult> => ({
       code: 'KDRW-7HXP',
       pollToken: 'poll-1',
-      expiresAt: clock + 600_000,
+      expiresAt: Date.now() + 600_000,
       pollIntervalMs: 5_000,
     }));
 
@@ -132,32 +126,26 @@ describe('createCodePoller', () => {
       exchangeSession,
       store,
       deviceInfo: { deviceKind: 'Fire TV', deviceModel: 'AFTMM' },
-      now: () => clock,
-      schedule: (fn, ms) => {
-        scheduled.push({ fn, ms });
-        return scheduled.length as unknown as ReturnType<typeof setTimeout>;
-      },
-      cancel: () => {},
       onState: (state) => states.push(state),
       onApproved: (viewer) => approved.push(viewer.username),
     });
 
     poller.start();
-    await vi.waitFor(() => expect(requestCode).toHaveBeenCalledTimes(1));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(requestCode).toHaveBeenCalledTimes(1);
     expect(states.at(-1)).toEqual({ status: 'showing', code: 'KDRW-7HXP', expiresAt: 601_000 });
 
-    clock += 5_000;
-    scheduled.pop()!.fn();
-    await vi.waitFor(() => expect(pollCode).toHaveBeenCalledTimes(1));
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(pollCode).toHaveBeenCalledTimes(1);
 
-    clock += 5_000;
-    scheduled.pop()!.fn();
-    await vi.waitFor(() => expect(pollCode).toHaveBeenCalledTimes(2));
-    expect(scheduled.at(-1)?.ms).toBe(8_000);
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(pollCode).toHaveBeenCalledTimes(2);
 
-    clock += 8_000;
-    scheduled.pop()!.fn();
-    await vi.waitFor(() => expect(approved).toEqual(['Sam']));
+    await vi.advanceTimersByTimeAsync(7_999);
+    expect(pollCode).toHaveBeenCalledTimes(2);
+
+    await vi.advanceTimersByTimeAsync(1);
+    expect(approved).toEqual(['Sam']);
 
     expect(exchangeSession).toHaveBeenCalledWith('ott-xyz');
     expect(store.getToken()).toBe('tok-abc');
@@ -166,8 +154,6 @@ describe('createCodePoller', () => {
   });
 
   test('automatically requests a new code on expiry and recovers from unreachable server', async () => {
-    let clock = 1_000;
-    const scheduled: { fn: () => void; ms: number }[] = [];
     const store = createDeviceStore(memoryStorage(), memoryStorage());
     const states: CodeScreenState[] = [];
 
@@ -184,32 +170,26 @@ describe('createCodePoller', () => {
       exchangeSession: async () => {},
       store,
       deviceInfo: {},
-      now: () => clock,
-      schedule: (fn, ms) => {
-        scheduled.push({ fn, ms });
-        return scheduled.length as unknown as ReturnType<typeof setTimeout>;
-      },
-      cancel: () => {},
       onState: (state) => states.push(state),
       onApproved: () => {},
     });
 
     poller.start();
-    await vi.waitFor(() => expect(states.at(-1)).toEqual({ status: 'unreachable', code: null }));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(states.at(-1)).toEqual({ status: 'unreachable', code: null });
 
     poller.retry();
-    await vi.waitFor(() => expect(states.at(-1)).toEqual({ status: 'showing', code: 'AAAA-BBBB', expiresAt: 10_000 }));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(states.at(-1)).toEqual({ status: 'showing', code: 'AAAA-BBBB', expiresAt: 10_000 });
 
-    clock = 6_000;
-    scheduled.pop()!.fn();
-    await vi.waitFor(() => expect(states.at(-1)).toEqual({ status: 'showing', code: 'CCCC-DDDD', expiresAt: 610_000 }));
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(states.at(-1)).toEqual({ status: 'showing', code: 'CCCC-DDDD', expiresAt: 610_000 });
     poller.stop();
   });
 
   test('adding a second Viewer keeps existing deviceToken when pollCode returns deviceToken null', async () => {
     const store = createDeviceStore(memoryStorage(), memoryStorage());
     store.setToken('existing-device-token');
-    const scheduled: { fn: () => void; ms: number }[] = [];
     const approved: string[] = [];
 
     const requestCode = vi.fn(async (): Promise<RequestDeviceCodeResult> => ({
@@ -232,22 +212,15 @@ describe('createCodePoller', () => {
       exchangeSession: async () => {},
       store,
       deviceInfo: { deviceKind: 'Android TV' },
-      now: () => 1_000,
-      schedule: (fn, ms) => {
-        scheduled.push({ fn, ms });
-        return 1 as unknown as ReturnType<typeof setTimeout>;
-      },
-      cancel: () => {},
       onState: () => {},
       onApproved: (viewer) => approved.push(viewer.username),
     });
 
     poller.start();
-    await vi.waitFor(() =>
-      expect(requestCode).toHaveBeenCalledWith({ deviceToken: 'existing-device-token', deviceKind: 'Android TV', deviceModel: undefined }),
-    );
-    scheduled.pop()!.fn();
-    await vi.waitFor(() => expect(approved).toEqual(['Mia']));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(requestCode).toHaveBeenCalledWith({ deviceToken: 'existing-device-token', deviceKind: 'Android TV', deviceModel: undefined });
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(approved).toEqual(['Mia']);
     expect(store.getToken()).toBe('existing-device-token');
     expect(store.getLastViewerId()).toBe('u2');
   });
@@ -269,8 +242,6 @@ describe('Who is watching, Manage and Select/Remove flows (canonical FocusZone)'
     expect(moveWithinZone(zone, 'u3', 'right')).toBe(ADD_VIEWER_ITEM_ID);
     expect(moveWithinZone(zone, ADD_VIEWER_ITEM_ID, 'right')).toBe(MANAGE_ITEM_ID);
     expect(moveWithinZone(zone, MANAGE_ITEM_ID, 'right')).toBeUndefined();
-    expect(classifyTvKey('Select')).toBe('select');
-    expect(classifyTvKey('Backspace')).toBe('back');
   });
 
   test('selectViewerFlow signs in Viewer without PIN immediately and routes PIN/locked Viewers to /tv/pin', async () => {
@@ -400,42 +371,41 @@ describe('PIN keypad, unlock flow and manage PIN flow', () => {
   });
 });
 
-describe('tvLaunchDecision, autoSwitchRoute and session-ended recheck', () => {
-  test('never intercepts non-player/non-tv admin paths', () => {
-    expect(tvLaunchDecision({ hasDeviceToken: false, viewers: [], activeViewerId: 'u1', launched: false, path: '/library' })).toEqual({
-      action: 'stay',
-    });
+describe('resolveTvLaunch and session-ended recheck', () => {
+  const launchDeps = (overrides: Partial<Parameters<typeof resolveTvLaunch>[2]> = {}) => ({
+    store: createDeviceStore(memoryStorage(), memoryStorage()),
+    getActiveViewerId: async () => null,
+    listViewers: async () => [] as DeviceViewerDto[],
+    switchViewer: async (): Promise<SwitchDeviceViewerResult> => ({ error: 'notOnDevice' }),
+    exchangeSession: async () => {},
+    ...overrides,
   });
 
-  test('no device token or no viewers goes to code screen; single viewer without PIN goes home with launch side effects', () => {
-    expect(tvLaunchDecision({ hasDeviceToken: false, viewers: [], activeViewerId: null, launched: false, path: '/watch' })).toEqual({
-      action: 'navigate',
-      to: TV_CODE_PATH,
-    });
-    expect(tvLaunchDecision({ hasDeviceToken: true, viewers: [sam], activeViewerId: 'u1', launched: false, path: '/watch' })).toEqual({
-      action: 'navigate',
-      to: '/watch',
-      markLaunched: true,
-      rememberViewerId: 'u1',
-    });
-    expect(tvLaunchDecision({ hasDeviceToken: true, viewers: [sam], activeViewerId: null, launched: false, path: '/watch' })).toEqual({
-      action: 'autoSwitch',
-      viewer: sam,
-    });
-    expect(tvAutoSwitchRoute('u1', { error: 'pinRequired' })).toBe(`${TV_PIN_PATH}?viewerId=u1`);
-    expect(tvAutoSwitchRoute('u1', { error: 'locked', lockedUntil: 999 })).toBe(`${TV_PIN_PATH}?viewerId=u1`);
-    expect(tvAutoSwitchRoute('u1', { error: 'notOnDevice' })).toBe(TV_CODE_PATH);
+  test('never intercepts non-player/non-tv admin paths', async () => {
+    expect(await resolveTvLaunch('/library', 'viewer', launchDeps())).toBeUndefined();
   });
 
-  test('multiple viewers opens picker on launch; single viewer with PIN opens PIN screen; session ended routes cleanly', () => {
-    expect(tvLaunchDecision({ hasDeviceToken: true, viewers: [mia], activeViewerId: 'u2', launched: false, path: '/watch' })).toEqual({
-      action: 'navigate',
-      to: `${TV_PIN_PATH}?viewerId=u2`,
-    });
-    expect(tvLaunchDecision({ hasDeviceToken: true, viewers: [sam, mia], activeViewerId: 'u1', launched: false, path: '/watch' })).toEqual({
-      action: 'navigate',
-      to: TV_WHO_PATH,
-    });
+  test('no device token goes to /tv/code; single viewer without PIN who is already active marks launched', async () => {
+    expect(await resolveTvLaunch('/watch', null, launchDeps())).toBe(TV_CODE_PATH);
+
+    const store = createDeviceStore(memoryStorage(), memoryStorage());
+    store.setToken('dev-tok');
+    expect(
+      await resolveTvLaunch('/watch', 'viewer', launchDeps({ store, getActiveViewerId: async () => 'u1', listViewers: async () => [sam] })),
+    ).toBeUndefined();
+    expect(store.isLaunched()).toBe(true);
+    expect(store.getLastViewerId()).toBe('u1');
+  });
+
+  test('multiple viewers opens picker on launch; single viewer with PIN opens PIN screen; session ended routes cleanly', async () => {
+    const store = createDeviceStore(memoryStorage(), memoryStorage());
+    store.setToken('dev-tok');
+    expect(await resolveTvLaunch('/watch', 'viewer', launchDeps({ store, getActiveViewerId: async () => 'u2', listViewers: async () => [mia] }))).toBe(
+      `${TV_PIN_PATH}?viewerId=u2`,
+    );
+    expect(await resolveTvLaunch('/watch', 'viewer', launchDeps({ store, getActiveViewerId: async () => 'u1', listViewers: async () => [sam, mia] }))).toBe(
+      TV_WHO_PATH,
+    );
     expect(tvSessionEndedTarget(null, true, '/watch')).toBe(TV_WHO_PATH);
     expect(tvSessionEndedTarget(null, false, '/watch')).toBe(TV_CODE_PATH);
     expect(tvSessionEndedTarget(null, true, TV_WHO_PATH)).toBeUndefined();
@@ -450,6 +420,7 @@ describe('tvLaunchDecision, autoSwitchRoute and session-ended recheck', () => {
       .fn<(token: string, viewerId: string) => Promise<SwitchDeviceViewerResult>>()
       .mockResolvedValueOnce({ ok: true, oneTimeToken: 'ott-1', viewer: { id: 'u1', username: 'Sam', role: 'viewer' } })
       .mockResolvedValueOnce({ error: 'pinRequired' })
+      .mockResolvedValueOnce({ error: 'locked', lockedUntil: 999 })
       .mockResolvedValueOnce({ error: 'notOnDevice' });
 
     const deps = {
@@ -464,6 +435,9 @@ describe('tvLaunchDecision, autoSwitchRoute and session-ended recheck', () => {
     expect(exchangeSession).toHaveBeenCalledWith('ott-1');
     expect(store.isLaunched()).toBe(true);
     expect(store.getLastViewerId()).toBe('u1');
+
+    store.resetLaunched();
+    expect(await resolveTvLaunch('/watch', null, deps)).toBe(`${TV_PIN_PATH}?viewerId=u1`);
 
     store.resetLaunched();
     expect(await resolveTvLaunch('/watch', null, deps)).toBe(`${TV_PIN_PATH}?viewerId=u1`);

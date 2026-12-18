@@ -1,3 +1,4 @@
+import * as fc from 'fast-check';
 import { describe, expect, test } from 'vite-plus/test';
 
 import {
@@ -130,13 +131,36 @@ describe('preferredItemId and recoverFocus', () => {
 });
 
 describe('seek helpers', () => {
-  test('accelerates seek step as a key is held and formats signed deltas', () => {
-    expect(seekStepForHold(0)).toBe(10);
-    expect(seekStepForHold(1499)).toBe(10);
-    expect(seekStepForHold(1500)).toBe(30);
-    expect(seekStepForHold(3500)).toBe(60);
-    expect(formatSeekDelta(30)).toBe('+30 s');
-    expect(formatSeekDelta(-20)).toBe('−20 s');
+  test('accelerates seek step as a key is held and formats signed deltas', async () => {
+    await fc.assert(
+      fc.property(fc.integer({ min: 0, max: 1499 }), (ms) => {
+        expect(seekStepForHold(ms)).toBe(10);
+      }),
+    );
+    await fc.assert(
+      fc.property(fc.integer({ min: 1500, max: 3499 }), (ms) => {
+        expect(seekStepForHold(ms)).toBe(30);
+      }),
+    );
+    await fc.assert(
+      fc.property(fc.integer({ min: 3500, max: 30_000 }), (ms) => {
+        expect(seekStepForHold(ms)).toBe(60);
+      }),
+    );
+    expect(formatSeekDelta(10)).toBe('+10 s');
+    expect(formatSeekDelta(-30)).toBe('−30 s');
+    await fc.assert(
+      fc.property(fc.integer({ min: 1, max: 600 }), (seconds) => {
+        const forward = formatSeekDelta(seconds);
+        const backward = formatSeekDelta(-seconds);
+        expect(forward.startsWith('+')).toBe(true);
+        expect(forward.endsWith(' s')).toBe(true);
+        expect(Number(forward.slice(1, -2))).toBe(seconds);
+        expect(backward.startsWith('−')).toBe(true);
+        expect(backward.endsWith(' s')).toBe(true);
+        expect(Number(backward.slice(1, -2))).toBe(seconds);
+      }),
+    );
   });
 
   test('hidden player key resolver ignores defaultPrevented and shown controls regardless of listener order', () => {

@@ -1,13 +1,13 @@
 // What the worker reports at connect and in each heartbeat:
 // the ffmpeg build, and per storage area its free bytes, its device and the
 // write check. Run on a real temporary /data tree.
-import { chmod, mkdir, mkdtemp, readdir, rm, stat, symlink } from 'node:fs/promises';
+import { chmod, mkdir, mkdtemp, readdir, rm, stat, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 import { afterEach, beforeEach, describe, expect, test } from 'vite-plus/test';
 
-import { capabilities, parseEncoders, parseFfmpegVersion, storageSpace, writeCheck } from '../src/capabilities.ts';
+import { capabilities, storageSpace, writeCheck } from '../src/capabilities.ts';
 import { areaOf, dataLayout, type DataLayout, originalsPathFor } from '../src/fs/layout.ts';
 
 let root: string;
@@ -23,26 +23,7 @@ afterEach(async () => {
   await rm(root, { recursive: true, force: true });
 });
 
-/** Every file and folder under `dir`, relative to it. */
 const tree = async (dir: string) => (await readdir(dir, { recursive: true })).sort();
-
-test('reads the version from ffmpeg -version', () => {
-  expect(parseFfmpegVersion('ffmpeg version 7.1.1 Copyright (c) 2000-2025 the FFmpeg developers\nbuilt with gcc')).toBe('7.1.1');
-  expect(parseFfmpegVersion('something else')).toBe('unknown');
-});
-
-test('lists the encoders after the legend of ffmpeg -encoders', () => {
-  const output = [
-    'Encoders:',
-    ' V..... = Video',
-    ' A..... = Audio',
-    ' ------',
-    ' V....D libx264              libx264 H.264 / AVC',
-    ' A....D aac                  AAC (Advanced Audio Coding)',
-    ' S..... mov_text             3GPP Timed Text subtitle',
-  ].join('\n');
-  expect(parseEncoders(output)).toEqual(['libx264', 'aac', 'mov_text']);
-});
 
 describe('storage', () => {
   test('one device: every area reports the same device and its free bytes', async () => {
@@ -84,8 +65,27 @@ describe('storage', () => {
 
   test('capabilities carry the storage with the write check', async () => {
     const caps = await capabilities(layout, 'w1');
-    expect(caps.storage.staging).toEqual({ ...(await storageSpace(layout)).staging, writable: true, freeBytes: expect.any(Number) });
+    expect(caps.storage.staging).toEqual({ device: String((await stat(root)).dev), freeBytes: expect.any(Number), writable: true });
+    expect(caps.storage.staging.freeBytes).toBeGreaterThan(0);
     expect(await tree(layout.downloads)).toEqual(['torrents', 'usenet']);
+  });
+
+  test('without ffmpeg on PATH, capabilities report unavailable and no encoders; unrecognized version output reports unknown', async () => {
+    const saved = process.env.PATH;
+    process.env.PATH = root;
+    try {
+      const caps = await capabilities(layout, 'w1');
+      expect(caps.ffmpegVersion).toBe('unavailable');
+      expect(caps.encoders).toEqual([]);
+      const fake = join(root, 'ffmpeg');
+      await writeFile(fake, '#!/bin/sh\necho "something else"\n');
+      await chmod(fake, 0o755);
+      const unknown = await capabilities(layout, 'w1');
+      expect(unknown.ffmpegVersion).toBe('unknown');
+      expect(unknown.encoders).toEqual([]);
+    } finally {
+      process.env.PATH = saved;
+    }
   });
 });
 

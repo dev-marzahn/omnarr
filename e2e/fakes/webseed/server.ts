@@ -23,7 +23,7 @@ export type WebSeedFile = {
   mode?: 'stall' | { bytesPerSecond: number };
 };
 
-const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+const sleep = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
 
 /** `bytes=a-b` or `bytes=a-`, within the file; undefined for no or an unsupported range. */
 function rangeOf(header: string | undefined, size: number): { start: number; end: number } | undefined {
@@ -50,7 +50,13 @@ function infoHashOf(url: string): string | undefined {
 /** The seed peer the tracker hands out for the torrents it holds (peer.ts). */
 export type TrackerPeer = { seededHashes: string[]; peerPort: number };
 
-export function createWebSeed(files: WebSeedFile[], peer?: TrackerPeer): { server: Server; requests: (name: string) => number; announces: () => number } {
+export type WebSeedOptions = { peer?: TrackerPeer; sleep?: (ms: number) => Promise<void> };
+
+export function createWebSeed(
+  files: WebSeedFile[],
+  options: WebSeedOptions = {},
+): { server: Server; requests: (name: string) => number; announces: () => number } {
+  const { peer, sleep: sleepFn = sleep } = options;
   const byName = new Map(files.map((file) => [file.name, file]));
   const counts = new Map<string, number>();
   const seeded = new Set(peer?.seededHashes ?? []);
@@ -102,7 +108,7 @@ export function createWebSeed(files: WebSeedFile[], peer?: TrackerPeer): { serve
     const chunk = Math.max(1, Math.floor(file.mode.bytesPerSecond / 10));
     for (let at = 0; at < body.length && !res.destroyed; at += chunk) {
       res.write(body.subarray(at, at + chunk));
-      await sleep(100);
+      await sleepFn(100);
     }
     res.end();
   });
@@ -118,7 +124,7 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const magnets = catalogue.filter((entry) => entry.magnet);
   createWebSeed(
     catalogue.map((entry) => ({ name: entry.fileName, content: entry.content, ...(entry.mode ? { mode: entry.mode } : {}) })),
-    { seededHashes: magnets.map((entry) => entry.torrent.infoHash), peerPort },
+    { peer: { seededHashes: magnets.map((entry) => entry.torrent.infoHash), peerPort } },
   ).server.listen(port, () => console.log(`Web seed and tracker on :${port}, ${catalogue.length} files`));
   createSeedPeer(magnets.map((entry) => ({ ...entry.torrent, content: entry.content }))).listen(peerPort, () => console.log(`Seed peer on :${peerPort}`));
   // The vpn scenario: DNS for gluetun behind the test VPN servers (dns.ts).

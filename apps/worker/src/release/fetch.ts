@@ -11,6 +11,7 @@ import { DEFAULT_LIMITS, type DownloadProtocol } from '@omnarr/contracts';
 
 import { errorFailureCode } from '../failures.ts';
 import { JobFailure } from '../runtime/lease.ts';
+import { withTimeout } from '../runtime/timeout.ts';
 import { validateNzb } from './nzb.ts';
 import { parseMagnet, parseTorrent } from './torrent.ts';
 
@@ -132,55 +133,61 @@ export async function fetchRelease(downloadUrl: string, options: FetchReleaseOpt
   if (!first) throw invalid(`The download link of ${indexerName} points somewhere the worker doesn't fetch from ${where}.`);
 
   const maxBytes = options.maxBytes ?? (options.protocol === 'usenet' ? DEFAULT_LIMITS.nzbMaxBytes : DEFAULT_LIMITS.torrentMaxBytes);
-  const timeout = AbortSignal.timeout(options.timeoutMs ?? DEFAULT_LIMITS.releaseFetchTimeoutMs);
-  const combined = AbortSignal.any([signal, timeout]);
+  const timeoutMs = options.timeoutMs ?? DEFAULT_LIMITS.releaseFetchTimeoutMs;
 
   let url = first;
-  try {
-    for (let hops = 0; ; hops++) {
-      const response = await options.fetch(url.href, { method: 'GET', redirect: 'manual', credentials: 'omit', headers: { accept: '*/*' }, signal: combined });
-      if (response.status >= 300 && response.status < 400 && response.headers.has('location')) {
-        await response.body?.cancel().catch(() => undefined);
-        if (hops + 1 > MAX_REDIRECTS) throw invalid(`${indexerName} redirected more than ${MAX_REDIRECTS} times ${where}.`);
-        const location = response.headers.get('location')!;
-        // A torrent link may end in a magnet: the last hop, never fetched.
-        if (options.protocol === 'torrent' && /^magnet:/i.test(location)) {
-          const magnet = parseMagnet(location);
-          if (!magnet) throw invalid(`${indexerName} linked a magnet without a hash ${where}.`);
-          return { kind: 'magnet', uri: location, infoHash: magnet.infoHash };
+  return await withTimeout(signal, timeoutMs, async (combined, timeout) => {
+    try {
+      for (let hops = 0; ; hops++) {
+        const response = await options.fetch(url.href, {
+          method: 'GET',
+          redirect: 'manual',
+          credentials: 'omit',
+          headers: { accept: '*/*' },
+          signal: combined,
+        });
+        if (response.status >= 300 && response.status < 400 && response.headers.has('location')) {
+          await response.body?.cancel().catch(() => undefined);
+          if (hops + 1 > MAX_REDIRECTS) throw invalid(`${indexerName} redirected more than ${MAX_REDIRECTS} times ${where}.`);
+          const location = response.headers.get('location')!;
+          if (options.protocol === 'torrent' && /^magnet:/i.test(location)) {
+            const magnet = parseMagnet(location);
+            if (!magnet) throw invalid(`${indexerName} linked a magnet without a hash ${where}.`);
+            return { kind: 'magnet', uri: location, infoHash: magnet.infoHash };
+          }
+          const next = allowed(location, url);
+          if (!next) throw invalid(`${indexerName} redirected somewhere the worker doesn't fetch from ${where}.`);
+          url = next;
+          continue;
         }
-        const next = allowed(location, url);
-        if (!next) throw invalid(`${indexerName} redirected somewhere the worker doesn't fetch from ${where}.`);
-        url = next;
-        continue;
+        const retryAfter = response.headers.get('retry-after');
+        const after = retryAfter && /^\d+$/.test(retryAfter.trim()) ? ` Retry after ${retryAfter.trim()} s.` : '';
+        if (!response.ok) {
+          await response.body?.cancel().catch(() => undefined);
+          const text = `${indexerName} answered HTTP ${response.status} ${where}.${after}`;
+          throw response.status === 404 || response.status === 410 ? invalid(text) : transient(text);
+        }
+        const bytes = await readCapped(response, maxBytes);
+        if (!bytes) throw invalid(`${indexerName} sent a file larger than ${Math.round(maxBytes / MiB)} MiB ${where}.`);
+        const code = newznabErrorCode(new TextDecoder().decode(bytes.subarray(0, 512)));
+        if (code !== undefined) {
+          const known = NEWZNAB_ERRORS[code];
+          const text = `${indexerName}: ${known?.reason ?? `the indexer reported error ${code}`} ${where}.${after}`;
+          throw known && !known.transient ? invalid(text) : transient(text);
+        }
+        if (options.protocol === 'torrent') {
+          const torrent = parseTorrent(bytes);
+          if (!torrent) throw invalid(`${indexerName} sent a file that is not a torrent ${where}.`);
+          return { kind: 'torrentFile', bytes, infoHash: torrent.infoHash };
+        }
+        if (!validateNzb(bytes)) throw invalid(`${indexerName} sent a file that is not an NZB ${where}.`);
+        return { kind: 'nzb', bytes };
       }
-      const retryAfter = response.headers.get('retry-after');
-      const after = retryAfter && /^\d+$/.test(retryAfter.trim()) ? ` Retry after ${retryAfter.trim()} s.` : '';
-      if (!response.ok) {
-        await response.body?.cancel().catch(() => undefined);
-        const text = `${indexerName} answered HTTP ${response.status} ${where}.${after}`;
-        throw response.status === 404 || response.status === 410 ? invalid(text) : transient(text);
-      }
-      const bytes = await readCapped(response, maxBytes);
-      if (!bytes) throw invalid(`${indexerName} sent a file larger than ${Math.round(maxBytes / MiB)} MiB ${where}.`);
-      const code = newznabErrorCode(new TextDecoder().decode(bytes.subarray(0, 512)));
-      if (code !== undefined) {
-        const known = NEWZNAB_ERRORS[code];
-        const text = `${indexerName}: ${known?.reason ?? `the indexer reported error ${code}`} ${where}.${after}`;
-        throw known && !known.transient ? invalid(text) : transient(text);
-      }
-      if (options.protocol === 'torrent') {
-        const torrent = parseTorrent(bytes);
-        if (!torrent) throw invalid(`${indexerName} sent a file that is not a torrent ${where}.`);
-        return { kind: 'torrentFile', bytes, infoHash: torrent.infoHash };
-      }
-      if (!validateNzb(bytes)) throw invalid(`${indexerName} sent a file that is not an NZB ${where}.`);
-      return { kind: 'nzb', bytes };
+    } catch (error) {
+      if (error instanceof JobFailure || signal.aborted) throw error;
+      if (timeout.aborted) throw transient(`${indexerName} did not answer in time ${where}.`);
+      if (errorFailureCode(error) !== undefined) throw transient(`${indexerName} did not answer ${where}.`);
+      throw error;
     }
-  } catch (error) {
-    if (error instanceof JobFailure || signal.aborted) throw error;
-    if (timeout.aborted) throw transient(`${indexerName} did not answer in time ${where}.`);
-    if (errorFailureCode(error) !== undefined) throw transient(`${indexerName} did not answer ${where}.`);
-    throw error;
-  }
+  });
 }

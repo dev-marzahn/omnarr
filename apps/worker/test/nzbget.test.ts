@@ -1,10 +1,10 @@
 // The NZBGet adapter against a fake JSON-RPC server
 // that answers as NZBGet 26.3 did (test/fixtures/nzbget/README.md).
 import type { DesiredClientConfig, UsenetServer } from '@omnarr/contracts';
-import { afterEach, beforeEach, describe, expect, test } from 'vite-plus/test';
+import { afterEach, beforeEach, describe, expect, test, vi } from 'vite-plus/test';
 
 import type { FetchedRelease } from '../src/clients/downloadClient.ts';
-import { nzbgetClient, periodBytes, type NzbgetClient, type NzbgetGroup } from '../src/clients/nzbget.ts';
+import { nzbgetClient, type NzbgetClient, type NzbgetGroup } from '../src/clients/nzbget.ts';
 import { JobFailure } from '../src/runtime/lease.ts';
 import { startFakeNzbget, type FakeNzbget } from './fakes/nzbget.ts';
 import { historyEntry, nzbgetFixture, queueEntry, testServerFixture } from './fixtures/nzbget/load.ts';
@@ -16,12 +16,24 @@ const signal = new AbortController().signal;
 
 let fake: FakeNzbget;
 let client: NzbgetClient;
+let clock: number;
 
 beforeEach(async () => {
-  fake = await startFakeNzbget(CREDENTIALS);
-  client = nzbgetClient({ url: fake.url, ...CREDENTIALS, reloadPollMs: 5 });
+  clock = 1_700_000_000_000;
+  fake = await startFakeNzbget(CREDENTIALS, () => clock);
+  client = nzbgetClient({
+    url: fake.url,
+    ...CREDENTIALS,
+    now: () => clock,
+    sleep: async (ms) => {
+      clock += ms;
+    },
+  });
 });
-afterEach(() => fake.close());
+afterEach(async () => {
+  vi.useRealTimers();
+  await fake.close();
+});
 
 const appends = () => fake.calls.filter((c) => c.method === 'append');
 const release = (name = 'Harbour.Lights.S01E02.1080p.WEB-DL.H.264-GRP'): FetchedRelease => ({ kind: 'nzb', name, bytes: new TextEncoder().encode(NZB) });
@@ -249,6 +261,9 @@ describe("enforceLimits: a server's monthly limit", () => {
   test('a paused server is resumed when the next period starts', async () => {
     const limited = { ...backup, limit: { monthlyLimitGb: 10, resetDay: 19 } };
     await configure(main, [limited]);
+    expect(await client.enforceLimits({ server: main, backupServers: [limited] }, now, signal)).toEqual([
+      { backupId: 'b1', usedBytes: 0, limitReached: false },
+    ]);
     fake.serverActive.set(2, false);
     // 12 GB on Nov 18, the last day of the previous period; nothing yet on Nov 19.
     fake.volumes[2] = { firstDay: day('2026-11-18T00:00:00Z'), days: [12 * GB, 0] };
@@ -300,24 +315,6 @@ describe("enforceLimits: a server's monthly limit", () => {
   });
 });
 
-describe('periodBytes', () => {
-  const GB = 1e9;
-  const volume = (firstDay: number, days: number[]) => ({
-    FirstDay: firstDay,
-    BytesPerDays: days.map((bytes) => ({ SizeLo: bytes % 2 ** 32, SizeHi: Math.floor(bytes / 2 ** 32) })),
-  });
-  test("sums NZBGet's 64-bit day counters from the period's first day; days before it don't count", () => {
-    const start = Date.parse('2026-11-15T00:00:00Z');
-    const first = Math.floor(Date.parse('2026-11-13T00:00:00Z') / 86_400_000);
-    expect(periodBytes(volume(first, [7 * GB, 7 * GB, 5 * GB, 0, 2 * GB]), start)).toBe(7 * GB);
-  });
-  test('stats that start inside the period all count; none is 0', () => {
-    const start = Date.parse('2026-11-01T00:00:00Z');
-    expect(periodBytes(volume(Math.floor(Date.parse('2026-11-18T00:00:00Z') / 86_400_000), [3 * GB, 1]), start)).toBe(3 * GB + 1);
-    expect(periodBytes(undefined, start)).toBe(0);
-  });
-});
-
 describe('applyConfig', () => {
   const server: UsenetServer = { host: 'nntp', port: 119, ssl: false, username: 'reader', password: 'pl4nted-provider', connections: 4, level: 0 };
   const desired = (overrides: Partial<UsenetServer> = {}): DesiredClientConfig => ({
@@ -330,7 +327,7 @@ describe('applyConfig', () => {
   const valueOf = (name: string) => fake.config.find((option) => option.Name === name)?.Value;
 
   test("reads the file, saves the whole list with the platform's options, reloads, and waits for the restarted NZBGet", async () => {
-    fake.reloadDownMs = 30;
+    fake.reloadDownMs = 1000;
     expect(await client.applyConfig(desired(), signal)).toEqual({ applied: true, changed: true, clientVersion: '26.3' });
     const methods = fake.calls.map((call) => call.method);
     expect(methods.filter((method) => ['loadconfig', 'saveconfig', 'reload'].includes(method))).toEqual(['loadconfig', 'saveconfig', 'reload']);
@@ -387,7 +384,16 @@ describe('applyConfig', () => {
 
   test('an NZBGet that does not come back within the wait is clientUnreachable', async () => {
     fake.reloadDownMs = 10_000;
-    const quick = nzbgetClient({ url: fake.url, ...CREDENTIALS, reloadPollMs: 5, reloadWaitMs: 50 });
+    const quick = nzbgetClient({
+      url: fake.url,
+      ...CREDENTIALS,
+      reloadPollMs: 500,
+      reloadWaitMs: 1000,
+      now: () => clock,
+      sleep: async (ms) => {
+        clock += ms;
+      },
+    });
     await expect(quick.applyConfig(desired(), signal)).rejects.toMatchObject({
       code: 'clientUnreachable',
       detail: 'NZBGet did not come back after reloading its config (POST /jsonrpc reload).',
@@ -476,16 +482,29 @@ describe('errors', () => {
   });
 
   test('an NZBGet that answers too late is clientUnreachable', async () => {
-    fake.delayMs = 200;
-    client = nzbgetClient({ url: fake.url, ...CREDENTIALS, timeoutMs: 20 });
-    await expectFailure(submit(), 'clientUnreachable', 'NZBGet did not answer in time (POST /jsonrpc append).');
+    const gate = Promise.withResolvers<void>();
+    fake.hold = gate.promise;
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      client = nzbgetClient({ url: fake.url, ...CREDENTIALS, timeoutMs: 20 });
+      const pending = expectFailure(submit(), 'clientUnreachable', 'NZBGet did not answer in time (POST /jsonrpc append).');
+      await vi.advanceTimersByTimeAsync(20);
+      await pending;
+    } finally {
+      gate.resolve();
+    }
   });
 
   test("a cancelled job's call ends with the abort, not a JobFailure", async () => {
-    fake.delayMs = 200;
-    const controller = new AbortController();
-    const pending = client.list(controller.signal);
-    controller.abort('cancelled');
-    await expect(pending).rejects.toBe('cancelled');
+    const gate = Promise.withResolvers<void>();
+    fake.hold = gate.promise;
+    try {
+      const controller = new AbortController();
+      const pending = client.list(controller.signal);
+      controller.abort('cancelled');
+      await expect(pending).rejects.toBe('cancelled');
+    } finally {
+      gate.resolve();
+    }
   });
 });

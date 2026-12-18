@@ -5,6 +5,7 @@ import { join } from 'node:path';
 
 import type { Id } from '@omnarr/backend/dataModel';
 import type { ViewerDto, WatchImportRun, WatchImportStatusResponse, WatchImportUserRow, WatchImportUsersResponse } from '@omnarr/contracts';
+import * as fc from 'fast-check';
 import { describe, expect, test, vi } from 'vite-plus/test';
 
 import { activeNav } from '../lib/nav';
@@ -13,25 +14,19 @@ import {
   createWatchImportInspector,
   effectiveMapping,
   formatImportedAt,
-  formatImportWhen,
-  formatJellyfinDate,
-  formatUnmatchedItem,
   formatUserCounts,
   groupUnmatchedByReason,
   hideNoticeForSession,
   isNoticeHiddenForSession,
   isSameMappingRerun,
-  lastImportedLine,
   mappingPickerGroups,
   mappingSummary,
   mergedNotesByUser,
   progressPercent,
   selectedPickerChoice,
-  shouldRequestInspect,
   showWatchImportNotice,
   startErrorText,
   stoppedTitle,
-  unreadableTitle,
   WATCH_IMPORT_DELETE_VOLUMES_CMD,
   WATCH_IMPORT_PATH,
   watchImportCardState,
@@ -91,8 +86,8 @@ const USERS: WatchImportUserRow[] = [
 
 const READY_SOURCE: WatchImportStatusResponse['source'] = {
   status: 'ready',
-  lastModifiedAt: Date.UTC(2026, 11, 2, 12, 0),
-  checkedAt: Date.UTC(2026, 11, 8, 12, 0),
+  lastModifiedAt: new Date(2026, 11, 2, 12, 0).getTime(),
+  checkedAt: new Date(2026, 11, 8, 12, 0).getTime(),
   users: USERS.map(({ id, username, isAdmin, resumeCount, watchedCount }) => ({ id, username, isAdmin, resumeCount, watchedCount })),
 };
 
@@ -185,7 +180,7 @@ describe('Settings → Viewers card state', () => {
     const card = watchImportCardState({ available: true, dismissed: false, source: READY_SOURCE, run: null }, 'admin', now);
     expect(card).toEqual({
       kind: 'offer',
-      summary: `Jellyfin's data last written ${formatJellyfinDate(READY_SOURCE.lastModifiedAt)} · 4 Jellyfin users`,
+      summary: "Jellyfin's data last written 2 Dec 2026 · 4 Jellyfin users",
     });
   });
 
@@ -216,7 +211,7 @@ describe('Settings → Viewers card state', () => {
     expect(card).toEqual({
       kind: 'unreadable',
       alertTitle: "Jellyfin's data couldn't be read: locked by another process.",
-      lastRunLine: lastImportedLine(DONE_RUN, now),
+      lastRunLine: 'Last imported today at 14:02 · 27 resume points, 740 watched, 12 already in omnarr',
     });
   });
 });
@@ -475,9 +470,6 @@ describe('result helpers', () => {
         reason: 'notInLibrary' as const,
       },
     ];
-    expect(formatUnmatchedItem(items[0]!)).toBe('Arrival · Anna');
-    expect(formatUnmatchedItem(items[1]!)).toBe('Planet Earth II · S01E02 · Anna');
-
     const grouped = groupUnmatchedByReason(items);
     expect(grouped.map((g) => g.value)).toEqual(['notInLibrary', 'unidentified']);
     expect(grouped[0]).toMatchObject({
@@ -485,27 +477,48 @@ describe('result helpers', () => {
       count: 1,
       lines: ['Planet Earth II · S01E02 · Anna'],
     });
+    expect(grouped[1]).toMatchObject({
+      count: 1,
+      lines: ['Arrival · Anna'],
+    });
   });
 
   test('formatting helpers handle dates, errors, and trailing periods', () => {
     const now = new Date(2026, 11, 8, 15, 0).getTime();
-    expect(formatImportWhen(new Date(2026, 11, 8, 14, 2).getTime(), now)).toBe('today at 14:02');
-    expect(formatImportWhen(new Date(2026, 11, 7, 9, 5).getTime(), now)).toBe('yesterday at 09:05');
     expect(formatImportedAt(DONE_RUN, now)).toBe('Imported today at 14:02.');
-    expect(unreadableTitle('locked.')).toBe("Jellyfin's data couldn't be read: locked.");
+    expect(formatImportedAt({ ...DONE_RUN, finishedAt: new Date(2026, 11, 7, 9, 5).getTime() }, now)).toBe('Imported yesterday at 09:05.');
     expect(stoppedTitle(undefined)).toBe('The import stopped: an unexpected error.');
     expect(startErrorText('noUsersMapped')).toBe('Pick a Viewer for at least one Jellyfin user.');
   });
 
-  test('progressPercent calculates bounded percentage and returns null for zero total', () => {
-    expect(progressPercent(0, 0)).toBeNull();
+  test('progressPercent returns null for non-positive total and a rounded 0..100 integer otherwise', async () => {
     expect(progressPercent(412, 864)).toBe(48);
     expect(progressPercent(900, 864)).toBe(100);
+    await fc.assert(
+      fc.property(fc.integer({ min: 0, max: 10_000 }), fc.integer({ min: -10, max: 0 }), (processed, total) => {
+        expect(progressPercent(processed, total)).toBeNull();
+      }),
+    );
+    await fc.assert(
+      fc.property(fc.integer({ min: 0, max: 10_000 }), fc.integer({ min: 1, max: 10_000 }), (processed, total) => {
+        const pct = progressPercent(processed, total);
+        expect(pct).not.toBeNull();
+        expect(Number.isInteger(pct)).toBe(true);
+        expect(pct).toBeGreaterThanOrEqual(0);
+        expect(pct).toBeLessThanOrEqual(100);
+        if (processed >= total) {
+          expect(pct).toBe(100);
+        } else {
+          expect(Math.abs(pct! - (processed / total) * 100)).toBeLessThanOrEqual(0.5);
+        }
+        if (processed === 0) expect(pct).toBe(0);
+      }),
+    );
   });
 });
 
-describe('R1 blockers regression tests', () => {
-  test('R1-B1: Not now persists across tabs for the same session id, ignores unloaded session, and resets on next sign-in', () => {
+describe('session notice, inspector and volume cleanup', () => {
+  test('Not now persists across tabs for the same session id, ignores unloaded session, and resets on next sign-in', () => {
     const data = new Map<string, string>();
     const sharedLocalStorage = {
       getItem: (key: string) => data.get(key) ?? null,
@@ -523,18 +536,13 @@ describe('R1 blockers regression tests', () => {
     expect(isNoticeHiddenForSession(sharedLocalStorage, 'sess-2')).toBe(false);
   });
 
-  test('R1-B2: inspector requests inspect on page open and Run again, handles timeout and errors, and skips running/dismissed', async () => {
+  test('inspector requests inspect on page open and Run again, handles timeout and errors, and skips running/dismissed', async () => {
     vi.useFakeTimers();
     try {
       const ready: WatchImportStatusResponse = { available: true, dismissed: false, source: READY_SOURCE, run: null };
       const running: WatchImportStatusResponse = { available: true, dismissed: false, source: READY_SOURCE, run: RUNNING_RUN };
       const dismissed: WatchImportStatusResponse = { available: false, dismissed: true, source: { status: 'noData' }, run: null };
       const unknown: WatchImportStatusResponse = { available: false, dismissed: false, source: { status: 'unknown' }, run: null };
-
-      expect(shouldRequestInspect(false, undefined)).toBe(true);
-      expect(shouldRequestInspect(false, 'done')).toBe(true);
-      expect(shouldRequestInspect(false, 'running')).toBe(false);
-      expect(shouldRequestInspect(true, undefined)).toBe(false);
 
       const refresh = vi.fn<() => Promise<string | null>>(async () => null);
       const states: { inspectError: string | null; inspectTimedOut: boolean }[] = [];
@@ -603,7 +611,7 @@ describe('R1 blockers regression tests', () => {
     }
   });
 
-  test('R1-B3: Done volume-removal command reads project name from docker compose config and still runs up -d when rm fails', () => {
+  test('Done volume-removal command reads project name from docker compose config and still runs up -d when rm fails', () => {
     const dir = mkdtempSync(join(tmpdir(), 'omnarr-cmd-'));
     try {
       const logPath = join(dir, 'docker.log');

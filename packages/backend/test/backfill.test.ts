@@ -20,7 +20,10 @@ afterEach(() => vi.useRealTimers());
  * season group; `searchedDaysAgo[i]` is episode i's `lastSearchAt`, undefined
  * for never.
  */
-async function series(searchedDaysAgo: (number | undefined)[], overrides: { airDateUtc?: number; airDates?: number[] } = {}): Promise<Id<'units'>[]> {
+async function series(
+  searchedDaysAgo: (number | undefined)[],
+  overrides: { airDateUtc?: number; airDates?: number[]; seasonOf?: (index: number) => [number, number] } = {},
+): Promise<Id<'units'>[]> {
   const { series: libraryId, releaseProfileId } = await seedLibraries(t);
   return t.run(async (ctx) => {
     const now = Date.now();
@@ -34,13 +37,13 @@ async function series(searchedDaysAgo: (number | undefined)[], overrides: { airD
     });
     const ids: Id<'units'>[] = [];
     for (const [i, days] of searchedDaysAgo.entries()) {
+      const [tmdbSeason, tmdbEpisode] = overrides.seasonOf ? overrides.seasonOf(i) : [i + 1, 1];
       ids.push(
         await ctx.db.insert('units', {
           workId,
           kind: 'episode',
-          tmdbSeason: i + 1,
-          tmdbEpisode: 1,
-          // Recent by default: estimated at BUDGET requests (deep paging needs the air date + 30 days past).
+          tmdbSeason,
+          tmdbEpisode,
           airDateUtc: overrides.airDates?.[i] ?? overrides.airDateUtc ?? now - 5 * DAY,
           monitored: true,
           derivedState: 'wanted',
@@ -58,11 +61,14 @@ const searched = async () => (await t.run((ctx) => ctx.db.query('searchAttempts'
 describe('runBackfill', () => {
   test('reads at most 200 Units per run, the oldest lastSearchAt first', async () => {
     await seedIndexer(t);
-    const ids = await series(Array.from({ length: 230 }, (_, i) => 230 - i));
+    const ids = await series(
+      Array.from({ length: 230 }, (_, i) => i + 1),
+      { seasonOf: (i) => (i < 30 ? [1, i + 1] : [2, i - 29]) },
+    );
     await backfill();
     const unitIds = await searched();
     expect(unitIds).toHaveLength(200);
-    expect(new Set(unitIds)).toEqual(new Set(ids.slice(0, 200)));
+    expect(new Set(unitIds)).toEqual(new Set(ids.slice(30)));
   });
 
   test('a Unit never searched goes first', async () => {

@@ -2,70 +2,59 @@ import { QualityId, ReleaseProfileContent } from '@omnarr/contracts';
 import { describe, expect, test } from 'vite-plus/test';
 
 import { SHIPPED_PROFILES } from '../src/index.ts';
-import { GROUP_TIERS } from '../src/shipped/groupTiers.ts';
 import { anime1080p, uhd2160p, web1080p } from '../src/shipped/v1/index.ts';
 
-const TIER_IDS = ['group.tier1', 'group.tier2', 'group.tier3', 'group.lowQuality', 'anime.tier1', 'anime.tier2', 'anime.tier3'] as const;
+type ProfileKey = keyof typeof SHIPPED_PROFILES;
+
+const tierGroups = (key: ProfileKey, formatId: string): readonly string[] => {
+  const tier = SHIPPED_PROFILES[key].content.groupTiers.find((entry) => entry.formatId === formatId);
+  expect(tier, `${key} missing ${formatId}`).toBeDefined();
+  return tier!.groups;
+};
 
 describe('the group tiers (transcribed from TRaSH Guides)', () => {
-  test('every tier format has names', () => {
-    for (const id of TIER_IDS) expect(GROUP_TIERS[id].length, id).toBeGreaterThan(0);
-  });
-
-  test('names only: no regex syntax', () => {
-    for (const id of TIER_IDS) for (const name of GROUP_TIERS[id]) expect(name, id).toMatch(/^[\w.+\- ]+$/);
-  });
-
-  test('each list names a group once, ignoring case', () => {
-    for (const id of TIER_IDS) {
-      const lower = GROUP_TIERS[id].map((name) => name.toLowerCase());
-      expect(new Set(lower).size, id).toBe(lower.length);
-    }
-  });
-
-  test('a group is in one tier per family, the best it was listed in, and never both low-quality and tiered', () => {
-    const families = [
-      ['group.tier1', 'group.tier2', 'group.tier3', 'group.lowQuality'],
-      ['anime.tier1', 'anime.tier2', 'anime.tier3', 'group.lowQuality'],
-    ] as const;
-    for (const family of families) {
-      const seen = new Map<string, string>();
-      for (const id of family) {
-        for (const name of GROUP_TIERS[id]) {
-          const key = name.toLowerCase();
-          expect(seen.get(key), `${name} in ${id}`).toBeUndefined();
-          seen.set(key, id);
-        }
+  test.each(Object.entries(SHIPPED_PROFILES))('%s: every tier format has valid, unique group names and no overlap across tiers', (key, shipped) => {
+    const seen = new Map<string, string>();
+    for (const tier of shipped.content.groupTiers) {
+      expect(tier.groups.length, `${key} ${tier.formatId}`).toBeGreaterThan(0);
+      for (const name of tier.groups) {
+        expect(name, `${key} ${tier.formatId}`).toMatch(/^[\w.+\- ]+$/);
+        const lower = name.toLowerCase();
+        expect(seen.get(lower), `${key}: ${name} in ${tier.formatId} and ${seen.get(lower)}`).toBeUndefined();
+        seen.set(lower, tier.formatId);
       }
     }
   });
 
   test.each([
-    ['group.tier1', 'BYNDR', 'Sonarr lists it in WEB Tier 02, Radarr in WEB Tier 01'],
-    ['group.tier1', 'HONE', 'WEB Tier 01, and Radarr HD Bluray Tier 03'],
-    ['group.tier1', 'D-Z0N3', 'Radarr HD Bluray Tier 01'],
-    ['group.tier1', 'PAXA', 'an alternative spelling of APEX'],
-    ['group.tier2', 'CEBEX', 'an alternative spelling of XEBEC'],
-    ['group.tier2', 'SIGMA', 'Sonarr WEB Tier 02, Radarr WEB Tier 03'],
-    ['group.tier3', 'BHDStudio', 'Radarr HD Bluray Tier 03'],
-    ['group.lowQuality', 'Pahe.in', 'Pahe with its suffix'],
-    ['group.lowQuality', 'YTS.MX', 'YTS with its suffix'],
-    ['group.lowQuality', 'NoGrp', 'NoGroup without "ou"'],
-    ['anime.tier1', 'Arid', 'Anime Web Tier 01, and BD Tier 02'],
-    ['anime.tier2', 'GSK_kun', 'Anime Web Tier 02, and BD Tier 06'],
-    ['anime.tier2', 'Okay-Subs', 'Anime BD Tier 03 and Web Tier 02'],
-    ['anime.tier3', 'SubsPlease', 'Anime Web Tier 05'],
-    ['anime.tier3', 'Iznjie Biznjie', 'Anime BD Tier 04'],
-  ] as const)('%s lists %s (%s)', (id, name, _why) => {
-    expect(GROUP_TIERS[id].map((n) => n.toLowerCase())).toContain(name.toLowerCase());
+    ['web-1080p', 'group.tier1', 'BYNDR'],
+    ['web-1080p', 'group.tier1', 'HONE'],
+    ['web-1080p', 'group.tier1', 'D-Z0N3'],
+    ['web-1080p', 'group.tier1', 'PAXA'],
+    ['web-1080p', 'group.tier2', 'CEBEX'],
+    ['web-1080p', 'group.tier2', 'SIGMA'],
+    ['web-1080p', 'group.tier3', 'BHDStudio'],
+    ['web-1080p', 'group.lowQuality', 'Pahe.in'],
+    ['web-1080p', 'group.lowQuality', 'YTS.MX'],
+    ['web-1080p', 'group.lowQuality', 'NoGrp'],
+    ['anime-1080p', 'anime.tier1', 'Arid'],
+    ['anime-1080p', 'anime.tier2', 'GSK_kun'],
+    ['anime-1080p', 'anime.tier2', 'Okay-Subs'],
+    ['anime-1080p', 'anime.tier3', 'SubsPlease'],
+    ['anime-1080p', 'anime.tier3', 'Iznjie Biznjie'],
+  ] as const)('%s %s lists %s', (profile, id, name) => {
+    expect(tierGroups(profile, id).map((n) => n.toLowerCase())).toContain(name.toLowerCase());
   });
 
-  test.each(['Commie', 'Judas', 'Vivid', 'Doki'])('lower anime tiers are not transcribed: %s', (name) => {
-    for (const id of TIER_IDS)
-      expect(
-        GROUP_TIERS[id].map((n) => n.toLowerCase()),
-        id,
-      ).not.toContain(name.toLowerCase());
+  test.each(['Commie', 'Judas', 'Vivid', 'Doki'])('lower anime tiers are not transcribed in any shipped profile: %s', (name) => {
+    for (const [key, shipped] of Object.entries(SHIPPED_PROFILES)) {
+      for (const tier of shipped.content.groupTiers) {
+        expect(
+          tier.groups.map((n) => n.toLowerCase()),
+          `${key} ${tier.formatId}`,
+        ).not.toContain(name.toLowerCase());
+      }
+    }
   });
 });
 
@@ -166,6 +155,11 @@ describe('the shipped profiles (version 2)', () => {
     ['uhd-2160p', ['group.tier1', 'group.tier2', 'group.tier3', 'group.lowQuality']],
     ['anime-1080p', ['anime.tier1', 'anime.tier2', 'anime.tier3', 'group.lowQuality']],
   ] as const)('%s carries the transcribed lists for its tier formats', (key, ids) => {
-    expect(SHIPPED_PROFILES[key].content.groupTiers).toEqual(ids.map((formatId) => ({ formatId, groups: [...GROUP_TIERS[formatId]] })));
+    expect(SHIPPED_PROFILES[key].content.groupTiers.map((tier) => tier.formatId)).toEqual(ids);
+  });
+
+  test('shared tier lists are identical across profiles', () => {
+    expect(SHIPPED_PROFILES['uhd-2160p'].content.groupTiers).toEqual(SHIPPED_PROFILES['web-1080p'].content.groupTiers);
+    expect(tierGroups('anime-1080p', 'group.lowQuality')).toEqual(tierGroups('web-1080p', 'group.lowQuality'));
   });
 });

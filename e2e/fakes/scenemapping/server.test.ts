@@ -2,7 +2,7 @@ import type { AddressInfo } from 'node:net';
 
 import { afterAll, beforeAll, describe, expect, test } from 'vite-plus/test';
 
-import { createSceneMappingFake, SCENE_MAPPINGS } from './server.ts';
+import { createSceneMappingFake, type SceneMapping } from './server.ts';
 
 let base: string;
 const fake = createSceneMappingFake();
@@ -16,7 +16,15 @@ describe('the scene-mapping fake', () => {
   test('serves the list at /v1/scenemapping and logs the User-Agent, its own log left out', async () => {
     const res = await fetch(`${base}/v1/scenemapping`, { headers: { 'user-agent': 'omnarr/test' } });
     expect(res.status).toBe(200);
-    expect(await res.json()).toEqual(SCENE_MAPPINGS);
+    const body = (await res.json()) as SceneMapping[];
+    expect(body).toHaveLength(6);
+    expect(body[0]).toEqual({
+      mappingId: 's-e2e000000000000000000001',
+      tvdbId: 7700001,
+      title: 'Harbour Lights UK',
+      searchTitle: 'Harbour Lights',
+      season: -1,
+    });
     const log = await (await fetch(`${base}/_fake/requests`)).json();
     expect(log).toEqual([{ at: expect.any(Number), path: '/v1/scenemapping', userAgent: 'omnarr/test' }]);
   });

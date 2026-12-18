@@ -8,7 +8,7 @@ import { afterEach, beforeEach, describe, expect, test, vi } from 'vite-plus/tes
 
 import { api, internal } from '../convex/_generated/api';
 import type { Id } from '../convex/_generated/dataModel';
-import { createRelayAdapter } from '../convex/indexers/relay';
+import { createRelayAdapter, type RelayCtx } from '../convex/indexers/relay';
 import { asAdmin, capabilities, seedLibraries, settleSearches, setup, useFetchFakes, worker, type Backend } from './setup';
 
 let t: Backend;
@@ -83,7 +83,7 @@ const PASSED: IndexerTestResult = { ok: true, kind: 'definition', searchModes: [
  * 250 ms poll, claims the queued `indexer` jobs and completes them with
  * `answer`. Returns the action's result and the jobs it saw.
  */
-async function withWorker<T>(action: Promise<T>, answer: (job: LeasedJob) => JobResult | 'silent'): Promise<{ result: T; jobs: LeasedJob[] }> {
+async function withWorker<T>(action: Promise<T>, answer: (job: LeasedJob) => JobResult): Promise<{ result: T; jobs: LeasedJob[] }> {
   let done = false;
   const settled = action.finally(() => {
     done = true;
@@ -95,7 +95,7 @@ async function withWorker<T>(action: Promise<T>, answer: (job: LeasedJob) => Job
     for (const job of claimed) {
       jobs.push(job);
       const result = answer(job);
-      if (result !== 'silent') await t.mutation(api.jobs.queue.complete, { ...worker, jobId: job.jobId, leaseEpoch: job.leaseEpoch, result });
+      await t.mutation(api.jobs.queue.complete, { ...worker, jobId: job.jobId, leaseEpoch: job.leaseEpoch, result });
     }
   }
   return { result: await settled, jobs };
@@ -180,7 +180,11 @@ describe('testSite and createSite for a definition', () => {
 describe('the relay', () => {
   test('90 s without an answer is workerUnavailable, and the job is cancelled', async () => {
     await seedDefinition();
-    const { result } = await withWorker(admin.action(api.api.indexers.testSite, { kind: 'definition', definitionId: 'lanternsite' }), () => 'silent');
+    const action = admin.action(api.api.indexers.testSite, { kind: 'definition', definitionId: 'lanternsite' });
+    await vi.advanceTimersByTimeAsync(250);
+    await t.mutation(api.jobs.queue.claim, { ...worker, sessionId, class: 'indexer', max: 1 });
+    await vi.advanceTimersByTimeAsync(90_000);
+    const result = await action;
     expect(result).toMatchObject({ ok: false, failure: { kind: 'workerUnavailable', host: 'lantern.test' } });
     const [job] = await t.run((ctx) =>
       ctx.db
@@ -193,17 +197,30 @@ describe('the relay', () => {
   });
 
   test('an offset past 0 answers an empty page with no job', async () => {
-    const ctx = {
-      runMutation: () => {
-        throw new Error('no job expected');
-      },
-      runQuery: () => {
-        throw new Error('no job expected');
-      },
+    const fail = (): never => {
+      throw new Error('no job expected');
     };
-    const adapter = createRelayAdapter({ id: 'i1' as Id<'indexers'>, apiUrl: 'https://lantern.test/' }, ctx as never);
+    const ctx: RelayCtx = { runMutation: fail, runQuery: fail };
+    const adapter = createRelayAdapter({ id: 'i1' as Id<'indexers'>, apiUrl: 'https://lantern.test/' }, ctx);
     expect(await adapter.search({ fn: 'search', q: 'x', categories: [], limit: 100, offset: 100 })).toEqual({ ok: true, value: { items: [], offset: 100 } });
     expect(await adapter.rss({ offset: 100 })).toEqual({ ok: true, value: { items: [], offset: 100 } });
+  });
+
+  test('a worker failure on an indexer job answers indexerError and deletes the finished job', async () => {
+    await seedDefinition();
+    const action = admin.action(api.api.indexers.testSite, { kind: 'definition', definitionId: 'lanternsite' });
+    await vi.advanceTimersByTimeAsync(250);
+    const [job] = await t.mutation(api.jobs.queue.claim, { ...worker, sessionId, class: 'indexer', max: 1 });
+    await t.mutation(api.jobs.queue.fail, {
+      ...worker,
+      jobId: job!.jobId,
+      leaseEpoch: job!.leaseEpoch,
+      failureCode: 'missingArticles',
+      detail: 'engine failed',
+    });
+    await vi.advanceTimersByTimeAsync(250);
+    expect(await action).toMatchObject({ ok: false, failure: { kind: 'indexerError', host: 'lantern.test' } });
+    expect(await t.run((ctx) => ctx.db.get(job!.jobId))).toBeNull();
   });
 
   test("an RSS fetch answers with the worker's page, recorded as one call; the caps refresh sends nothing", async () => {
@@ -298,6 +315,7 @@ describe('the relay', () => {
     );
     const searches = searched.jobs.filter((job) => job.payload.class === 'indexer' && job.payload.action === 'search');
     expect(searches.length).toBeGreaterThan(0);
+    expect(searches.every((job) => job.payload.class === 'indexer' && job.payload.action === 'search' && job.payload.request.offset === 0)).toBe(true);
     expect(lastDay((await t.run((ctx) => ctx.db.get(indexerId)))!.usage)).toBe(searches.length);
     const attempts = await t.run((ctx) => ctx.db.query('searchAttempts').collect());
     const pages = attempts.flatMap((attempt) => attempt.indexerResults).reduce((sum, result) => sum + result.pages, 0);

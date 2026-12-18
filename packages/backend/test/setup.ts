@@ -142,10 +142,10 @@ function realWorkHungFor(heldPumps: number) {
   };
 }
 
-function stepWhenIdleHoldDuringRealWorkElseNextTimer(t: Backend, idleStepMs: number): () => void {
+function stepWhenIdleHoldDuringRealWorkElseNextTimer(t: Backend, idleStepMs: number, heldPumps: number): () => void {
   let running = false;
   let idleStepOnPreviousCall = false;
-  const realWorkHung = realWorkHungFor(HELD_PUMPS_THAT_MEAN_REAL_WORK_HUNG);
+  const realWorkHung = realWorkHungFor(heldPumps);
   const settle = () => {
     running = false;
   };
@@ -163,10 +163,14 @@ function stepWhenIdleHoldDuringRealWorkElseNextTimer(t: Backend, idleStepMs: num
   };
 }
 
-async function drainStepWhenIdleHoldDuringRealWorkElseNextTimer(t: Backend, idleStepMs: number): Promise<void> {
+async function drainStepWhenIdleHoldDuringRealWorkElseNextTimer(
+  t: Backend,
+  idleStepMs: number,
+  heldPumps = HELD_PUMPS_THAT_MEAN_REAL_WORK_HUNG,
+): Promise<void> {
   const stopCountingOutsideWaits = countOutsideWaitsAsRealWork();
   try {
-    await t.finishAllScheduledFunctions(stepWhenIdleHoldDuringRealWorkElseNextTimer(t, idleStepMs));
+    await t.finishAllScheduledFunctions(stepWhenIdleHoldDuringRealWorkElseNextTimer(t, idleStepMs, heldPumps));
   } finally {
     stopCountingOutsideWaits();
   }
@@ -178,7 +182,8 @@ async function moveClockPastEveryCommit(t: Backend): Promise<void> {
   vi.setSystemTime(latestCommitMs + 1);
 }
 
-export const drainPool = (t: Backend) => drainStepWhenIdleHoldDuringRealWorkElseNextTimer(t, IDLE_STEP_MS);
+export const drainPool = (t: Backend, options?: { heldPumps?: number }) =>
+  drainStepWhenIdleHoldDuringRealWorkElseNextTimer(t, IDLE_STEP_MS, options?.heldPumps);
 
 export const STEP_WITHIN_SEARCH_BUDGET_MS = 1_000;
 

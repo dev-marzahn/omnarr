@@ -6,8 +6,8 @@ import { chmod, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-import type { ProbeSummary, VideoStream } from '@omnarr/contracts';
-import { afterEach, beforeEach, describe, expect, test } from 'vite-plus/test';
+import { DEFAULT_LIMITS, type ProbeSummary, type VideoStream } from '@omnarr/contracts';
+import { afterEach, beforeEach, describe, expect, test, vi } from 'vite-plus/test';
 
 import { type FfprobeSideData, probe, summarize } from '../src/media/probe.ts';
 import { JobFailure } from '../src/runtime/lease.ts';
@@ -237,6 +237,7 @@ describe('probe with a stand-in ffprobe', () => {
     path = process.env.PATH;
   });
   afterEach(async () => {
+    vi.useRealTimers();
     process.env.PATH = path;
     await rm(dir, { recursive: true, force: true });
   });
@@ -292,7 +293,10 @@ else process.stdout.write(fs.readFileSync(process.argv.includes('-show_frames') 
 
   test('an ffprobe that never answers times out as fakeOrWrongContent', async () => {
     await fakeFfprobe(join(MEDIA, 'probe', 'webdl.mkv.json'), undefined, true);
-    const error = await probe('/data/x.mkv', new AbortController().signal, { timeoutMs: 300 }).catch((e: unknown) => e);
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    const pending = probe('/data/x.mkv', new AbortController().signal).catch((e: unknown) => e);
+    await vi.advanceTimersByTimeAsync(DEFAULT_LIMITS.ffprobeTimeoutMs);
+    const error = await pending;
     expect(error).toEqual(new JobFailure('fakeOrWrongContent', "ffprobe can't read /data/x.mkv."));
   });
 
@@ -300,6 +304,15 @@ else process.stdout.write(fs.readFileSync(process.argv.includes('-show_frames') 
     process.env.PATH = dir;
     const error = await probe('/data/x.mkv', new AbortController().signal).catch((e: unknown) => e);
     expect(error).toEqual(new JobFailure('pipelineError', 'ffprobe is not installed in the worker.'));
+  });
+
+  test('an aborted signal rejects without wrapping', async () => {
+    await fakeFfprobe(join(MEDIA, 'probe', 'webdl.mkv.json'), undefined, true);
+    const aborted = new AbortController();
+    aborted.abort('cancelled');
+    const abortError = await probe('/data/x.mkv', aborted.signal).catch((e: unknown) => e);
+    expect(abortError).not.toBeInstanceOf(JobFailure);
+    expect(abortError).toMatchObject({ name: 'AbortError', cause: 'cancelled' });
   });
 });
 

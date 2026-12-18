@@ -48,9 +48,10 @@ describe('qualityOf', () => {
     });
   }
 
-  test.each(['sdtv', 'dvd', 'cam', 'telesync', 'telecine', 'screener', 'workprint'] as const)('%s is the same quality at any resolution', (source) => {
-    for (const resolution of [...R, undefined])
+  test.each(['sdtv', 'dvd', 'cam', 'telesync', 'telecine', 'screener', 'workprint'] as const)('%s keeps its own quality at any resolution', (source) => {
+    for (const resolution of [...R, undefined]) {
       expect(qualityOf(release({ source, ...(resolution ? { resolution } : {}) }))).toEqual({ quality: source, assumed: false });
+    }
   });
 
   test('a DVD remux is DVD quality: the remux row is the Bluray row', () => {

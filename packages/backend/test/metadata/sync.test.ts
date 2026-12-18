@@ -52,8 +52,9 @@ function stored(workId: Id<'works'>) {
       .query('units')
       .withIndex('by_work', (q) => q.eq('workId', workId))
       .collect();
+    const byId = new Map(units.map((u) => [u._id, u]));
     const label = (unitId: Id<'units'>) => {
-      const unit = units.find((u) => u._id === unitId)!;
+      const unit = byId.get(unitId)!;
       return `S${unit.tmdbSeason}E${unit.tmdbEpisode}`;
     };
     const unitIds = await Promise.all(
@@ -480,17 +481,35 @@ describe('sync failures and limits', () => {
     expect(await t.run((ctx) => ctx.db.query('workAliases').collect())).toHaveLength(1);
   });
 
-  test('the 1,100-episode series is written in full, at most 200 Units per write', async () => {
-    useMetadataFakes({ series: [longSeries()] });
-    const { workId } = await subscribe('900004', [1, 2]);
-    const { units, mappings, metadata } = await stored(workId);
-    expect(units).toHaveLength(1100);
-    expect(mappings.filter((m) => m.ordering === 'absolute')).toHaveLength(1100);
+  test('a series spanning several Unit batches and finish pages is written in full', async () => {
+    useMetadataFakes({ series: [longSeries(75)] });
+    const { workId } = await t.mutation(internal.library.works.insertWork, {
+      libraryId: libraries.series,
+      releaseProfileId: libraries.releaseProfileId,
+      seasons: [1],
+      numberingScheme: 'standard',
+      work: { kind: 'series', tmdbId: '900004', title: 'Endless Tide' },
+    });
+    await t.action(internal.metadata.sync.syncWork, { workId, unitsPerBatch: 20, mappingsPerPage: 30 });
+    const { units, mappings, metadata } = await t.run(async (ctx) => ({
+      units: await ctx.db
+        .query('units')
+        .withIndex('by_work', (q) => q.eq('workId', workId))
+        .collect(),
+      mappings: await ctx.db
+        .query('unitMappings')
+        .withIndex('by_ordering', (q) => q.eq('workId', workId))
+        .collect(),
+      metadata: await ctx.db
+        .query('workMetadata')
+        .withIndex('by_work', (q) => q.eq('workId', workId))
+        .unique(),
+    }));
+    expect(units).toHaveLength(75);
+    expect(mappings.filter((m) => m.ordering === 'absolute')).toHaveLength(75);
     expect(metadata).toMatchObject({ buildState: 'ready' });
-    expect(units.filter((u) => u.monitored)).toHaveLength(100);
-    // CPU-bound in convex-test: 2–6 s alone, up to 7 s beside the other packages' tests in `bun run ready`,
-    // past the 5 s default. The ceiling is for a hang, not for speed.
-  }, 60_000);
+    expect(units.filter((u) => u.monitored)).toHaveLength(50);
+  });
 
   test('the plan is cut into batches of at most 200 Units, in order', () => {
     const creates = Array.from({ length: 450 }, (_, i) => ({ unit: { kind: 'episode' as const, tmdbId: String(i) }, monitored: true }));

@@ -1,10 +1,10 @@
 import { SHIPPED_PROFILES } from '@omnarr/scoring';
 import { describe, expect, test } from 'vite-plus/test';
 
-import { applyDraft } from '../convex/playback/profiles';
+import { api } from '../convex/_generated/api';
 import { applyShippedProfileVersion } from '../convex/referenceSeeds/shippedProfiles';
 import { applyReferenceSeeds, REFERENCE_SEEDS, type ReferenceSeed } from '../convex/seeds/_reference';
-import { seedLibraries, setup, shippedProfile } from './setup';
+import { asAdmin, seedLibraries, setup, shippedProfile } from './setup';
 
 const profiles = (t: ReturnType<typeof setup>) => t.run((ctx) => ctx.db.query('releaseProfiles').collect());
 
@@ -32,10 +32,6 @@ test('seed 0001_release_profiles inserts the three shipped profiles at version 1
   ]);
   const web = stored.find((p) => p.shippedKey === 'web-1080p')!;
   expect(web.qualities).toEqual(SHIPPED_PROFILES['web-1080p'].content.qualities);
-});
-
-test('the seeds, in order', () => {
-  expect(REFERENCE_SEEDS.map((seed) => seed.name)).toEqual(['0001_release_profiles', '0002_release_profiles_v2', '0003_playback_profile_defaults']);
 });
 
 test('a fresh install applies every seed: the three shipped profiles at version 2, preferring season packs', async () => {
@@ -124,9 +120,9 @@ describe('seed 0003_playback_profile_defaults', () => {
 
   test('leaves profiles that have a target as they are', async () => {
     const t = setup();
+    const admin = await asAdmin(t);
     const { series } = await seedLibraries(t);
-    const profileId = await t.run(async (ctx) => (await ctx.db.get(series))!.playbackProfileId);
-    await t.run((ctx) => applyDraft(ctx, profileId, { mode: 'devices', devices: ['fireTv'], keepOriginal: false, rungs: [] }));
+    await admin.mutation(api.api.playback.update, { libraryId: series, draft: { mode: 'devices', devices: ['fireTv'], keepOriginal: false, rungs: [] } });
     const before = await t.run((ctx) => ctx.db.query('playbackProfiles').collect());
     await t.run((ctx) => seed0003.apply(ctx));
     expect(await t.run((ctx) => ctx.db.query('playbackProfiles').collect())).toEqual(before);

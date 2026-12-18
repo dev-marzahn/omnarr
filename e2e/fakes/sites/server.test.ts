@@ -37,13 +37,10 @@ function unzip(bytes: Uint8Array): Record<string, string> {
 }
 
 describe('the definitions server', () => {
-  test('serves v12 package.zip with the three hand-written definitions, and the broken update when asked', async () => {
+  test('serves v12 package.zip with the three hand-written definitions', async () => {
     const pkg = unzip((await get('/12/package.zip')).bytes);
     expect(Object.keys(pkg).sort()).toEqual(['nyaasi.yml', 'privy.yml', 'starsite.yml']);
     expect(pkg['starsite.yml']).toContain('- http://sites:4160/star/');
-    await fetch(`${base}/_fake/update?variant=broken`, { method: 'POST' });
-    expect(unzip((await get('/12/package.zip')).bytes)['starsite.yml']).toContain('name: sparkle');
-    await fetch(`${base}/_fake/update?variant=good`, { method: 'POST' });
   });
 });
 
@@ -56,14 +53,18 @@ describe('the Star Site', () => {
     expect(text((await get('/star/search?q=Other+Show&sort=added')).bytes)).not.toContain('Star Lantern');
   });
 
-  test("the details page links the .torrent, which is the web seed's torrent", async () => {
+  test("the details page links the .torrent, which is the web seed's torrent, and unknown paths 404", async () => {
     expect(text((await get('/star/t/1')).bytes)).toContain('<a class="download" href="/star/dl/1.torrent">');
     expect((await get('/star/dl/1.torrent')).bytes).toEqual(starTorrents()[0]!.torrent.bytes);
+    expect((await get('/star/t/99')).status).toBe(404);
+    expect((await get('/star/dl/99.torrent')).status).toBe(404);
+    expect((await get('/nope')).status).toBe(404);
   });
 
   test('logs the requests with their User-Agent, without the control routes', async () => {
+    await get('/star/t/1');
     const log = (await (await fetch(`${base}/_fake/requests`)).json()) as { path: string; userAgent: string }[];
-    expect(log.length).toBeGreaterThan(0);
+    expect(log).toContainEqual(expect.objectContaining({ path: '/star/t/1', userAgent: 'omnarr/test' }));
     expect(log.every((entry) => !entry.path.startsWith('/_fake') && entry.userAgent === 'omnarr/test')).toBe(true);
   });
 });

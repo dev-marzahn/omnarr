@@ -7,6 +7,7 @@ import type { ClientStatus, DesiredClientConfig, UsenetServerUsage } from '@omna
 
 import { errorFailureCode, nzbgetHistoryState } from '../failures.ts';
 import { JobFailure } from '../runtime/lease.ts';
+import { sleep, type Sleep, withTimeout } from '../runtime/timeout.ts';
 import type { ClientItem, DownloadClient } from './downloadClient.ts';
 import { mergeOwnedOptions, type NzbgetOption } from './nzbgetConfig.ts';
 
@@ -21,6 +22,8 @@ export type NzbgetOptions = {
   /** How long an apply waits for NZBGet to come back after `reload` (60 s), and how often it looks. */
   reloadWaitMs?: number;
   reloadPollMs?: number;
+  now?: () => number;
+  sleep?: Sleep;
 };
 
 const DEFAULT_TIMEOUT_MS = 30_000;
@@ -110,17 +113,13 @@ const QUEUE_STAGES: Record<string, ClientItem['stage']> = {
 /** `testserver`'s answer naming a refused login: the word, or NNTP's 481, 482 or 502. */
 const AUTH_REJECTED = /authori[sz]ation|authentication|\b48[12]\b|\b502\b/i;
 
-const sleep = (ms: number, signal: AbortSignal) =>
-  new Promise<void>((resolve, reject) => {
-    const timer = setTimeout(resolve, ms);
-    signal.addEventListener('abort', () => (clearTimeout(timer), reject(signal.reason as Error)), { once: true });
-  });
-
 export function nzbgetClient(options: NzbgetOptions): NzbgetClient {
   const endpoint = `${options.url.replace(/\/+$/, '')}/jsonrpc`;
   const timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
   const reloadWaitMs = options.reloadWaitMs ?? 60_000;
   const reloadPollMs = options.reloadPollMs ?? 500;
+  const now = options.now ?? Date.now;
+  const wait = options.sleep ?? sleep;
   const authorization = `Basic ${Buffer.from(`${options.username}:${options.password}`).toString('base64')}`;
 
   /**
@@ -133,12 +132,14 @@ export function nzbgetClient(options: NzbgetOptions): NzbgetClient {
     const where = `(POST /jsonrpc ${method})`;
     let body: { result?: T; error?: { code?: unknown } };
     try {
-      const response = await fetch(endpoint, {
-        method: 'POST',
-        headers: { Authorization: authorization, 'Content-Type': 'application/json' },
-        body: JSON.stringify({ method, params, id: 1 }),
-        signal: AbortSignal.any([signal, AbortSignal.timeout(timeoutMs)]),
-      });
+      const response = await withTimeout(signal, timeoutMs, (combined) =>
+        fetch(endpoint, {
+          method: 'POST',
+          headers: { Authorization: authorization, 'Content-Type': 'application/json' },
+          body: JSON.stringify({ method, params, id: 1 }),
+          signal: combined,
+        }),
+      );
       // The control login is generated, so a 401 means setup and NZBGet disagree; `docker compose down` and `up` rewrite it.
       if (response.status === 401) throw new JobFailure('clientUnreachable', `NZBGet rejected the control username or password ${where}.`);
       if (!response.ok) throw new JobFailure('clientUnreachable', `NZBGet answered HTTP ${response.status} ${where}.`);
@@ -179,17 +180,17 @@ export function nzbgetClient(options: NzbgetOptions): NzbgetClient {
    * failed and NZBGet answers again, or it answers with a new, lower uptime.
    */
   async function waitForRestart(before: number, signal: AbortSignal): Promise<void> {
-    const deadline = Date.now() + reloadWaitMs;
+    const deadline = now() + reloadWaitMs;
     let wentDown = false;
-    while (Date.now() < deadline) {
+    while (now() < deadline) {
       try {
-        const now = await uptime(signal);
-        if (wentDown || now < before) return;
+        const up = await uptime(signal);
+        if (wentDown || up < before) return;
       } catch (error) {
         if (signal.aborted) throw error;
         wentDown = true;
       }
-      await sleep(reloadPollMs, signal);
+      await wait(reloadPollMs, signal);
     }
     throw new JobFailure('clientUnreachable', 'NZBGet did not come back after reloading its config (POST /jsonrpc reload).');
   }

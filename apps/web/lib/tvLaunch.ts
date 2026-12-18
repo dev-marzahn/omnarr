@@ -55,7 +55,7 @@ export type TvLaunchDecision =
   | { action: 'navigate'; to: string; markLaunched?: boolean; rememberViewerId?: string }
   | { action: 'autoSwitch'; viewer: DeviceViewerDto };
 
-export function tvLaunchDecision(input: TvLaunchInput): TvLaunchDecision {
+function tvLaunchDecision(input: TvLaunchInput): TvLaunchDecision {
   if (!isPlayerPath(input.path) && !isTvPath(input.path)) {
     return { action: 'stay' };
   }
@@ -93,7 +93,7 @@ export function tvLaunchDecision(input: TvLaunchInput): TvLaunchDecision {
   return { action: 'navigate', to: TV_WHO_PATH };
 }
 
-export function tvAutoSwitchRoute(viewerId: string, result: SwitchDeviceViewerResult): string {
+function tvAutoSwitchRoute(viewerId: string, result: SwitchDeviceViewerResult): string {
   if ('ok' in result) return PLAYER_HOME;
   if (result.error === 'pinRequired' || result.error === 'locked') {
     return `${TV_PIN_PATH}?viewerId=${encodeURIComponent(viewerId)}`;

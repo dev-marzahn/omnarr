@@ -1,6 +1,7 @@
 // Dates and sizes: `dateparse` with .NET custom format strings and Go
 // layouts, `timeago`, `fuzzytime` and the `date` field's FromUnknown, and
 // Prowlarr's GetBytes. Times without an offset are UTC (the worker's zone).
+import * as fc from 'fast-check';
 import { describe, expect, test } from 'vite-plus/test';
 
 import { formatRfc1123, fromTimeAgo, fromUnknown, parseLayout } from '../../src/sites/dates.ts';
@@ -65,6 +66,25 @@ describe('fromTimeAgo and fromUnknown', () => {
 });
 
 describe('sizes (GetBytes)', () => {
+  test('binary and SI unit aliases match and each step scales by 1024', async () => {
+    await fc.assert(
+      fc.property(fc.integer({ min: 1, max: 500 }), (n) => {
+        const kib = parseBytes(`${n} KiB`);
+        const mib = parseBytes(`${n} MiB`);
+        const gib = parseBytes(`${n} GiB`);
+        const tib = parseBytes(`${n} TiB`);
+        expect(parseBytes(`${n} KB`)).toBe(kib);
+        expect(parseBytes(`${n} MB`)).toBe(mib);
+        expect(parseBytes(`${n} GB`)).toBe(gib);
+        expect(parseBytes(`${n} TB`)).toBe(tib);
+        expect(mib).toBe(kib * 1024);
+        expect(gib).toBe(mib * 1024);
+        expect(tib).toBe(gib * 1024);
+      }),
+      { numRuns: 40 },
+    );
+  });
+
   test.each([
     ['1.5 GiB', 1_610_612_736],
     ['1.5 GB', 1_610_612_736],

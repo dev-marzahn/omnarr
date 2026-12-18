@@ -11,7 +11,7 @@ export function titleBlock(state: PlayerWorkState, sources: PlayableSources | un
   return preparingHere(sources, decodable) ? { name: 'preparingHere' } : { name: 'play' };
 }
 
-export function shownState(state: PlayerWorkState, today: CalendarDate): PlayerWorkState {
+function shownState(state: PlayerWorkState, today: CalendarDate): PlayerWorkState {
   return state.name === 'airs' && state.airDate < today ? { name: 'comingSoon' } : state;
 }
 

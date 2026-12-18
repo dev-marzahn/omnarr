@@ -6,7 +6,8 @@
     ".": "./src/index.ts"
   },
   "scripts": {
-    "test": "vp test"
+    "test": "vp test",
+    "coverage": "vp test --coverage"
   },
   "dependencies": {
     "@ctrl/video-filename-parser": "catalog:",
@@ -14,6 +15,7 @@
   },
   "devDependencies": {
     "@types/node": "catalog:",
+    "fast-check": "catalog:",
     "vite-plus": "catalog:",
     "zod": "catalog:"
   }

@@ -128,7 +128,7 @@ describe('download.submit', () => {
       events.push('apply end');
     });
     const submitting = handler()(job(), ctx).then(() => events.push('submitted'));
-    await new Promise((resolve) => setTimeout(resolve, 10));
+    await new Promise((resolve) => setImmediate(resolve));
     expect(events).toEqual(['apply start']);
     release();
     await Promise.all([applying, submitting]);

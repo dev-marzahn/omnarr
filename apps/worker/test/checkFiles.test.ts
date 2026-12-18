@@ -6,7 +6,7 @@ import { DEFAULT_LIMITS, type JobPayload, type LeasedJob } from '@omnarr/contrac
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vite-plus/test';
 
 import { dataLayout, type DataLayout } from '../src/fs/layout.ts';
-import { checkLibraryFiles, type CheckFilesPayload, massMisses, rootState } from '../src/scan/checkFiles.ts';
+import { checkLibraryFiles, type CheckFilesPayload } from '../src/scan/checkFiles.ts';
 import { FakeBackend } from './fakeBackend.ts';
 
 const SERIES = '/data/library/series';
@@ -186,7 +186,19 @@ describe('checkLibraryFiles', () => {
     expect(show.some((path) => path in verdicts())).toBe(false);
   });
 
-  test('a missing root (a share not mounted) and an empty one get no file looked at', async () => {
+  test('three gone one-file folders under one parent name the parent, while misses in folders that still hold a file stay per-file', async () => {
+    const present = Array.from({ length: 10 }, (_, n) => `${SERIES}/Kept ${n}/ep.mkv`);
+    const spread = [1, 2, 3].flatMap((n) => [`${SERIES}/Half ${n}/gone.mkv`, `${SERIES}/Half ${n}/here.mkv`]);
+    const gone = [1, 2, 3].map((n) => `${SERIES}/4K/Film ${n}/film.mkv`);
+    for (const path of [...present, ...spread.filter((p) => p.endsWith('here.mkv'))]) await file(path);
+    track(SERIES, ...present, ...spread, ...gone);
+    const result = await check();
+    expect(result.roots[0]).toEqual({ libraryId: 'series', state: 'available', goneFolders: [`${SERIES}/4K`] });
+    for (const path of spread.filter((p) => p.endsWith('gone.mkv'))) expect(verdicts()[path]).toBe('missing');
+    for (const path of gone) expect(path in verdicts()).toBe(false);
+  });
+
+  test('a missing root (a share not mounted, or a file instead of a folder) and an empty one get no file looked at', async () => {
     await mkdir(local(MOVIES), { recursive: true });
     track(SERIES, EPISODE);
     track(MOVIES, MOVIE);
@@ -197,6 +209,9 @@ describe('checkLibraryFiles', () => {
       { libraryId: 'series', state: 'missing' },
       { libraryId: 'movies', state: 'empty' },
     ]);
+    await mkdir(dirname(local(SERIES)), { recursive: true });
+    await writeFile(local(SERIES), 'not a folder');
+    expect((await check()).roots[0]).toEqual({ libraryId: 'series', state: 'missing' });
   });
 
   test('a file whose stat fails for another reason than ENOENT is left out', async () => {
@@ -206,40 +221,5 @@ describe('checkLibraryFiles', () => {
     const result = await check();
     expect(backend.fileVerdicts).toEqual([]);
     expect(result).toMatchObject({ checked: 0, missing: 0 });
-  });
-});
-
-describe('massMisses', () => {
-  const v = (path: string, verdict: 'present' | 'missing') => ({ fileId: path as never, path, verdict });
-  const none = { rootMostlyGone: false, goneFolders: [] };
-  const present = Array.from({ length: 10 }, (_, n) => v(`/r/local/${n}/f`, 'present'));
-
-  test('below the floor of misses, nothing is held back', () => {
-    expect(massMisses('/r', [v('/r/a/1', 'missing'), v('/r/a/2', 'missing')])).toEqual(none);
-  });
-
-  test('three misses that are most of the root make it mostly gone', () => {
-    const verdicts = [v('/r/a/1', 'missing'), v('/r/a/2', 'missing'), v('/r/b/3', 'missing'), v('/r/b/4', 'present')];
-    expect(massMisses('/r', verdicts)).toEqual({ rootMostlyGone: true, goneFolders: [] });
-  });
-
-  test('three misses spread over folders that each still hold a file stay per-file', () => {
-    const spread = ['/r/a', '/r/b', '/r/c'].flatMap((folder) => [v(`${folder}/1`, 'missing'), v(`${folder}/2`, 'present'), v(`${folder}/3`, 'present')]);
-    expect(massMisses('/r', spread)).toEqual(none);
-    expect(massMisses('/r', [...present, ...[1, 2, 3].flatMap((n) => [v(`/r/s${n}/a`, 'missing'), v(`/r/s${n}/b`, 'present')])])).toEqual(none);
-  });
-
-  test('three gone one-file folders under one parent name the parent, not each folder', () => {
-    const gone = [1, 2, 3].map((n) => v(`/r/4K/${n}/f`, 'missing'));
-    expect(massMisses('/r', [...present, ...gone])).toEqual({ rootMostlyGone: false, goneFolders: ['/r/4K'] });
-  });
-});
-
-describe('rootState', () => {
-  test('a root that is a file is missing; a folder on staging’s device with entries is available', async () => {
-    await file(EPISODE);
-    await writeFile(local(MOVIES), 'not a folder');
-    expect(await rootState(local(SERIES), layout.staging)).toBe('available');
-    expect(await rootState(local(MOVIES), layout.staging)).toBe('missing');
   });
 });

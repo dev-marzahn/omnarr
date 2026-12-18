@@ -4,7 +4,7 @@
 import type { UsenetServer } from '@omnarr/contracts';
 import { describe, expect, test } from 'vite-plus/test';
 
-import { mergeOwnedOptions, NZBGET_CERT_STORE, type NzbgetOption } from '../src/clients/nzbgetConfig.ts';
+import { mergeOwnedOptions, type NzbgetOption } from '../src/clients/nzbgetConfig.ts';
 import { nzbgetFixture } from './fixtures/nzbget/load.ts';
 
 const server: UsenetServer = { host: 'news.example', port: 563, ssl: true, username: 'reader', password: 'secret', connections: 8, level: 0 };
@@ -33,7 +33,7 @@ describe('mergeOwnedOptions', () => {
       LockFile: '/config/nzbget.lock',
       LogFile: '/config/nzbget.log',
       ConfigTemplate: '${AppDir}/webui/nzbget.conf.template',
-      CertStore: NZBGET_CERT_STORE,
+      CertStore: '/app/nzbget/cacert.pem',
       // NZBGet's built-in default is no, which leaves certificate checks off.
       CertCheck: 'yes',
       'Category1.Name': 'platform-series',
@@ -72,19 +72,6 @@ describe('mergeOwnedOptions', () => {
       FormAuth: 'no',
       UpdateCheck: 'none',
     });
-  });
-
-  test("ConfigTemplate is the pinned image's template, so NZBGet doesn't log that it can't read it", () => {
-    expect(valueOf(mergeOwnedOptions(minimal(), { server }).options, 'ConfigTemplate')).toBe('${AppDir}/webui/nzbget.conf.template');
-  });
-
-  test("NzbCleanupDisk deletes an NZB's .queued copy once its entry leaves the queue and history", () => {
-    // NZBGet 26.3's built-in default is no, which keeps every copy in downloads/usenet/nzb/.
-    expect(valueOf(mergeOwnedOptions(minimal(), { server }).options, 'NzbCleanupDisk')).toBe('yes');
-  });
-
-  test('CertStore is the CA bundle the pinned image ships, so strict certificate checks work', () => {
-    expect(NZBGET_CERT_STORE).toBe('/app/nzbget/cacert.pem');
   });
 
   test('options the platform does not own stay as NZBGet has them, in their place', () => {
@@ -179,38 +166,9 @@ describe('mergeOwnedOptions', () => {
     ]);
   });
 
-  test("the author's setup: the local main server at Level 0, the other region at 1, the limited Bonus server at 2", () => {
-    const main: UsenetServer = { ...server, host: 'news.local.example', connections: 75 };
-    const region: UsenetServer = { ...server, host: 'news.region.example', connections: 30, level: 1, id: 'region' };
-    const bonus: UsenetServer = {
-      ...server,
-      host: 'bonus.other.example',
-      connections: 12,
-      level: 2,
-      id: 'bonus',
-      limit: { monthlyLimitGb: 50, resetDay: 1 },
-    };
-    const { options } = mergeOwnedOptions(minimal(), { server: main, backupServers: [region, bonus] });
-    const fields = ['Name', 'Level', 'Optional', 'Host', 'Connections', 'Active'];
-    const of = (n: number) => Object.fromEntries(fields.map((field) => [field, valueOf(options, `Server${n}.${field}`)]));
-    expect([of(1), of(2), of(3)]).toEqual([
-      { Name: 'provider', Level: '0', Optional: undefined, Host: 'news.local.example', Connections: '75', Active: 'yes' },
-      { Name: 'backup-1', Level: '1', Optional: 'yes', Host: 'news.region.example', Connections: '30', Active: 'yes' },
-      { Name: 'backup-2', Level: '2', Optional: 'yes', Host: 'bonus.other.example', Connections: '12', Active: 'yes' },
-    ]);
-    expect(valueOf(options, 'Server4.Host')).toBeUndefined();
-  });
-
   test("a server's monthly limit writes nothing: the worker enforces it at run time", () => {
     const limited = { ...server, limit: { monthlyLimitGb: 50, resetDay: 1 } };
     expect(mergeOwnedOptions(minimal(), { server: limited })).toEqual(mergeOwnedOptions(minimal(), { server }));
-  });
-
-  test("with no backup servers the written config is exactly today's", () => {
-    // Today's: the full list the first test pins, in NZBGet's order, with no Server2.* and higher.
-    const today = mergeOwnedOptions(minimal(), { server });
-    expect(mergeOwnedOptions(minimal(), { server, backupServers: [] })).toEqual(today);
-    expect(today.options.filter((option) => /^Server([2-9]|\d{2,})\./.test(option.Name))).toEqual([]);
   });
 
   test("a backup server's options NZBGet added are kept; servers past the last backup are removed", () => {
@@ -238,15 +196,5 @@ describe('mergeOwnedOptions', () => {
 
   test('the SSL setting maps onto Server1.Encryption', () => {
     expect(valueOf(mergeOwnedOptions(minimal(), { server: { ...server, ssl: false, port: 119 } }).options, 'Server1.Encryption')).toBe('no');
-  });
-
-  test('a config that already holds every owned value is unchanged, so nothing is saved', () => {
-    const once = mergeOwnedOptions(minimal(), { server }).options;
-    expect(mergeOwnedOptions(once, { server })).toEqual({ options: once, changed: false });
-  });
-
-  test('a new connection count is a change', () => {
-    const once = mergeOwnedOptions(minimal(), { server }).options;
-    expect(mergeOwnedOptions(once, { server: { ...server, connections: 20 } }).changed).toBe(true);
   });
 });

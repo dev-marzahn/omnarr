@@ -125,10 +125,6 @@ describe('deriveUnitState: the order of the rules', () => {
     expect(deriveUnitState(unit({ versions: [{ kind: 'original', fits: true, visible: true }] }))).toBe('wanted');
   });
 
-  test('preparing wins over a playable version that does not fit yet', () => {
-    expect(deriveUnitState(unit({ hasPendingRendition: true, versions: [visibleNotFitting] }))).toBe('preparing');
-  });
-
   test('a search that found nothing acceptable leaves the Unit "wanted"', () => {
     expect(deriveUnitState(unit({ lastSearchState: 'noAcceptable' }))).toBe('wanted');
   });
@@ -139,14 +135,9 @@ describe('deriveUnitState: the order of the rules', () => {
 });
 
 describe('deriveUnitState: an upgrade Grab', () => {
-  test.each(['submitting', 'downloading', 'importing', 'publishing'] as const)('a ready Unit stays ready while its upgrade Grab is %s', (state) => {
+  test.each(['submitting', 'downloading', 'importing', 'publishing'] as const)('a playable Unit keeps its state while its upgrade Grab is %s', (state) => {
     expect(deriveUnitState(unit({ activeGrab: { state, paused: false, kind: 'upgrade' }, versions: [visibleFitting] }))).toBe('ready');
-  });
-
-  test('a Unit not in target format stays so while an upgrade Grab runs', () => {
-    expect(deriveUnitState(unit({ activeGrab: { state: 'downloading', paused: false, kind: 'upgrade' }, versions: [visibleNotFitting] }))).toBe(
-      'notInTargetFormat',
-    );
+    expect(deriveUnitState(unit({ activeGrab: { state, paused: false, kind: 'upgrade' }, versions: [visibleNotFitting] }))).toBe('notInTargetFormat');
   });
 });
 

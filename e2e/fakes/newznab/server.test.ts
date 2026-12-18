@@ -156,11 +156,6 @@ describe('the Newznab fake, serving the e2e catalogue', () => {
       expect(titles(await (await fetch(`${origin}/api?${query}&apikey=k&cat=5040`)).text())).toContain('[Kaze] Harbour Lights - 03 (1080p) [B1C2D3E4]');
     expect(titles(await (await fetch(`${origin}/api?t=search&apikey=k&cat=2000`)).text())).toEqual([]);
   });
-
-  test('serves each release NZB by its guid', async () => {
-    const nzb = await (await fetch(`${origin}/getnzb/hl-s01e02-bad.nzb?apikey=k`)).text();
-    expect(nzb).toContain('>hl-s01e02-bad.p1of5@omnarr.fake</segment>');
-  });
 });
 
 describe('the Newznab fake, switched to fail', () => {
@@ -188,7 +183,7 @@ describe('the Newznab fake, switched to fail', () => {
     failing.setFailure({ kind: 'notAnApi' });
     expect(await (await fetch(url)).text()).toContain('<html>');
     failing.setFailure({ kind: 'timeout' });
-    await expect(fetch(url, { signal: AbortSignal.timeout(100) })).rejects.toThrow();
+    await expect(fetch(url, { signal: AbortSignal.timeout(30) })).rejects.toThrow();
     failing.setFailure(undefined);
     expect((await fetch(url)).status).toBe(200);
   });
@@ -199,9 +194,14 @@ describe('the torrents e2e catalogue (NEWZNAB_CATALOGUE=torrents)', () => {
   const items = torrentItems(catalogue);
 
   test('lists every entry as a Harbour Lights series release with its seeders and info hash', () => {
-    expect(items.map((item) => [item.guid, item.title, item.torrent?.seeders, item.torrent?.infoHash])).toEqual(
-      catalogue.map((entry) => [entry.guid, entry.title, entry.seeders, entry.torrent.infoHash]),
-    );
+    expect(items.map((item) => item.guid)).toEqual(['hl-t-s01e01', 'hl-t-s01e02', 'hl-t-s01e03-stall', 'hl-t-s01e03', 'hl-t-s01e04-slow']);
+    expect(items[0]).toMatchObject({
+      guid: 'hl-t-s01e01',
+      title: 'Harbour.Lights.S01E01.1080p.WEB-DL.AAC2.0.H.264-GRPB',
+      ids: { tvdbid: '7700001' },
+      categories: [5000, 5040],
+      torrent: { seeders: 20, infoHash: expect.stringMatching(/^[0-9a-f]{40}$/) },
+    });
     expect(items.every((item) => item.ids?.tvdbid === '7700001' && item.categories.includes(5040))).toBe(true);
   });
 

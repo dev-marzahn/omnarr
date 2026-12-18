@@ -5,36 +5,30 @@ import { expect, test } from 'vite-plus/test';
 
 import { ClientRuntimeStore } from '../src/runtime/clientRuntime.ts';
 
-const later = <T>(value: T, ms: number) => new Promise<T>((resolve) => setTimeout(() => resolve(value), ms));
-
-test('a new session starts with every client unconfigured', () => {
-  const store = new ClientRuntimeStore();
-  expect(store.configured('nzbget')).toBe(false);
-  store.markConfigured('nzbget');
-  expect(store.configured('nzbget')).toBe(true);
-  store.newSession();
-  expect(store.configured('nzbget')).toBe(false);
-});
-
-test('the latest desired config is kept per kind', () => {
-  const store = new ClientRuntimeStore();
-  store.setDesired([{ kind: 'nzbget', clientId: 'c1' as never, enabled: true, configVersion: 2 }]);
-  expect(store.desired('nzbget')).toMatchObject({ configVersion: 2 });
-  expect(store.desired('qbittorrent')).toBeUndefined();
-});
+const deferred = () => {
+  let resolve!: () => void;
+  const promise = new Promise<void>((res) => {
+    resolve = res;
+  });
+  return { promise, resolve };
+};
 
 test('the lock runs one call per client at a time, in order', async () => {
   const store = new ClientRuntimeStore();
   const events: string[] = [];
-  const call = (name: string, ms: number) =>
+  const first = deferred();
+  const call = (name: string, gate?: Promise<void>) =>
     store.withClientLock('nzbget', async () => {
       events.push(`${name} start`);
-      await later(null, ms);
+      if (gate) await gate;
       events.push(`${name} end`);
       return name;
     });
-  const results = await Promise.all([call('apply', 20), call('submit', 1), call('remove', 1)]);
-  expect(results).toEqual(['apply', 'submit', 'remove']);
+  const pending = Promise.all([call('apply', first.promise), call('submit'), call('remove')]);
+  await Promise.resolve();
+  expect(events).toEqual(['apply start']);
+  first.resolve();
+  expect(await pending).toEqual(['apply', 'submit', 'remove']);
   expect(events).toEqual(['apply start', 'apply end', 'submit start', 'submit end', 'remove start', 'remove end']);
 });
 
@@ -47,11 +41,13 @@ test('a failed call releases the lock', async () => {
 test("one client's lock doesn't hold another's calls", async () => {
   const store = new ClientRuntimeStore();
   const events: string[] = [];
+  const gate = deferred();
   const slow = store.withClientLock('nzbget', async () => {
-    await later(null, 20);
+    await gate.promise;
     events.push('nzbget');
   });
   await store.withClientLock('qbittorrent', async () => events.push('qbittorrent'));
+  gate.resolve();
   await slow;
   expect(events).toEqual(['qbittorrent', 'nzbget']);
 });

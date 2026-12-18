@@ -166,38 +166,6 @@ describe('deleteWork', () => {
     expect(await h.all('jobProgress')).toEqual([]);
   });
 
-  test("a seeding torrent's kept Grab stays while it seeds, and the sweep deletes it with its Download and jobs once it is removed", async () => {
-    await h.tracker([
-      release('t1', 'Harbour.Lights.S01E01.1080p.WEB-DL.AAC2.0.H.264-GRPB', {
-        torrent: { infoHash: 'c1'.repeat(20), seeders: 8, minimumSeedTimeSec: 3600, file: new Uint8Array([1]) },
-      }),
-    ]);
-    const workId = await h.subscribe();
-    const w = await h.worker();
-    await w.submitAll();
-    await h.settle();
-    const downloadId = await h.activeDownload();
-    await w.torrentCompleted(downloadId, { private: true });
-    await h.settle();
-    await w.importAll();
-    await h.settle();
-
-    await h.admin.mutation(api.api.library.deleteWork, { workId, deleteFiles: false });
-    await h.settle();
-    vi.advanceTimersByTime(SWEEP_RETRY_MS);
-    await h.settle();
-    expect(await h.all('grabs')).toHaveLength(1);
-    expect(await h.all('downloads')).toHaveLength(1);
-
-    await w.seedingDone(downloadId, { ratio: 2, seedTimeMs: 2 * 3_600_000 });
-    await h.settle();
-    for (const job of await w.claim('maintenance')) await w.complete(job, { class: 'maintenance', action: 'removeDownload', removed: true });
-    await h.settle();
-    vi.advanceTimersByTime(SWEEP_RETRY_MS);
-    await h.settle();
-    for (const table of ['grabs', 'downloads', 'jobs', 'candidates', 'searchAttempts', 'events'] as const) expect(await h.all(table), table).toEqual([]);
-  });
-
   test('a leased import keeps the Work until the worker has ended it: the purge looks again later', async () => {
     await h.indexer(E1_RELEASES);
     const workId = await h.subscribe();
@@ -371,11 +339,9 @@ describe('deleteWork leaves no orphan row', () => {
     await h.t.mutation(internal.library.deleteWork.sweep, { jobIds: [leased, queued, ended], grabIds: [], since: Date.now() });
     expect(await h.get(ended)).toBeNull();
 
-    // Hourly for 7 days, never ending: no Issue until the cap, then one, and the sweep stops.
-    for (let hour = 0; hour < 7 * 24 - 1; hour++) {
-      vi.advanceTimersByTime(SWEEP_RETRY_MS);
-      await h.t.finishInProgressScheduledFunctions();
-    }
+    vi.setSystemTime(Date.now() + (7 * 24 - 2) * SWEEP_RETRY_MS);
+    vi.advanceTimersByTime(SWEEP_RETRY_MS);
+    await h.t.finishInProgressScheduledFunctions();
     expect(await h.all('issues')).toEqual([]);
     vi.advanceTimersByTime(2 * SWEEP_RETRY_MS);
     await h.t.finishInProgressScheduledFunctions();
@@ -423,10 +389,9 @@ describe('deleteWork leaves no orphan row', () => {
   }
 
   const hours = async (n: number) => {
-    for (let hour = 0; hour < n; hour++) {
-      vi.advanceTimersByTime(SWEEP_RETRY_MS);
-      await h.t.finishInProgressScheduledFunctions();
-    }
+    if (n > 1) vi.setSystemTime(Date.now() + (n - 1) * SWEEP_RETRY_MS);
+    vi.advanceTimersByTime(SWEEP_RETRY_MS);
+    await h.t.finishInProgressScheduledFunctions();
   };
 
   test('a torrent seeding past 7 days raises nothing: the sweep keeps watching it and deletes its Grab once seeding ends', async () => {

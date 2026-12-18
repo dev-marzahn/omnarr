@@ -6,11 +6,10 @@ import {
   type ProbeSummary,
   PROTOCOL_VERSION,
   type RungHeight,
-  UnitState,
   type VideoStream,
-  ViewerUnitStateName,
 } from '@omnarr/contracts';
 import { STREAM_TOKEN_LIFETIME_MS, verifyStreamToken } from '@omnarr/contracts/stream';
+import * as fc from 'fast-check';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vite-plus/test';
 
 import { api } from '../convex/_generated/api';
@@ -230,12 +229,6 @@ describe('the Viewer Unit states', () => {
     const second = await seedUnit(t, workId, 1, 'Second season', 2);
     await settleUnitStates(t);
     expect((await mara.as.query(api.api.player.work, { workId }))?.units.map((unit) => unit.unitId)).toEqual([pilot, second, special]);
-  });
-
-  test("the Viewer states are the journeys' own, with no pipeline state among them", () => {
-    expect(ViewerUnitStateName.options).toEqual(['playable', 'preparing', 'comingSoon', 'airs', 'noAirDate']);
-    const pipelineOnly = UnitState.exclude(['preparing']).options as readonly string[];
-    expect(ViewerUnitStateName.options.filter((name) => pipelineOnly.includes(name))).toEqual([]);
   });
 });
 
@@ -609,17 +602,25 @@ describe('the heights a Unit plays at', () => {
 describe('Watch state', () => {
   const save = (seconds: number) => mara.as.mutation(api.api.player.savePosition, { unitId: pilot, seconds });
 
-  test('resume is offered only between 5% and 90% of the duration', async () => {
-    expect(await save(49.9)).toEqual({ watched: false, resumeSeconds: null });
-    expect(await save(50)).toEqual({ watched: false, resumeSeconds: 50 });
-    expect(await save(900)).toEqual({ watched: false, resumeSeconds: 900 });
+  test('resume is offered only between 5% and 90% of the duration, and past 90% marks watched and clears position', async () => {
+    await fc.assert(
+      fc.asyncProperty(fc.double({ min: 0, max: 1200, noNaN: true, noDefaultInfinity: true }), async (seconds) => {
+        await mara.as.mutation(api.api.player.setWatched, { unitId: pilot, watched: false });
+        const result = await save(seconds);
+        if (seconds > 900) {
+          expect(result).toEqual({ watched: true, resumeSeconds: null });
+          expect(await watchRows()).toMatchObject([{ viewerId: mara.id, unitId: pilot, positionSeconds: 0, watched: true }]);
+        } else if (seconds >= 50) {
+          expect(result).toEqual({ watched: false, resumeSeconds: seconds });
+        } else {
+          expect(result).toEqual({ watched: false, resumeSeconds: null });
+        }
+      }),
+      { numRuns: 20, examples: [[49.9], [50], [900], [900.1]] },
+    );
+    await mara.as.mutation(api.api.player.setWatched, { unitId: pilot, watched: false });
+    await save(900);
     expect((await mara.as.query(api.api.player.unit, { unitId: pilot }))!.watch).toEqual({ watched: false, resumeSeconds: 900 });
-  });
-
-  test('past 90% the Unit is watched and its position cleared', async () => {
-    await save(400);
-    expect(await save(900.1)).toEqual({ watched: true, resumeSeconds: null });
-    expect(await watchRows()).toMatchObject([{ viewerId: mara.id, unitId: pilot, positionSeconds: 0, watched: true }]);
   });
 
   test('a rewatch keeps the watched mark and offers its own resume point', async () => {

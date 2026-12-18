@@ -1,3 +1,4 @@
+import * as fc from 'fast-check';
 import { describe, expect, test } from 'vite-plus/test';
 
 import { articleBody, createRelease, findArticle, nzbXml } from './release.ts';
@@ -6,28 +7,39 @@ const content = Uint8Array.from({ length: 10_000 }, (_, index) => index % 251);
 const entry = { guid: 'show-s01e01', title: 'Show.S01E01.1080p.WEB-DL-GRP', fileName: 'Show.S01E01.1080p.WEB-DL-GRP.mkv' };
 
 describe('createRelease', () => {
-  test('splits the file into parts of the given size, the last one shorter', () => {
-    const release = createRelease(entry, content, { partSize: 3000 });
-    expect(release.parts.map(({ number, begin, end }) => [number, begin, end])).toEqual([
-      [1, 0, 3000],
-      [2, 3000, 6000],
-      [3, 6000, 9000],
-      [4, 9000, 10_000],
-    ]);
-  });
-
-  test('splits into parts of 256 KiB by default', () => {
-    expect(createRelease(entry, new Uint8Array(600 * 1024)).parts.map((part) => part.end - part.begin)).toEqual([262_144, 262_144, 90_112]);
-  });
-
-  test('names each article by the guid and its part number', () => {
-    const release = createRelease(entry, content, { partSize: 3000 });
-    expect(release.parts.map((part) => part.messageId)).toEqual([
+  test('splits any file into contiguous parts of the given size and names each article by guid and part number', () => {
+    const literal = createRelease(entry, content, { partSize: 3000 });
+    expect(literal.parts.map((part) => part.messageId)).toEqual([
       'show-s01e01.p1of4@omnarr.fake',
       'show-s01e01.p2of4@omnarr.fake',
       'show-s01e01.p3of4@omnarr.fake',
       'show-s01e01.p4of4@omnarr.fake',
     ]);
+    return fc.assert(
+      fc.property(fc.integer({ min: 1, max: 20_000 }), fc.integer({ min: 100, max: 5_000 }), (size, partSize) => {
+        const release = createRelease(entry, new Uint8Array(size), { partSize });
+        const total = release.parts.length;
+        expect(total).toBeGreaterThanOrEqual(1);
+        let cursor = 0;
+        const ids = new Set<string>();
+        for (const [index, part] of release.parts.entries()) {
+          expect(part.number).toBe(index + 1);
+          expect(part.begin).toBe(cursor);
+          expect(part.end - part.begin).toBeGreaterThan(0);
+          expect(part.end - part.begin).toBeLessThanOrEqual(partSize);
+          if (index < total - 1) expect(part.end - part.begin).toBe(partSize);
+          expect(part.messageId).toMatch(/^show-s01e01\.p\d+of\d+@omnarr\.fake$/);
+          ids.add(part.messageId);
+          cursor = part.end;
+        }
+        expect(ids.size).toBe(total);
+        expect(cursor).toBe(size);
+      }),
+    );
+  });
+
+  test('splits into parts of 256 KiB by default', () => {
+    expect(createRelease(entry, new Uint8Array(600 * 1024)).parts.map((part) => part.end - part.begin)).toEqual([262_144, 262_144, 90_112]);
   });
 
   test('a damaged release is missing every other part after the first', () => {

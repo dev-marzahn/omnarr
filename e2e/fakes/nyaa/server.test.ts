@@ -51,24 +51,25 @@ describe('the Nyaa fake', () => {
     ]);
   });
 
-  test('publish lists the held episode, published now; the failure switch answers DDoS-Guard, a broken page, then normally again', async () => {
+  test('publish lists the held episode, published now; setFailure answers DDoS-Guard, a broken page, then normally again', async () => {
     expect(feedTitles((await get('/?page=rss&c=1_0&f=0&m=1')).body)).not.toContain('[SubsPlease] Star Lantern - 03 (1080p) [5E1A0003].mkv');
     await fetch(`${base}/_fake/publish`, { method: 'POST' });
     const feed = await get('/?page=rss&c=1_0&f=0&m=1');
     expect(feedTitles(feed.body)[0]).toBe('[SubsPlease] Star Lantern - 03 (1080p) [5E1A0003].mkv');
 
-    await fetch(`${base}/_fake/failure?kind=ddosGuard`, { method: 'POST' });
+    fake.setFailure({ kind: 'ddosGuard' });
     const challenged = await get('/?page=rss&c=1_0&f=0&m=1');
     expect({ status: challenged.status, server: challenged.headers.get('server') }).toEqual({ status: 503, server: 'ddos-guard' });
-    await fetch(`${base}/_fake/failure?kind=brokenPage`, { method: 'POST' });
+    fake.setFailure({ kind: 'brokenPage' });
     expect((await get('/?page=rss')).body).not.toContain('xmlns:nyaa');
-    await fetch(`${base}/_fake/failure?kind=none`, { method: 'POST' });
+    fake.setFailure(undefined);
     expect((await get('/?page=rss')).status).toBe(200);
   });
 
   test('the request log has each request with its query, time and User-Agent, and no control route', async () => {
+    await get('/?page=rss&q=Star+Lantern&c=1_0&f=0&m=1');
     const log = (await (await fetch(`${base}/_fake/requests`)).json()) as { at: number; path: string; query: string; userAgent: string }[];
-    expect(log[0]).toEqual({ at: expect.any(Number), path: '/', query: 'page=rss&q=Star+Lantern&c=1_0&f=0&m=1', userAgent: 'omnarr/test' });
+    expect(log).toContainEqual({ at: expect.any(Number), path: '/', query: 'page=rss&q=Star+Lantern&c=1_0&f=0&m=1', userAgent: 'omnarr/test' });
     expect(log.some((entry) => entry.path.startsWith('/_fake'))).toBe(false);
   });
 });

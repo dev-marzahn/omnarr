@@ -184,7 +184,8 @@ describe('the height the Player plays', () => {
     video.fire('playing');
     expect(session.playback.value?.url).toBe('http://stream/a/720');
     video.fire('waiting');
-    await vi.waitFor(() => expect(session.playback.value?.url).toBe('http://stream/a/480'));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(session.playback.value?.url).toBe('http://stream/a/480');
     expect(session.quality.value).toBe('Auto (480p)');
     video.currentTime = 0;
     video.fire('loadedmetadata');
@@ -205,7 +206,8 @@ describe('the height the Player plays', () => {
     video.fire('waiting');
     video.fire('playing');
     video.fire('waiting');
-    await vi.waitFor(() => expect(session.playback.value?.url).toBe('http://stream/a/480'));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(session.playback.value?.url).toBe('http://stream/a/480');
     expect(session.currentTime.value).toBe(47);
     metadataBeforeItsSeek(video);
     expect(session.currentTime.value).toBe(47);
@@ -284,7 +286,8 @@ describe('the height the Player plays', () => {
     video.fire('loadedmetadata');
     video.fire('playing');
     video.fire('error');
-    await vi.waitFor(() => expect(session.playback.value?.url).toBe('http://stream/b/1080'));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(session.playback.value?.url).toBe('http://stream/b/1080');
   });
 
   test("a device on a fast connection whose decoder lacks the Primary's codec gets the 1080p Rung, not 720p", async () => {
@@ -329,12 +332,15 @@ describe('the height the Player plays', () => {
     session.attach(video);
     await session.start();
     video.fire('error');
-    await vi.waitFor(() => expect(session.playback.value?.url).toBe('http://stream/a/480'));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(session.playback.value?.url).toBe('http://stream/a/480');
     video.fire('error');
-    await vi.waitFor(() => expect(session.playback.value?.url).toBe('http://stream/a/primary'));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(session.playback.value?.url).toBe('http://stream/a/primary');
     expect(session.quality.value).toBe('Auto');
     video.fire('error');
-    await vi.waitFor(() => expect(session.screen.value).toBe('cantPlay'));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(session.screen.value).toBe('cantPlay');
     expect(session.buffering.value).toBe(false);
   });
 
@@ -350,7 +356,8 @@ describe('the height the Player plays', () => {
     await session.start();
     expect(session.playback.value?.url).toBe('http://stream/a/primary');
     video.fire('error');
-    await vi.waitFor(() => expect(session.playback.value?.url).toBe('http://stream/a/720'));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(session.playback.value?.url).toBe('http://stream/a/720');
   });
 
   test('a file that failed before it played is not tried again on the renewed link', async () => {
@@ -360,11 +367,13 @@ describe('the height the Player plays', () => {
     session.attach(video);
     await session.start();
     video.fire('error');
-    await vi.waitFor(() => expect(session.playback.value?.url).toBe('http://stream/a/480'));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(session.playback.value?.url).toBe('http://stream/a/480');
     video.fire('loadedmetadata');
     video.fire('playing');
     video.fire('error');
-    await vi.waitFor(() => expect(session.playback.value?.url).toBe('http://stream/b/480'));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(session.playback.value?.url).toBe('http://stream/b/480');
     expect(session.heights.value.map(({ label }) => label)).toEqual(['480p']);
   });
 
@@ -387,7 +396,8 @@ describe('the screen while the Player switches height', () => {
     video.fire('waiting');
     video.fire('playing');
     video.fire('waiting');
-    await vi.waitFor(() => expect(session.playback.value?.url).toBe('http://stream/a/480'));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(session.playback.value?.url).toBe('http://stream/a/480');
     expect(session.heightSwitch.value?.to).toBe('480p');
     openedAt(video, 47);
     expect(session.heightSwitch.value?.to).toBe('480p');
@@ -481,13 +491,16 @@ describe('the screen while the Player switches height', () => {
     const { session, video } = await playing(0, { play: ladder('a', [720, 480]) });
     await session.choose(480);
     video.fire('error');
-    await vi.waitFor(() => expect(session.heightSwitch.value?.to).toBe('720p'));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(session.heightSwitch.value?.to).toBe('720p');
     video.fire('error');
-    await vi.waitFor(() => expect(session.playback.value?.url).toBe('http://stream/a/primary'));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(session.playback.value?.url).toBe('http://stream/a/primary');
     expect(session.screen.value).toBe('playing');
     expect(session.heightSwitch.value).toEqual({ to: '4K' });
     video.fire('error');
-    await vi.waitFor(() => expect(session.screen.value).toBe('cantPlay'));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(session.screen.value).toBe('cantPlay');
     expect(session.heightSwitch.value).toBeUndefined();
   });
 
@@ -589,20 +602,24 @@ describe('the audio and subtitles a play starts with, and the track menu', () =>
     const { session, video } = await playingWith({ decodes: primaryHere, remuxStart }, 0, { play: tracked('a', JAPANESE_FIRST, undefined, [720]) });
     expect(session.playback.value?.url).toBe('http://stream/a/720');
     video.currentTime = 30;
-    void session.choose(2160);
-    await vi.waitFor(() => expect(starts).toHaveLength(1));
+    const chosen = session.choose(2160);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(starts).toHaveLength(1);
     starts[0]!(30);
-    await vi.waitFor(() => expect(session.playback.value?.url).toBe('http://stream/v1/file/ja?t=30.000'));
+    await chosen;
+    expect(session.playback.value?.url).toBe('http://stream/v1/file/ja?t=30.000');
     video.fire('loadedmetadata');
-    void session.seekTo(1200);
+    const sought = session.seekTo(1200);
     video.fire('playing');
     video.currentTime = 2;
     video.fire('timeupdate');
     expect(session.heightSwitch.value?.to).toBe('4K');
     expect(session.currentTime.value).toBe(1200);
-    await vi.waitFor(() => expect(starts).toHaveLength(2));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(starts).toHaveLength(2);
     starts[1]!(1200);
-    await vi.waitFor(() => expect(session.playback.value?.url).toBe('http://stream/v1/file/ja?t=1200.000'));
+    await sought;
+    expect(session.playback.value?.url).toBe('http://stream/v1/file/ja?t=1200.000');
     video.fire('loadedmetadata');
     video.fire('playing');
     expect(session.heightSwitch.value?.to).toBeUndefined();
@@ -651,7 +668,8 @@ describe('the audio and subtitles a play starts with, and the track menu', () =>
     const { session, video } = await playingWith({ decodes: primaryHere }, 0, { play: tracked('a') }, { play: tracked('b') });
     session.pickSubtitle(1);
     video.fire('error');
-    await vi.waitFor(() => expect(session.playback.value?.url).toBe('http://stream/b/primary'));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(session.playback.value?.url).toBe('http://stream/b/primary');
     expect(session.picks.value).toEqual({ audio: 0, subtitle: 1 });
   });
 
@@ -720,7 +738,8 @@ describe('the audio and subtitles a play starts with, and the track menu', () =>
     }
     expect(video.loads).toBe(BUSY_TRIES);
     video.fire('error');
-    await vi.waitFor(() => expect(session.playback.value?.url).toBe('http://stream/a/primary'));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(session.playback.value?.url).toBe('http://stream/a/primary');
     expect(session.screen.value).toBe('playing');
     expect(session.picks.value.audio).toBe(0);
     video.currentTime = 0;
@@ -736,7 +755,8 @@ describe('the audio and subtitles a play starts with, and the track menu', () =>
     const video = new FakeVideo();
     session.attach(video);
     const started = session.start();
-    await vi.waitFor(() => expect(starts).toHaveLength(1));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(starts).toHaveLength(1);
     starts[0]!.found(0);
     await started;
     video.fire('loadedmetadata');
@@ -776,7 +796,8 @@ describe('Preparing for this device', () => {
     const { session, video, saved } = await playing(0, { play: ladder('a') }, { play: ladder('b', [], true) });
     video.currentTime = 600;
     video.fire('error');
-    await vi.waitFor(() => expect(session.screen.value).toBe('preparing'));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(session.screen.value).toBe('preparing');
     session.stop();
     expect(saved.at(-1)).toBe(600);
   });
@@ -797,7 +818,8 @@ describe('the Player session', () => {
     const { session, video, play } = await playing(0, { play: dto('/v1/file/a') }, { play: dto('/v1/file/b') });
     video.currentTime = 754;
     video.fire('error');
-    await vi.waitFor(() => expect(session.playback.value?.url).toBe('http://stream/v1/file/b'));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(session.playback.value?.url).toBe('http://stream/v1/file/b');
     expect(play).toHaveBeenCalledTimes(2);
     video.currentTime = 0;
     video.fire('loadedmetadata');
@@ -853,8 +875,8 @@ describe('the Player session', () => {
     vi.setSystemTime(Date.now() + LINKS_EXPIRE_IN_MS - RENEW_BEFORE_EXPIRY_MS);
     video.currentTime = 300;
     video.fire('waiting');
-    vi.advanceTimersByTime(0);
-    await vi.waitFor(() => expect(session.playback.value?.url).toBe('http://stream/v1/file/b'));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(session.playback.value?.url).toBe('http://stream/v1/file/b');
     video.currentTime = 0;
     video.fire('loadedmetadata');
     expect(video.currentTime).toBe(300);
@@ -866,8 +888,8 @@ describe('the Player session', () => {
     video.fire('waiting');
     vi.advanceTimersByTime(4_999);
     expect(play).toHaveBeenCalledTimes(1);
-    vi.advanceTimersByTime(1);
-    await vi.waitFor(() => expect(session.playback.value?.url).toBe('http://stream/v1/file/b'));
+    await vi.advanceTimersByTimeAsync(1);
+    expect(session.playback.value?.url).toBe('http://stream/v1/file/b');
   });
 
   test('pausing during a stall stops the drop timer', async () => {
@@ -896,7 +918,8 @@ describe('the Player session', () => {
     const video = new FakeVideo();
     session.attach(video);
     void session.start();
-    await vi.waitFor(() => expect(signals).toHaveLength(1));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(signals).toHaveLength(1);
     session.stop();
     expect(signals.map(({ aborted }) => aborted)).toEqual([true]);
     expect(saved).toEqual([]);

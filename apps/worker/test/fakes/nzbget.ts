@@ -33,8 +33,7 @@ export type FakeNzbget = {
   rawBody?: string;
   /** JSON-RPC errors to answer per method. */
   rpcErrors?: Record<string, { code: number; message: string }>;
-  /** Every answer waits this long. */
-  delayMs?: number;
+  hold?: Promise<void>;
   /** `servervolumes`' per-server traffic: bytes per UTC day from `firstDay` (days since the epoch), by ServerID. */
   volumes: Record<number, { firstDay: number; days: number[] }>;
   /** `editserver`'s run-time Active per ServerID; a `reload` clears it, back to the config's `ServerN.Active`. */
@@ -51,11 +50,10 @@ const size = (bytes: number) => ({ SizeLo: bytes % 2 ** 32, SizeHi: Math.floor(b
 
 const RPC_ERRORS = { procedure: { code: 1, message: 'Invalid procedure' }, action: { code: 3, message: 'Invalid action' } };
 
-export async function startFakeNzbget(credentials: { username: string; password: string }): Promise<FakeNzbget> {
+export async function startFakeNzbget(credentials: { username: string; password: string }, now: () => number = Date.now): Promise<FakeNzbget> {
   let nextId = 1;
   let downUntil = 0;
-  // An NZBGet that has run for an hour.
-  let startedAt = Date.now() - 3_600_000;
+  let startedAt = now() - 3_600_000;
   const template = queueEntry('grab-slownzb');
   const expectedAuth = `Basic ${Buffer.from(`${credentials.username}:${credentials.password}`).toString('base64')}`;
 
@@ -65,8 +63,7 @@ export async function startFakeNzbget(credentials: { username: string; password:
     history: [],
     config: nzbgetFixture<NzbgetOption>('loadconfig'),
     reloads: 0,
-    // NZBGet 26.3's port refused for a few hundred ms during a reload (fixtures README).
-    reloadDownMs: 20,
+    reloadDownMs: 500,
     testServerResult: '',
     volumes: {},
     serverActive: new Map(),
@@ -81,7 +78,7 @@ export async function startFakeNzbget(credentials: { username: string; password:
     version: () => '26.3',
     // Only the fields the adapter reads; UpTimeSec starts again at 0 when NZBGet restarts.
     status: () => ({
-      UpTimeSec: Math.max(0, Math.floor((Date.now() - startedAt) / 1000)),
+      UpTimeSec: Math.max(0, Math.floor((now() - startedAt) / 1000)),
       NewsServers: configuredServers(fake.config).map((ID) => ({ ID, Active: activeOf(ID) })),
     }),
     // Entry 0 is every server's total, as NZBGet 26.3 answers; the adapter reads only BytesPerDays.
@@ -93,7 +90,7 @@ export async function startFakeNzbget(credentials: { username: string; password:
         DaySlot: volume.days.length - 1,
         BytesPerDays: volume.days.map(size),
       });
-      const today = Math.floor(Date.now() / 86_400_000);
+      const today = Math.floor(now() / 86_400_000);
       return [0, ...ids].map((id) => entry(id, fake.volumes[id] ?? { firstDay: today, days: [0] }));
     },
     // editserver(ServerID, Active): run time only, the config file stays; false for an ID NZBGet doesn't have.
@@ -129,7 +126,7 @@ export async function startFakeNzbget(credentials: { username: string; password:
     reload: () => {
       fake.reloads += 1;
       fake.serverActive.clear();
-      downUntil = Date.now() + fake.reloadDownMs;
+      downUntil = now() + fake.reloadDownMs;
       startedAt = downUntil;
       return true;
     },
@@ -161,9 +158,9 @@ export async function startFakeNzbget(credentials: { username: string; password:
 
   const server: Server = createServer(async (req, res) => {
     const body = JSON.parse(await read(req)) as { method: string; params: unknown[]; id: number };
-    if (fake.delayMs) await new Promise((resolve) => setTimeout(resolve, fake.delayMs));
-    // A restarting NZBGet drops the connection.
-    if (Date.now() < downUntil) return void res.destroy();
+    if (fake.hold) await fake.hold;
+    if (res.destroyed) return;
+    if (now() < downUntil) return void res.destroy();
     if (fake.httpStatus) return void res.writeHead(fake.httpStatus).end();
     if (fake.rawBody) return void res.writeHead(200, { 'Content-Type': 'text/html' }).end(fake.rawBody);
     if (req.method !== 'POST' || req.url !== '/jsonrpc') return void res.writeHead(404).end();

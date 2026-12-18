@@ -1,5 +1,6 @@
 // Settings › Downloads' wording and the passing-test rule.
 import type { PortState, ProviderTest, VpnState } from '@omnarr/contracts';
+import * as fc from 'fast-check';
 import { describe, expect, test } from 'vite-plus/test';
 
 import {
@@ -250,10 +251,6 @@ const NOW = Date.UTC(2026, 10, 18, 12, 0);
 const MIN = 60_000;
 
 describe('configStateText', () => {
-  test('an applied config says how long ago', () => {
-    expect(configStateText({ enabled: true, config: 'applied', appliedAt: NOW - 2 * MIN }, NOW)).toBe('Applied 2 min ago');
-  });
-
   test.each([
     [20_000, 'Applied just now'],
     [59 * MIN, 'Applied 59 min ago'],
@@ -308,12 +305,28 @@ describe('seedGoalFromValues', () => {
     expect(seedGoalFromValues({ ratio: null, days: null })).toEqual({ error: 'Set a ratio, a number of days, or both.' });
   });
 
-  test.each([0, -1])('a ratio of %i is refused', (ratio) => {
-    expect(seedGoalFromValues({ ratio, days: 14 })).toEqual({ error: 'The ratio must be above 0.' });
-  });
-
-  test.each([0, -3])('%i days is refused', (days) => {
-    expect(seedGoalFromValues({ ratio: 2, days })).toEqual({ error: 'The number of days must be above 0.' });
+  test('any non-positive ratio or non-positive days is refused, and positive values round-trip with seedGoalValues', async () => {
+    await fc.assert(
+      fc.property(fc.double({ min: -100, max: 0, noNaN: true }), (ratio) => {
+        expect(seedGoalFromValues({ ratio, days: 14 })).toEqual({ error: 'The ratio must be above 0.' });
+      }),
+    );
+    await fc.assert(
+      fc.property(fc.double({ min: -100, max: 0, noNaN: true }), (days) => {
+        expect(seedGoalFromValues({ ratio: 2, days })).toEqual({ error: 'The number of days must be above 0.' });
+      }),
+    );
+    await fc.assert(
+      fc.property(
+        fc.integer({ min: 1, max: 100 }).map((n) => n / 10),
+        fc.integer({ min: 1, max: 365 }),
+        (ratio, days) => {
+          const parsed = seedGoalFromValues({ ratio, days });
+          expect('goal' in parsed).toBe(true);
+          if ('goal' in parsed) expect(seedGoalValues(parsed.goal)).toEqual({ ratio, days });
+        },
+      ),
+    );
   });
 });
 
@@ -618,12 +631,28 @@ describe('vpnSaveInput', () => {
     });
   });
 
-  test('the static forwarded port is sent when set', () => {
-    expect(vpnSaveInput({ ...blank, kind: 'openvpnFile', staticPort: 55001 })).toEqual({ input: { kind: 'openvpnFile', staticForwardedPort: 55001 } });
-  });
-
-  test.each([0, 65_536, 1.5])('a static port of %d is refused', (staticPort) => {
-    expect(vpnSaveInput({ ...blank, staticPort })).toEqual({ error: 'The static forwarded port must be a whole number from 1 to 65535.' });
+  test('static forwarded port accepts whole numbers 1..65535 and refuses anything outside or fractional', async () => {
+    await fc.assert(
+      fc.property(fc.integer({ min: 1, max: 65_535 }), (staticPort) => {
+        expect(vpnSaveInput({ ...blank, kind: 'openvpnFile', staticPort })).toEqual({
+          input: { kind: 'openvpnFile', staticForwardedPort: staticPort },
+        });
+      }),
+    );
+    await fc.assert(
+      fc.property(
+        fc.oneof(
+          fc.integer({ min: -1000, max: 0 }),
+          fc.integer({ min: 65_536, max: 100_000 }),
+          fc.double({ min: 1, max: 65_534, noNaN: true }).filter((n) => !Number.isInteger(n)),
+        ),
+        (staticPort) => {
+          expect(vpnSaveInput({ ...blank, staticPort })).toEqual({
+            error: 'The static forwarded port must be a whole number from 1 to 65535.',
+          });
+        },
+      ),
+    );
   });
 });
 

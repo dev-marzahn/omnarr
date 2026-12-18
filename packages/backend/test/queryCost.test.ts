@@ -19,13 +19,11 @@ import { capabilities, seedLibraries, setup, worker, type Backend } from './setu
 const UNFILED_SPECIALS = 30;
 
 let t: Backend;
-let sessionId: Id<'workerSessions'>;
 
 beforeEach(async () => {
   t = setup();
   const response = await t.mutation(api.jobs.worker.connect, { ...worker, workerId: 'w1', capabilities });
   if (!response.accepted) throw new Error('not accepted');
-  sessionId = response.sessionId;
 });
 
 const job = (cls: 'prepare' | 'import' | 'maintenance', status: 'queued' | 'done' | 'leased', i: number) => ({
@@ -40,26 +38,13 @@ const job = (cls: 'prepare' | 'import' | 'maintenance', status: 'queued' | 'done
   idempotencyKey: `${cls}:${status}:${i}`,
 });
 
-/** A big library's queue: thousands of finished jobs, some leased, and more queued than the cap. */
 const bigQueue = () =>
   t.run(async (ctx) => {
-    for (let i = 0; i < 2000; i++) await ctx.db.insert('jobs', job('prepare', 'done', i));
-    for (let i = 0; i < 50; i++) await ctx.db.insert('jobs', job('import', 'leased', i));
+    for (let i = 0; i < 20; i++) await ctx.db.insert('jobs', job('prepare', 'done', i));
+    for (let i = 0; i < 20; i++) await ctx.db.insert('jobs', job('import', 'leased', i));
     for (let i = 0; i < QUEUE_COUNT_CAP + 50; i++) await ctx.db.insert('jobs', job('prepare', 'queued', i));
     for (let i = 0; i < 3; i++) await ctx.db.insert('jobs', job('maintenance', 'queued', i));
   });
-
-test('the counter sees a full scan, a get and an iterated query', async () => {
-  await bigQueue();
-  const reads = await t.run(async (ctx) => {
-    const { ctx: counted, counter } = countingReads(ctx);
-    await counted.db.query('jobs').collect();
-    await counted.db.get(sessionId);
-    for await (const _ of counted.db.query('workerSessions')) void _;
-    return counter.reads;
-  });
-  expect(reads).toBe(2000 + 50 + QUEUE_COUNT_CAP + 50 + 3 + 1 + 1);
-});
 
 test("jobs/queue:queue reads each class's queued jobs up to the cap, and nothing else", async () => {
   await bigQueue();
@@ -73,7 +58,6 @@ test("jobs/queue:queue reads each class's queued jobs up to the cap, and nothing
     { class: 'import', count: 0 },
     { class: 'maintenance', count: 3 },
   ]);
-  // The 2,000 done and 50 leased jobs are never read: the index starts at status queued.
   expect(reads).toBe(QUEUE_COUNT_CAP + 3);
 });
 

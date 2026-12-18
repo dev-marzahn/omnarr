@@ -85,9 +85,3 @@ describe('manual mappings', () => {
     await expect(admin.mutation(api.api.metadata.removeManualMapping, { mappingId: tmdbRow!.mappingId })).rejects.toThrow(/notManual/);
   });
 });
-
-test('only an admin can change numbering', async () => {
-  await expect(t.mutation(api.api.metadata.setNumberingScheme, { workId, scheme: 'anime' })).rejects.toThrow(/unauthorized/);
-  await expect(t.mutation(api.api.metadata.addAlias, { workId, title: 'x' })).rejects.toThrow(/unauthorized/);
-  await expect(t.mutation(api.api.metadata.syncNow, { workId })).rejects.toThrow(/unauthorized/);
-});

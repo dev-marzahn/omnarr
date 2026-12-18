@@ -295,7 +295,7 @@ const OFF_STAGING_AREAS = RENAMED_BETWEEN_AREAS.filter((area) => area !== 'stagi
  * which aren't on staging's filesystem, and what to do. Undefined when the
  * storage is fine.
  */
-export function storageUnavailableText(storage: StorageStatus): string | undefined {
+function storageUnavailableText(storage: StorageStatus): string | undefined {
   const sentences: string[] = [];
   const unwritable = STORAGE_AREAS.filter((area) => !storage.areas[area].writable).map((area) => AREA_LABEL[area]);
   if (unwritable.length) sentences.push(`${capitalised(listOf(unwritable))} ${unwritable.length === 1 ? "isn't" : "aren't"} writable.`);

@@ -1,3 +1,4 @@
+import * as fc from 'fast-check';
 import { describe, expect, test } from 'vite-plus/test';
 
 import { parseAnimeList, parseMappingPairs } from '../../convex/mapping/animeListsParse';
@@ -71,18 +72,14 @@ describe('parseAnimeList', () => {
 });
 
 describe('parseMappingPairs', () => {
-  test.each([
-    [
-      ';1-5;2-6;',
-      [
-        [1, [5]],
-        [2, [6]],
-      ],
-    ],
-    [';1-1+2;', [[1, [1, 2]]]],
-    ['', []],
-    [';1+2-1;x-1;', []],
-  ])('%j', (text, pairs) => {
-    expect(parseMappingPairs(text)).toEqual(pairs);
+  test('round-trips semicolon-separated episode-to-targets pairs and ignores malformed tokens', async () => {
+    const pair = fc.tuple(fc.integer({ min: 1, max: 200 }), fc.array(fc.integer({ min: 0, max: 200 }), { minLength: 1, maxLength: 4 }));
+    await fc.assert(
+      fc.property(fc.array(pair, { maxLength: 8 }), (pairs) => {
+        const text = pairs.length === 0 ? '' : `;${pairs.map(([from, targets]) => `${from}-${targets.join('+')}`).join(';')};`;
+        expect(parseMappingPairs(text)).toEqual(pairs);
+      }),
+    );
+    expect(parseMappingPairs(';1+2-1;x-1;')).toEqual([]);
   });
 });

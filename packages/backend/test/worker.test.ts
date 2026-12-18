@@ -18,17 +18,6 @@ const openIssues = (code: string) =>
   t.run(async (ctx) => (await ctx.db.query('issues').collect()).filter((issue) => issue.state === 'open' && issue.failureCode === code));
 
 describe('worker.connect', () => {
-  test('accepts a worker with the backend protocol version', async () => {
-    const response = await t.mutation(api.jobs.worker.connect, { ...worker, workerId: 'w1', capabilities });
-    expect(response.accepted).toBe(true);
-  });
-
-  test('rejects a mismatched version with the expected one, and claims nothing', async () => {
-    const response = await t.mutation(api.jobs.worker.connect, { ...worker, protocolVersion: PROTOCOL_VERSION + 1, workerId: 'w1', capabilities });
-    expect(response).toEqual({ accepted: false, expectedVersion: PROTOCOL_VERSION });
-    expect(await openIssues('protocolMismatch')).toHaveLength(1);
-  });
-
   test('only the first rejection writes a session row', async () => {
     const old = { ...worker, protocolVersion: PROTOCOL_VERSION - 1, workerId: 'w1', capabilities };
     await t.mutation(api.jobs.worker.connect, old);

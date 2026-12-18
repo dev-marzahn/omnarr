@@ -13,7 +13,8 @@
   },
   "scripts": {
     "build": "vp pack",
-    "test": "vp test"
+    "test": "vp test",
+    "coverage": "vp test --coverage"
   },
   "dependencies": {
     "@convex-dev/better-auth": "catalog:",
@@ -39,6 +40,7 @@
     "@types/node": "catalog:",
     "auth": "catalog:",
     "convex-test": "catalog:",
+    "fast-check": "catalog:",
     "vite-plus": "catalog:"
   }
 }

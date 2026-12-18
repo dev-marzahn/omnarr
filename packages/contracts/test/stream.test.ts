@@ -1,3 +1,4 @@
+import * as fc from 'fast-check';
 import { describe, expect, test } from 'vite-plus/test';
 
 import { signStreamToken, STREAM_TOKEN_LIFETIME_MS, type StreamClaims, streamPath, verifyStreamToken } from '../src/stream.ts';
@@ -55,8 +56,16 @@ describe('a tampered token is refused', () => {
     expect(await verifyStreamToken(`${encodeJson({ ...file, path: '/data/downloads/secret.mkv' })}.${signature}`, SECRET, NOW)).toBeUndefined();
   });
 
-  test.each(['', '.', 'abc', 'a.b.c', `${encodeJson(file)}.`, `.${encodeJson(file)}`, 'a+b.c/d', 'YQ==.YQ=='])('malformed %j', async (token) => {
-    expect(await verifyStreamToken(token, SECRET, NOW)).toBeUndefined();
+  test('malformed tokens are refused', async () => {
+    for (const token of ['', '.', 'abc', 'a.b.c', `${encodeJson(file)}.`, `.${encodeJson(file)}`, 'a+b.c/d', 'YQ==.YQ==']) {
+      expect(await verifyStreamToken(token, SECRET, NOW), token).toBeUndefined();
+    }
+    await fc.assert(
+      fc.asyncProperty(fc.string(), async (token) => {
+        expect(await verifyStreamToken(token, SECRET, NOW)).toBeUndefined();
+      }),
+      { numRuns: 40, seed: 1 },
+    );
   });
 
   test('a signed payload that is not the claims', async () => {

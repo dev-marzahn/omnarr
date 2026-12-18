@@ -15,7 +15,7 @@ import { aliasList, seasonNames, selectAbsoluteOrder, suggestNumbering } from '.
 import type { WorkMetadata } from './provider';
 import { reconcileUnits, type UnitPlan } from './reconcile';
 import { nextSyncAt } from './schedule';
-import type { UnitBatch, WorkFields, XemDown } from './write';
+import { MAPPINGS_PER_PAGE, PositiveInt, type UnitBatch, type WorkFields, type XemDown } from './write';
 
 /**
  * A Work's sync, run in `metadataPool`: fetch TMDB, then `applySnapshot`.
@@ -23,9 +23,9 @@ import type { UnitBatch, WorkFields, XemDown } from './write';
  * TMDB no longer lists is marked, and its Units and files stay.
  */
 export const syncWork = internalAction({
-  args: zodToConvexFields({ workId: zid('works') }),
+  args: zodToConvexFields({ workId: zid('works'), unitsPerBatch: PositiveInt.optional(), mappingsPerPage: PositiveInt.optional() }),
   returns: zodToConvex(z.null()),
-  handler: async (ctx, { workId }): Promise<null> => {
+  handler: async (ctx, { workId, unitsPerBatch, mappingsPerPage }): Promise<null> => {
     const ref = await ctx.runQuery(internal.metadata.write.workRef, { workId });
     if (!ref) return null;
     const snapshot = await withProvider(ctx, (provider) => provider.lookupWork(ref.tmdbId, ref.kind));
@@ -33,7 +33,7 @@ export const syncWork = internalAction({
       await ctx.runMutation(internal.metadata.write.markTmdbMissing, { workId });
       return null;
     }
-    await applySnapshot(ctx, workId, snapshot);
+    await applySnapshot(ctx, workId, snapshot, { unitsPerBatch, mappingsPerPage });
     return null;
   },
 });
@@ -87,7 +87,14 @@ function rowBatches(rows: MappingRow[], size: number): MappingRow[][] {
  * (`workMetadata.initialSeasons`), on a retry too. Does nothing
  * once the Work is gone.
  */
-export async function applySnapshot(ctx: ActionCtx, workId: Id<'works'>, snapshot: WorkMetadata): Promise<void> {
+export async function applySnapshot(
+  ctx: ActionCtx,
+  workId: Id<'works'>,
+  snapshot: WorkMetadata,
+  limits?: { unitsPerBatch?: number; mappingsPerPage?: number },
+): Promise<void> {
+  const unitsPerBatch = PositiveInt.parse(limits?.unitsPerBatch ?? UNITS_PER_BATCH);
+  const mappingsPerPage = PositiveInt.parse(limits?.mappingsPerPage ?? MAPPINGS_PER_PAGE);
   const input = await ctx.runQuery(internal.metadata.write.snapshotInput, { workId, tmdbTvdbId: snapshot.tvdbId });
   if (!input) return;
   const now = Date.now();
@@ -112,7 +119,7 @@ export async function applySnapshot(ctx: ActionCtx, workId: Id<'works'>, snapsho
     seasons: input.firstWrite ? input.initialSeasons : undefined,
     fromFolder: input.fromFolder,
   });
-  for (const batch of unitBatches(plan, UNITS_PER_BATCH)) await ctx.runMutation(internal.metadata.write.applyUnitPlan, { workId, batch });
+  for (const batch of unitBatches(plan, unitsPerBatch)) await ctx.runMutation(internal.metadata.write.applyUnitPlan, { workId, batch });
 
   let projection: Projection = { rows: [], status: 'tmdbOnly', notes: [] };
   if (snapshot.kind === 'series') {
@@ -137,7 +144,7 @@ export async function applySnapshot(ctx: ActionCtx, workId: Id<'works'>, snapsho
     });
   }
   const version = input.projectionVersion + 1;
-  for (const rows of rowBatches(projection.rows, UNITS_PER_BATCH)) await ctx.runMutation(internal.metadata.write.applyMappings, { workId, version, rows });
+  for (const rows of rowBatches(projection.rows, unitsPerBatch)) await ctx.runMutation(internal.metadata.write.applyMappings, { workId, version, rows });
 
   const { tvdbId } = snapshot.kind === 'series' ? chooseTvdbId(snapshot.tvdbId, input.animeListEntries) : {};
   const tmdbTitles = [snapshot.title, ...snapshot.aliases];
@@ -186,6 +193,7 @@ export async function applySnapshot(ctx: ActionCtx, workId: Id<'works'>, snapsho
       workId,
       version,
       cursor,
+      mappingsPerPage,
       xemDown,
       aliases,
       fields,

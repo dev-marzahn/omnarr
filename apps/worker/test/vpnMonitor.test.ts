@@ -149,28 +149,26 @@ async function replay(name: string, phase: number): Promise<{ at: number; state:
 }
 
 describe('a dead OpenVPN tunnel, from recorded gluetun v3.41.3 readings', () => {
-  const PHASES = [0, 5, 10, 15, 20, 25];
-
-  test.each(PHASES)(
-    'with tls-exit (PIA, ProtonVPN): never up while blocked, and down within 2 minutes of the first pass that sees it (phase %i s)',
-    async (phase) => {
+  test('with tls-exit (PIA, ProtonVPN): never up while blocked, and down within 2 minutes of the first pass that sees it, for every 30 s phase', async () => {
+    for (let phase = 0; phase < 30; phase++) {
       const passes = await replay('openvpn-dead-server', phase);
       const unblocked = secondsOf('21:40:23');
       const firstNotUp = passes.find((pass) => pass.state !== 'up')!;
-      // The first crash, at 21:31:25, cleared the public IP.
       expect(firstNotUp.at).toBeGreaterThanOrEqual(secondsOf('21:31:25'));
       expect(firstNotUp.at).toBeLessThan(secondsOf('21:31:25') + 30);
       const blocked = passes.filter((pass) => pass.at >= firstNotUp.at && pass.at < unblocked);
       expect(blocked.map((pass) => pass.state)).not.toContain('up');
       expect(blocked.find((pass) => pass.state === 'down')!.at - firstNotUp.at).toBeLessThanOrEqual(120);
-    },
-  );
+    }
+  });
 
-  test.each(PHASES)('without tls-exit: the health server goes to 500, and the state follows (phase %i s)', async (phase) => {
-    const passes = await replay('openvpn-dead-server-no-tls-exit', phase);
-    const firstNotUp = passes.find((pass) => pass.state !== 'up')!;
-    expect(firstNotUp.at).toBeLessThan(secondsOf('21:26:33') + 30);
-    expect(passes.filter((pass) => pass.at >= firstNotUp.at && pass.at < secondsOf('21:28:09')).map((pass) => pass.state)).not.toContain('up');
+  test('without tls-exit: the health server goes to 500, and the state follows, for every 30 s phase', async () => {
+    for (let phase = 0; phase < 30; phase++) {
+      const passes = await replay('openvpn-dead-server-no-tls-exit', phase);
+      const firstNotUp = passes.find((pass) => pass.state !== 'up')!;
+      expect(firstNotUp.at).toBeLessThan(secondsOf('21:26:33') + 30);
+      expect(passes.filter((pass) => pass.at >= firstNotUp.at && pass.at < secondsOf('21:28:09')).map((pass) => pass.state)).not.toContain('up');
+    }
   });
 });
 
@@ -206,10 +204,9 @@ describe("a tunnel that answers without an exit IP (vpnDown's restart hint)", ()
     expect(await m.read(WIREGUARD, signal)).not.toHaveProperty('exitIpMissing');
   });
 
-  test.each([0, 5, 10, 15, 20, 25])(
-    'the recorded OpenVPN outage (running 200 without an IP for 60 s of every 75) is never flagged once down: a pass sees a crash first (phase %i s)',
-    async (phase) => {
-      const readings = recording('openvpn-dead-server');
+  test('the recorded OpenVPN outage (running 200 without an IP for 60 s of every 75) is never flagged once down for every 30 s phase', async () => {
+    const readings = recording('openvpn-dead-server');
+    for (let phase = 0; phase < 30; phase++) {
       const m = monitor();
       const flagged: boolean[] = [];
       for (let at = secondsOf(readings[0]!.at) + phase; at < secondsOf('21:40:23'); at += 30) {
@@ -219,19 +216,13 @@ describe("a tunnel that answers without an exit IP (vpnDown's restart hint)", ()
         const result = await m.read(WIREGUARD, signal);
         if (result.state === 'down') flagged.push(result.exitIpMissing === true);
       }
-      // Passes 30 s apart can miss a 15 s `crashed` window, but within the 2 minutes to down they saw one at every phase.
       expect(flagged.length).toBeGreaterThan(10);
       expect(flagged).not.toContain(true);
-    },
-  );
+    }
+  });
 });
 
 describe('the down timer', () => {
-  test('running and healthy without a public IP isn’t up: gluetun clears it when the VPN stops and looks it up only through a new tunnel', async () => {
-    gluetun.publicIp = undefined;
-    expect((await monitor().read(WIREGUARD, signal)).state).toBe('connecting');
-  });
-
   test('one good reading between bad ones doesn’t reset it: the outage is still down 2 minutes after it began', async () => {
     const m = monitor();
     await m.read(WIREGUARD, signal);
