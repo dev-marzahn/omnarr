@@ -1,15 +1,6 @@
 import { describe, expect, it } from 'vite-plus/test';
 
-import {
-  buildE2eMatrix,
-  channelAndroidVersion,
-  NIGHTLY_PUBLISH_JOB_NAME,
-  selectPreviousRelease,
-  shouldRunNightly,
-  verifyGreenNightly,
-  type WorkflowJob,
-  type WorkflowRun,
-} from './ci-nightly.ts';
+import { buildE2eMatrix, selectPreviousRelease, shouldRunNightly, verifyGreenNightly, type WorkflowJob, type WorkflowRun } from './ci-nightly.ts';
 
 describe('selectPreviousRelease', () => {
   it('skips canary and nightly tags to return the newest real release', () => {
@@ -20,27 +11,12 @@ describe('selectPreviousRelease', () => {
     expect(selectPreviousRelease(['canary', 'v100.1.0', 'nightly', 'v100.0.2'], 'v100.1.0')).toBe('v100.0.2');
   });
 
-  it('accepts semver prereleases while still ignoring channel tags', () => {
-    expect(selectPreviousRelease(['canary', 'nightly', 'v100.1.0-p1', 'v100.0.2'])).toBe('v100.1.0-p1');
+  it('starts upgrades from stable even after a numbered prerelease', () => {
+    expect(selectPreviousRelease(['canary', 'nightly', 'v100.1.0-p1', 'v100.0.2'])).toBe('v100.0.2');
   });
 
   it('returns undefined when only channel tags exist', () => {
     expect(selectPreviousRelease(['canary', 'nightly'])).toBeUndefined();
-  });
-});
-
-describe('channelAndroidVersion', () => {
-  it('derives the next patch prerelease so channel APKs install over the latest release', () => {
-    expect(channelAndroidVersion('v100.0.2')).toBe('100.0.3-p1');
-  });
-
-  it('increments a prerelease number while staying below the final release', () => {
-    expect(channelAndroidVersion('v100.1.0-p2')).toBe('100.1.0-p3');
-    expect(channelAndroidVersion('v100.1.0-p98')).toBe('100.1.0-p98');
-  });
-
-  it('falls back to 0.0.1-p1 when no prior release exists', () => {
-    expect(channelAndroidVersion(undefined)).toBe('0.0.1-p1');
   });
 });
 
@@ -82,13 +58,13 @@ describe('verifyGreenNightly', () => {
     conclusion,
   });
 
-  it('accepts a commit whose nightly run succeeded and published', () => {
+  it.each(['Publish nightly', 'Publish nightly / Publish the nightly prerelease'])('accepts a green run with a successful %s job', (name) => {
     const jobs = new Map<number, WorkflowJob[]>([
       [
         42,
         [
           { name: 'End-to-end (install)', conclusion: 'success' },
-          { name: NIGHTLY_PUBLISH_JOB_NAME, conclusion: 'success' },
+          { name, conclusion: 'success' },
         ],
       ],
     ]);
@@ -101,7 +77,7 @@ describe('verifyGreenNightly', () => {
   });
 
   it('refuses a commit whose only green run skipped publishing', () => {
-    const jobs = new Map<number, WorkflowJob[]>([[43, [{ name: NIGHTLY_PUBLISH_JOB_NAME, conclusion: 'skipped' }]]]);
+    const jobs = new Map<number, WorkflowJob[]>([[43, [{ name: 'Publish nightly / Publish the nightly prerelease', conclusion: 'skipped' }]]]);
     const result = verifyGreenNightly('abc123', [run(43, 'abc123', 'success'), run(42, 'abc123', 'failure')], jobs);
     expect(result.ok).toBe(false);
   });

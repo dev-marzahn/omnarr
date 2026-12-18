@@ -29,10 +29,8 @@ export type E2eScenarioEntry = {
   kind: ScenarioKind;
 };
 
-export const NIGHTLY_PUBLISH_JOB_NAME = 'Publish nightly';
-
-const RELEASE_TAG_PATTERN = /^v\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/;
-const ANDROID_SEMVER_PATTERN = /^v?(\d+)\.(\d+)\.(\d+)(?:-p(\d+))?(?:-[0-9A-Za-z.-]+)?$/;
+const NIGHTLY_PUBLISH_JOB_NAME = 'Publish nightly / Publish the nightly prerelease';
+const RELEASE_TAG_PATTERN = /^v\d+\.\d+\.\d+$/;
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -96,20 +94,6 @@ export function selectPreviousRelease(tags: readonly string[], excludeTag?: stri
   return tags.find((tag) => RELEASE_TAG_PATTERN.test(tag) && tag !== excludeTag);
 }
 
-export function channelAndroidVersion(previousReleaseTag: string | undefined): string {
-  if (!previousReleaseTag) return '0.0.1-p1';
-  const match = ANDROID_SEMVER_PATTERN.exec(previousReleaseTag);
-  if (!match) return '0.0.1-p1';
-  const major = Number(match[1]);
-  const minor = Number(match[2]);
-  const patch = Number(match[3]);
-  const pre = match[4] ? Number(match[4]) : undefined;
-  if (pre !== undefined) {
-    return `${major}.${minor}.${patch}-p${Math.min(pre + 1, 98)}`;
-  }
-  return `${major}.${minor}.${patch + 1}-p1`;
-}
-
 export function shouldRunNightly(headSha: string, runs: readonly WorkflowRun[], options: { currentRunId?: number } = {}): NightlyDecision {
   const last = runs.find((run) => run.id !== options.currentRunId && run.status === 'completed' && run.conclusion !== 'cancelled');
   if (!last) return { run: true, reason: 'no prior completed nightly run on main' };
@@ -138,7 +122,7 @@ export function verifyGreenNightly(
   for (const run of matching) {
     if (run.conclusion !== 'success') continue;
     const jobs = jobsByRunId.get(run.id) ?? [];
-    const publishJob = jobs.find((job) => job.name === NIGHTLY_PUBLISH_JOB_NAME);
+    const publishJob = jobs.find((job) => job.name === NIGHTLY_PUBLISH_JOB_NAME || job.name === 'Publish nightly');
     if (publishJob?.conclusion === 'success') {
       return { ok: true, runId: run.id };
     }
@@ -186,16 +170,10 @@ function runPreviousRelease(args: string[]): void {
       'strip-v': { type: 'boolean', default: false },
     },
   });
-  const tags = ghJson(['release', 'list', '--exclude-drafts', '--limit', '100', '--json', 'tagName'], parseReleaseTags);
+  const tags = ghJson(['release', 'list', '--exclude-drafts', '--exclude-pre-releases', '--limit', '100', '--json', 'tagName'], parseReleaseTags);
   const selected = selectPreviousRelease(tags, values.exclude);
   if (!selected) return;
   console.log(values['strip-v'] ? selected.replace(/^v/, '') : selected);
-}
-
-function runChannelVersion(args: string[]): void {
-  parseArgs({ args, options: {} });
-  const tags = ghJson(['release', 'list', '--exclude-drafts', '--limit', '100', '--json', 'tagName'], parseReleaseTags);
-  console.log(channelAndroidVersion(selectPreviousRelease(tags)));
 }
 
 function runShouldRunNightly(args: string[]): void {
@@ -263,7 +241,6 @@ function runE2eMatrix(args: string[]): void {
 
 const COMMANDS: Record<string, (args: string[]) => void> = {
   'previous-release': runPreviousRelease,
-  'channel-version': runChannelVersion,
   'should-run-nightly': runShouldRunNightly,
   'verify-nightly': runVerifyNightly,
   'e2e-matrix': runE2eMatrix,

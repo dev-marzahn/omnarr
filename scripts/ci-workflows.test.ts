@@ -1,3 +1,4 @@
+import { spawnSync } from 'node:child_process';
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -19,6 +20,8 @@ type WorkflowStep = {
 };
 
 type WorkflowJob = {
+  needs?: unknown;
+  if?: string;
   name?: string;
   uses?: string;
   steps?: WorkflowStep[];
@@ -80,6 +83,8 @@ function loadWorkflow(fileName: string): WorkflowDoc {
   for (const [jobId, rawJob] of Object.entries(rawJobs)) {
     const jobRec = expectRecord(rawJob, `${fileName}.jobs.${jobId}`);
     jobs[jobId] = {
+      needs: jobRec.needs,
+      if: expectOptionalString(jobRec.if, `${fileName}.jobs.${jobId}.if`),
       name: expectOptionalString(jobRec.name, `${fileName}.jobs.${jobId}.name`),
       uses: expectOptionalString(jobRec.uses, `${fileName}.jobs.${jobId}.uses`),
       steps: jobRec.steps === undefined ? undefined : parseSteps(jobRec.steps, `${fileName}.jobs.${jobId}.steps`),
@@ -233,52 +238,69 @@ describe('workflow invariants', () => {
     expect(planSteps[0]?.run).toContain('refs/heads/main');
   });
 
-  it('channel publishing pins and updates the release in place before tagging images, and callers check out and set up', () => {
-    const publishAction = loadAction('publish-channel');
-    const actionSteps = publishAction.runs.steps;
-
-    expect(actionSteps.some(isCheckoutStep)).toBe(false);
-    expect(actionSteps.some((step) => step.uses === './.github/actions/setup-workspace')).toBe(false);
-    expect(actionSteps.some((step) => step.uses?.startsWith('actions/download-artifact@'))).toBe(false);
-
-    const checkPortsIndex = actionSteps.findIndex((step) => step.run?.includes('scripts/check-ports.ts'));
-    const releaseIndex = actionSteps.findIndex((step) => step.run?.includes('gh release view'));
-    const imagetoolsIndex = actionSteps.findIndex((step) => step.run?.includes('docker buildx imagetools create'));
-
-    expect(checkPortsIndex).toBeGreaterThan(-1);
-    expect(releaseIndex).toBeGreaterThan(checkPortsIndex);
-    expect(imagetoolsIndex).toBeGreaterThan(releaseIndex);
-
-    const releaseRun = actionSteps[releaseIndex]?.run ?? '';
-    expect(releaseRun).toContain('git/refs/tags/$CHANNEL');
-    expect(releaseRun).toContain('git/refs');
-
-    const canary = loadWorkflow('canary.yml');
-    const nightly = loadWorkflow('nightly.yml');
-    expect(canary.concurrency?.['cancel-in-progress']).toBe(false);
-    expect(nightly.concurrency?.['cancel-in-progress']).toBe(false);
-
-    for (const workflow of [canary, nightly]) {
-      const steps = expectJobSteps(workflow, 'publish');
-      const checkoutIndex = steps.findIndex(isCheckoutStep);
-      const setupIndex = steps.findIndex((step) => step.uses === './.github/actions/setup-workspace');
-      const downloadIndex = steps.findIndex((step) => step.uses?.startsWith('actions/download-artifact@'));
-      const publishIndex = steps.findIndex((step) => step.uses === './.github/actions/publish-channel');
-
-      expect(checkoutIndex).toBeGreaterThan(-1);
-      expect(setupIndex).toBeGreaterThan(checkoutIndex);
-      expect(downloadIndex).toBeGreaterThan(checkoutIndex);
-      expect(publishIndex).toBeGreaterThan(setupIndex);
-      expect(publishIndex).toBeGreaterThan(downloadIndex);
-
-      for (const job of Object.values(workflow.jobs)) {
-        for (const step of job.steps ?? []) {
-          expect(step.run ?? '').not.toContain('gh release delete');
-        }
-      }
+  it('never moves rolling image tags if asset upload or prerelease publication fails', () => {
+    for (const channel of ['canary', 'nightly']) {
+      const workflow = loadWorkflow(`${channel}.yml`);
+      expect(workflow.concurrency?.['cancel-in-progress']).toBe(false);
+      const assets = expectJobSteps(workflow, 'assets').flatMap(expandStepRuns);
+      expect(assets.some((run) => run.includes('scripts/check-ports.ts'))).toBe(true);
+      expect(expectJob(workflow, 'publish').needs).toContain('assets');
+      const writers = Object.entries(workflow.jobs).filter(([, job]) => job.steps?.flatMap(expandStepRuns).some((run) => run.includes('imagetools create')));
+      expect(writers.map(([id]) => id)).toEqual(['tag-images']);
+      const tags = expectJob(workflow, 'tag-images');
+      expect(tags.steps?.find((step) => step.uses === './.github/actions/tag-channel-images')?.with?.channel).toBe(channel);
+      expect(tags.needs).toContain('publish');
+      expect(tags.if).toBeUndefined();
     }
-    for (const step of actionSteps) {
-      expect(step.run ?? '').not.toContain('gh release delete');
+  });
+
+  it('restores only successful pushes and warns when a new tag has no prior digest', () => {
+    const script = loadAction('tag-channel-images').runs.steps.find((step) => step.run)?.run;
+    if (!script) throw new Error('Missing tag script');
+    const old = `sha256:${'a'.repeat(64)}`;
+    const next = `sha256:${'b'.repeat(64)}`;
+    const images = ['backend', 'worker', 'web'].map((name) => `${name}:canary@${next}`);
+    const registry = `
+      git() { printf 'abc refs/tags/canary\\n'; }
+      docker() {
+        case "$3" in
+          inspect)
+            if [[ $4 == worker:canary ]]; then
+              printf 'ERROR: worker:canary: not found\\n' >&2
+              return 1
+            fi
+            printf '%s\\n' "$OLD"
+            ;;
+          create)
+            printf '%s %s\\n' "$5" "$6"
+            [[ $6 != web@"$NEXT" ]]
+            ;;
+          *) return 1 ;;
+        esac
+      }
+    `;
+    const result = spawnSync('bash', ['-eo', 'pipefail', '-c', registry + script], {
+      encoding: 'utf8',
+      env: { PATH: process.env.PATH, OLD: old, NEXT: next, CHANNEL: 'canary', GITHUB_SHA: 'abc', IMAGES: JSON.stringify(images) },
+    });
+    expect(result.status, result.stderr).toBe(1);
+    expect(result.stdout.trim().split('\n')).toEqual([
+      `backend:canary backend@${next}`,
+      `worker:canary worker@${next}`,
+      ...Array(3).fill(`web:canary web@${next}`),
+      `backend:canary backend@${old}`,
+      '::warning::worker:canary had no previous digest to restore',
+    ]);
+  });
+
+  it('both channels build and publish with the same tagged workflow release', () => {
+    const shared = 'dev-marzahn/release-workflows/.github/workflows';
+    const pin = expectJob(loadWorkflow('canary.yml'), 'version').uses?.split('@')[1];
+    expect(pin).toMatch(/^v\d+\.\d+\.\d+$/);
+    for (const channel of ['canary', 'nightly']) {
+      const workflow = loadWorkflow(`${channel}.yml`);
+      expect(expectJob(workflow, 'version').uses).toBe(`${shared}/prerelease-version.yml@${pin}`);
+      expect(expectJob(workflow, 'publish').uses).toBe(`${shared}/publish-prerelease.yml@${pin}`);
     }
   });
 

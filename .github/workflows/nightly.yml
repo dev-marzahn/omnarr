@@ -6,7 +6,7 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: write
+  contents: read
   packages: write
   actions: read
 
@@ -26,7 +26,6 @@ jobs:
       run: ${{ steps.check.outputs.run }}
       matrix: ${{ steps.matrix.outputs.matrix }}
       from_version: ${{ steps.from.outputs.version }}
-      android_version: ${{ steps.android_ver.outputs.version }}
     steps:
       - name: Require main branch
         run: |
@@ -57,20 +56,21 @@ jobs:
         if: steps.check.outputs.run == 'true'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: echo "version=$(node scripts/ci-nightly.ts previous-release --strip-v)" >> "$GITHUB_OUTPUT"
-      - name: Compute channel Android version
-        id: android_ver
-        if: steps.check.outputs.run == 'true'
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: echo "version=$(node scripts/ci-nightly.ts channel-version)" >> "$GITHUB_OUTPUT"
+        run: |
+          version=$(node scripts/ci-nightly.ts previous-release --strip-v)
+          test -n "$version" || { echo '::error::No stable release found for stackUpgrade'; exit 1; }
+          echo "version=$version" >> "$GITHUB_OUTPUT"
 
-  build:
+  version:
     needs: plan
     if: needs.plan.outputs.run == 'true'
+    uses: dev-marzahn/release-workflows/.github/workflows/prerelease-version.yml@v1.0.0
+
+  build:
+    needs: version
     uses: ./.github/workflows/_build-images.yml
     with:
-      version: nightly
+      version: ${{ needs.version.outputs.version }}
     secrets: inherit
 
   worker-image:
@@ -124,8 +124,7 @@ jobs:
 
   build-android:
     name: Android TV APK and unit tests
-    needs: plan
-    if: needs.plan.outputs.run == 'true'
+    needs: version
     runs-on: ubuntu-latest
     environment: release
     steps:
@@ -133,7 +132,7 @@ jobs:
       - uses: ./.github/actions/setup-workspace
       - uses: ./.github/actions/build-android-apk
         with:
-          version: ${{ needs.plan.outputs.android_version }}
+          version: ${{ needs.version.outputs.version }}
           artifact-suffix: ${{ env.CHANNEL }}
           tasks: testReleaseUnitTest assembleRelease
           keystore-base64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
@@ -184,7 +183,7 @@ jobs:
 
   stack-upgrade:
     name: End-to-end (stackUpgrade)
-    needs: [plan, build]
+    needs: [plan, version, build]
     if: needs.plan.outputs.run == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 90
@@ -201,7 +200,7 @@ jobs:
       - name: Run stackUpgrade from previous release
         env:
           E2E_FROM_VERSION: ${{ needs.plan.outputs.from_version }}
-          E2E_TO_VERSION: ${{ env.CHANNEL }}
+          E2E_TO_VERSION: ${{ needs.version.outputs.version }}
           E2E_TO_BACKEND_IMAGE: ${{ env.REGISTRY }}/omnarr-backend@${{ needs.build.outputs.omnarr-backend }}
           E2E_TO_WORKER_IMAGE: ${{ env.REGISTRY }}/omnarr-worker@${{ needs.build.outputs.omnarr-worker }}
           E2E_TO_WEB_IMAGE: ${{ env.REGISTRY }}/omnarr-web@${{ needs.build.outputs.omnarr-web }}
@@ -222,28 +221,46 @@ jobs:
           if-no-files-found: warn
           retention-days: 14
 
-  publish:
-    name: Publish nightly
-    needs: [plan, build, worker-image, smoke, build-android, e2e, stack-upgrade]
-    if: needs.plan.outputs.run == 'true'
+  assets:
+    needs: [build, worker-image, smoke, build-android, e2e, stack-upgrade]
+    permissions:
+      contents: read
+    outputs:
+      images: ${{ steps.assets.outputs.images }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
       - uses: ./.github/actions/setup-workspace
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
-        with:
-          name: omnarr-tv-apk
-          path: ${{ runner.temp }}
-      - uses: ./.github/actions/publish-channel
+      - uses: ./.github/actions/channel-assets
+        id: assets
         with:
           channel: ${{ env.CHANNEL }}
-          registry: ${{ env.REGISTRY }}
           backend: ${{ needs.build.outputs.omnarr-backend }}
           worker: ${{ needs.build.outputs.omnarr-worker }}
           web: ${{ needs.build.outputs.omnarr-web }}
-          apk-path: ${{ runner.temp }}/omnarr-tv-${{ env.CHANNEL }}.apk
-          notes: Nightly build from commit ${{ github.sha }} (all heavy suites passed).
-          token: ${{ secrets.GITHUB_TOKEN }}
+
+  publish:
+    name: Publish nightly
+    needs: [version, assets]
+    permissions:
+      contents: write
+    uses: dev-marzahn/release-workflows/.github/workflows/publish-prerelease.yml@v1.0.0
+    with:
+      channel: nightly
+      app-name: Omnarr
+      built-version: ${{ needs.version.outputs.version }}
+      assets-artifact: channel-assets
+      extra-notes: images.md
+
+  tag-images:
+    needs: [assets, publish]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - uses: ./.github/actions/tag-channel-images
+        with:
+          channel: nightly
+          images: ${{ needs.assets.outputs.images }}
 
   summary:
     name: Nightly failure summary

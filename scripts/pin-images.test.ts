@@ -23,8 +23,13 @@ const digests = { 'omnarr-backend': d('b'), 'omnarr-worker': d('c'), 'omnarr-web
 
 describe('pinImages', () => {
   test('rewrites the three project images, keeps comments, order and the third-party pins', () => {
-    const out = pinImages(COMPOSE, '0.2.0', digests);
-    expect(out).toBe(
+    const { compose, images } = pinImages(COMPOSE, '0.2.0', digests);
+    expect(images).toEqual([
+      `ghcr.io/dev-marzahn/omnarr-backend:0.2.0@${d('b')}`,
+      `ghcr.io/dev-marzahn/omnarr-worker:0.2.0@${d('c')}`,
+      `ghcr.io/dev-marzahn/omnarr-web:0.2.0@${d('e')}`,
+    ]);
+    expect(compose).toBe(
       COMPOSE.replaceAll(`omnarr-worker:0.1.0-p1@${d('0')}`, `omnarr-worker:0.2.0@${d('c')}`)
         .replace(`omnarr-backend:0.1.0-p1@${d('0')}`, `omnarr-backend:0.2.0@${d('b')}`)
         .replace('omnarr-web:0.1.0-p1\n', `omnarr-web:0.2.0@${d('e')}\n`),

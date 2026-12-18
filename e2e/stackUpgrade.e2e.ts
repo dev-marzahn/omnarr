@@ -251,7 +251,7 @@ describe('an upgrade with a migration', () => {
     expect(logs('backend')).toContain('[convex-release] deploy failed');
     expect(logs('backend')).toContain('fails on purpose');
     const files = backups();
-    expect(files).toEqual([expect.stringMatching(new RegExp(`^\\d{8}-\\d{6}-${from.version}-to-${to.version}\\.zip$`))]);
+    expect(files.map((file) => /^\d{8}-\d{6}-(.+)$/.exec(file)?.[1])).toEqual([`${from.version}-to-${to.version}.zip`]);
     exported = files[0]!;
     expect(deploymentVariable(d.env, 'CONVEX_RELEASE_VERSION')).toBe(from.version);
   });
