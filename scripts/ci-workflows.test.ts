@@ -294,9 +294,9 @@ describe('workflow invariants', () => {
   });
 
   it('both channels build and publish with the same tagged workflow release', () => {
-    const shared = 'dev-marzahn/release-workflows/.github/workflows';
+    const shared = 'dev-marzahn/conventions/.github/workflows';
     const pin = expectJob(loadWorkflow('canary.yml'), 'version').uses?.split('@')[1];
-    expect(pin).toMatch(/^v\d+\.\d+\.\d+$/);
+    expect(pin).toMatch(/^\d+\.\d+\.\d+$/);
     for (const channel of ['canary', 'nightly']) {
       const workflow = loadWorkflow(`${channel}.yml`);
       expect(expectJob(workflow, 'version').uses).toBe(`${shared}/prerelease-version.yml@${pin}`);

@@ -18,6 +18,7 @@
     "codegen": "node scripts/codegen.ts",
     "auth:schema": "node scripts/auth-schema.ts",
     "check-ports": "node scripts/check-ports.ts",
+    "check-android": "node scripts/check-android.ts",
     "smoke": "node scripts/smoke.ts",
     "e2e": "node e2e/run.ts",
     "collect-titles": "node scripts/collect-titles.ts"

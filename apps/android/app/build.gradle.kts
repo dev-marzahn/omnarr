@@ -1,9 +1,7 @@
 import org.gradle.api.GradleException
-import org.jetbrains.kotlin.gradle.dsl.JvmTarget
 
 plugins {
-    id("com.android.application")
-    id("org.jetbrains.kotlin.android")
+    id("conventions.android-app")
 }
 
 fun versionCodeFromSemver(version: String): Int {
@@ -32,7 +30,6 @@ gradle.taskGraph.whenReady {
 
 android {
     namespace = "dev.marzahn.omnarr.tv"
-    compileSdk = 35
 
     defaultConfig {
         applicationId = "dev.marzahn.omnarr.tv"
@@ -55,12 +52,7 @@ android {
 
     buildTypes {
         release {
-            isMinifyEnabled = true
-            isShrinkResources = true
-            proguardFiles(
-                getDefaultProguardFile("proguard-android-optimize.txt"),
-                "proguard-rules.pro",
-            )
+            proguardFiles("proguard-rules.pro")
             if (hasReleaseSigning) {
                 signingConfig = signingConfigs.getByName("release")
             }
@@ -71,18 +63,11 @@ android {
         buildConfig = true
     }
 
-    compileOptions {
-        sourceCompatibility = JavaVersion.VERSION_17
-        targetCompatibility = JavaVersion.VERSION_17
-    }
-
-    kotlin {
-        compilerOptions {
-            jvmTarget.set(JvmTarget.JVM_17)
-        }
+    lint {
+        baseline = file("lint-baseline.xml")
     }
 }
 
 dependencies {
-    testImplementation("junit:junit:4.13.2")
+    testImplementation(libs.junit4)
 }

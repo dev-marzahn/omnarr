@@ -51,7 +51,9 @@ class ServerProbeTest {
         val candidates = ServerAddress.resolveCandidates("192.168.1.20:3000")!!
         val result = ServerProbe.resolveServer("192.168.1.20:3000", candidates) { ProbeOutcome.Unreachable }
         assertEquals(
-            ConnectResult.Failed("Couldn't reach 192.168.1.20:3000. Check the address and that the TV is on the same network."),
+            ConnectResult.Failed(
+                "Couldn't reach 192.168.1.20:3000. Check the address and that the TV is on the same network.",
+            ),
             result,
         )
     }
@@ -65,7 +67,10 @@ class ServerProbeTest {
             ProbeOutcome.UntrustedCertificate
         }
         assertEquals(
-            ConnectResult.Failed("https://192.168.1.20:3000's certificate isn't trusted by this TV. Try the address with http://, or give the server a trusted certificate."),
+            ConnectResult.Failed(
+                "https://192.168.1.20:3000's certificate isn't trusted by this TV. " +
+                    "Try the address with http://, or give the server a trusted certificate.",
+            ),
             result,
         )
         assertEquals(listOf("https://192.168.1.20:3000"), probed)
@@ -99,7 +104,9 @@ class ServerProbeTest {
             ProbeOutcome.HttpError(502)
         }
         assertEquals(
-            ConnectResult.Failed("Couldn't reach http://192.168.1.20:3000. Check the address and that the TV is on the same network."),
+            ConnectResult.Failed(
+                "Couldn't reach http://192.168.1.20:3000. Check the address and that the TV is on the same network.",
+            ),
             result,
         )
         assertEquals(listOf("http://192.168.1.20:3000"), probed)
