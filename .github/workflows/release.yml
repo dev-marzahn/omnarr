@@ -86,7 +86,6 @@ jobs:
         with:
           version: ${{ env.VERSION }}
           artifact-suffix: ${{ env.VERSION }}
-          tasks: lint assembleRelease
           keystore-base64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
           keystore-password: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
 
