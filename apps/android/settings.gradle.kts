@@ -1,7 +1,8 @@
 pluginManagement {
     repositories {
-        maven("https://jitpack.io") {
-            content { includeGroup("com.github.dev-marzahn.conventions") }
+        exclusiveContent {
+            forRepository { maven("https://jitpack.io") }
+            filter { includeGroup("com.github.dev-marzahn.conventions") }
         }
         google()
         mavenCentral()
@@ -19,11 +20,12 @@ pluginManagement {
 dependencyResolutionManagement {
     repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)
     repositories {
+        exclusiveContent {
+            forRepository { maven("https://jitpack.io") }
+            filter { includeGroup("com.github.dev-marzahn.conventions") }
+        }
         google()
         mavenCentral()
-        maven("https://jitpack.io") {
-            content { includeGroup("com.github.dev-marzahn.conventions") }
-        }
     }
     versionCatalogs {
         create("conventions") {
