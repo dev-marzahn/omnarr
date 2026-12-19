@@ -2,11 +2,11 @@ package dev.marzahn.omnarr.tv
 
 import android.view.KeyEvent
 
-sealed class WebKeyAction {
-    data class DispatchJs(val domKey: String, val eventType: String, val repeat: Boolean) : WebKeyAction()
-    data object TriggerBack : WebKeyAction()
-    data object Consume : WebKeyAction()
-    data object PassThrough : WebKeyAction()
+sealed interface WebKeyAction {
+    data class DispatchJs(val domKey: String, val eventType: String, val repeat: Boolean) : WebKeyAction
+    data object TriggerBack : WebKeyAction
+    data object Consume : WebKeyAction
+    data object PassThrough : WebKeyAction
 }
 
 object RemoteKeyMapper {
@@ -21,19 +21,24 @@ object RemoteKeyMapper {
     )
 
     fun handleWebKey(keyCode: Int, action: Int, repeatCount: Int): WebKeyAction {
-        if (keyCode == KeyEvent.KEYCODE_BACK) {
-            return when (action) {
-                KeyEvent.ACTION_DOWN -> if (repeatCount == 0) WebKeyAction.TriggerBack else WebKeyAction.Consume
-                KeyEvent.ACTION_UP -> WebKeyAction.Consume
-                else -> WebKeyAction.PassThrough
-            }
-        }
-        val domKey = MEDIA_KEYS[keyCode] ?: return WebKeyAction.PassThrough
-        return when (action) {
-            KeyEvent.ACTION_DOWN -> WebKeyAction.DispatchJs(domKey, "keydown", repeatCount > 0)
-            KeyEvent.ACTION_UP -> WebKeyAction.DispatchJs(domKey, "keyup", false)
+        val domKey = MEDIA_KEYS[keyCode]
+        return when {
+            keyCode == KeyEvent.KEYCODE_BACK -> backKey(action, repeatCount)
+            domKey != null -> mediaKey(domKey, action, repeatCount)
             else -> WebKeyAction.PassThrough
         }
+    }
+
+    private fun backKey(action: Int, repeatCount: Int): WebKeyAction = when (action) {
+        KeyEvent.ACTION_DOWN -> if (repeatCount == 0) WebKeyAction.TriggerBack else WebKeyAction.Consume
+        KeyEvent.ACTION_UP -> WebKeyAction.Consume
+        else -> WebKeyAction.PassThrough
+    }
+
+    private fun mediaKey(domKey: String, action: Int, repeatCount: Int): WebKeyAction = when (action) {
+        KeyEvent.ACTION_DOWN -> WebKeyAction.DispatchJs(domKey, "keydown", repeatCount > 0)
+        KeyEvent.ACTION_UP -> WebKeyAction.DispatchJs(domKey, "keyup", false)
+        else -> WebKeyAction.PassThrough
     }
 
     fun dispatchKeyScript(domKey: String, eventType: String, repeat: Boolean = false): String =

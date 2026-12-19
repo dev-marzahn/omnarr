@@ -8,24 +8,30 @@ import java.security.cert.CertPathValidatorException
 import java.security.cert.CertificateException
 import javax.net.ssl.SSLPeerUnverifiedException
 
-sealed class ProbeOutcome {
-    data object Ok : ProbeOutcome()
-    data object UntrustedCertificate : ProbeOutcome()
-    data object NotOmnarr : ProbeOutcome()
-    data class HttpError(val code: Int) : ProbeOutcome()
-    data object Unreachable : ProbeOutcome()
+sealed interface ProbeOutcome {
+    data object Ok : ProbeOutcome
+    data object UntrustedCertificate : ProbeOutcome
+    data object NotOmnarr : ProbeOutcome
+    data class HttpError(val code: Int) : ProbeOutcome
+    data object Unreachable : ProbeOutcome
 }
 
-sealed class ConnectResult {
-    data class Connected(val baseUrl: String) : ConnectResult()
-    data class Failed(val message: String) : ConnectResult()
+sealed interface ConnectResult {
+    data class Connected(val baseUrl: String) : ConnectResult
+    data class Failed(val message: String) : ConnectResult
 }
 
 object ServerProbe {
     private const val MAX_BODY_BYTES = 65_536
     private const val OMNARR_MARKER = "omnarrVersion"
+    private val ANSWERED = HttpURLConnection.HTTP_OK until HttpURLConnection.HTTP_BAD_REQUEST
 
-    fun connect(displayAddress: String, candidates: List<String>, userAgent: String, timeoutMs: Int = 8_000): ConnectResult =
+    fun connect(
+        displayAddress: String,
+        candidates: List<String>,
+        userAgent: String,
+        timeoutMs: Int = 8_000,
+    ): ConnectResult =
         resolveServer(displayAddress, candidates) { candidate -> probeOnce(candidate, userAgent, timeoutMs) }
 
     fun resolveServer(
@@ -58,7 +64,7 @@ object ServerProbe {
                 setRequestProperty("User-Agent", userAgent)
             }
             val code = connection.responseCode
-            if (code !in 200..399) return ProbeOutcome.HttpError(code)
+            if (code !in ANSWERED) return ProbeOutcome.HttpError(code)
             val body = readCapped(connection.inputStream)
             if (isOmnarrResponse(body)) ProbeOutcome.Ok else ProbeOutcome.NotOmnarr
         } catch (error: IOException) {

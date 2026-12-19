@@ -162,6 +162,12 @@ function collectPackageImports(scriptAbsPath: string, visited = new Set<string>(
   return packages;
 }
 
+function androidUnitTestTasks(steps: WorkflowStep[]): string[] {
+  const build = steps.find((step) => step.uses === './.github/actions/build-android-apk');
+  const tasks = expectOptionalString(build?.with?.tasks, 'build-android-apk tasks') ?? '';
+  return tasks.split(/\s+/).filter((task) => /^test\w+UnitTest$/.test(task));
+}
+
 function isCheckoutStep(step: WorkflowStep): boolean {
   return Boolean(step.uses?.startsWith('actions/checkout@'));
 }
@@ -294,14 +300,22 @@ describe('workflow invariants', () => {
   });
 
   it('both channels build and publish with the same tagged workflow release', () => {
-    const shared = 'dev-marzahn/release-workflows/.github/workflows';
+    const shared = 'dev-marzahn/conventions/.github/workflows';
     const pin = expectJob(loadWorkflow('canary.yml'), 'version').uses?.split('@')[1];
-    expect(pin).toMatch(/^v\d+\.\d+\.\d+$/);
+    expect(pin).toMatch(/^\d+\.\d+\.\d+$/);
     for (const channel of ['canary', 'nightly']) {
       const workflow = loadWorkflow(`${channel}.yml`);
       expect(expectJob(workflow, 'version').uses).toBe(`${shared}/prerelease-version.yml@${pin}`);
       expect(expectJob(workflow, 'publish').uses).toBe(`${shared}/publish-prerelease.yml@${pin}`);
     }
+  });
+
+  it("the nightly's Android failure report reads the JUnit results of the unit-test task the build runs", () => {
+    const steps = expectJobSteps(loadWorkflow('nightly.yml'), 'build-android');
+    const unitTestTasks = androidUnitTestTasks(steps);
+    expect(unitTestTasks).toHaveLength(1);
+    const report = steps.find((step) => step.uses === './.github/actions/report-nightly-failure');
+    expect(report?.with?.['junit-dir']).toBe(`apps/android/app/build/test-results/${unitTestTasks[0]}`);
   });
 
   it('nightly.yml keys Playwright install on matrix.kind only and all release/channel workflows share build steps', () => {

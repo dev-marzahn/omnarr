@@ -64,7 +64,7 @@ jobs:
   version:
     needs: plan
     if: needs.plan.outputs.run == 'true'
-    uses: dev-marzahn/release-workflows/.github/workflows/prerelease-version.yml@v1.0.0
+    uses: dev-marzahn/conventions/.github/workflows/prerelease-version.yml@100.0.0
 
   build:
     needs: version
@@ -134,7 +134,7 @@ jobs:
         with:
           version: ${{ needs.version.outputs.version }}
           artifact-suffix: ${{ env.CHANNEL }}
-          tasks: testReleaseUnitTest assembleRelease
+          tasks: testDebugUnitTest assembleRelease
           keystore-base64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
           keystore-password: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
           log-path: ${{ runner.temp }}/android.log
@@ -143,7 +143,7 @@ jobs:
         with:
           job: Android TV APK and unit tests
           artifact-name: android
-          junit-dir: apps/android/app/build/test-results/testReleaseUnitTest
+          junit-dir: apps/android/app/build/test-results/testDebugUnitTest
           log-path: ${{ runner.temp }}/android.log
 
   e2e:
@@ -244,10 +244,9 @@ jobs:
     needs: [version, assets]
     permissions:
       contents: write
-    uses: dev-marzahn/release-workflows/.github/workflows/publish-prerelease.yml@v1.0.0
+    uses: dev-marzahn/conventions/.github/workflows/publish-prerelease.yml@100.0.0
     with:
       channel: nightly
-      app-name: Omnarr
       built-version: ${{ needs.version.outputs.version }}
       assets-artifact: channel-assets
       extra-notes: images.md

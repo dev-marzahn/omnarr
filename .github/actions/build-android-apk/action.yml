@@ -31,10 +31,8 @@ runs:
     - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880
       with:
         distribution: temurin
-        java-version: 21
+        java-version: 25
     - uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c
-      with:
-        gradle-version: 8.13
     - name: Build and sign APK
       shell: bash
       working-directory: apps/android
@@ -52,9 +50,9 @@ runs:
         trap 'rm -f "$keystore"' EXIT
         read -r -a task_args <<< "$GRADLE_TASKS"
         if [ -n "$LOG_PATH" ]; then
-          ANDROID_KEYSTORE_PATH="$keystore" gradle "${task_args[@]}" -PomnarrVersion="$OMNARR_VERSION" 2>&1 | tee "$LOG_PATH"
+          ANDROID_KEYSTORE_PATH="$keystore" ./gradlew "${task_args[@]}" -PomnarrVersion="$OMNARR_VERSION" 2>&1 | tee -a "$LOG_PATH"
         else
-          ANDROID_KEYSTORE_PATH="$keystore" gradle "${task_args[@]}" -PomnarrVersion="$OMNARR_VERSION"
+          ANDROID_KEYSTORE_PATH="$keystore" ./gradlew "${task_args[@]}" -PomnarrVersion="$OMNARR_VERSION"
         fi
         cp app/build/outputs/apk/release/app-release.apk "$RUNNER_TEMP/omnarr-tv-$ARTIFACT_SUFFIX.apk"
     - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9

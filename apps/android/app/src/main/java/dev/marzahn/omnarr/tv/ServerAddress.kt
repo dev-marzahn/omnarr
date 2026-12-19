@@ -4,44 +4,49 @@ import java.net.URI
 import java.net.URISyntaxException
 
 object ServerAddress {
+    private const val HTTP_DEFAULT_PORT = 80
+    private const val HTTPS_DEFAULT_PORT = 443
+    private val WEB_SCHEMES = setOf("http", "https")
+    private val HOME_PATHS = setOf("", "/watch")
+
+    private data class Origin(val scheme: String, val host: String, val port: Int)
+
+    private data class Location(val origin: Origin, val path: String)
+
     fun resolveCandidates(raw: String): List<String>? {
         val trimmed = raw.trim()
-        if (trimmed.isEmpty()) return null
-        if (trimmed.contains("://")) {
-            val normalized = normalizeWithScheme(trimmed) ?: return null
-            return listOf(normalized)
+        val urls = when {
+            trimmed.isEmpty() -> emptyList()
+            trimmed.contains("://") -> listOf(trimmed)
+            else -> listOf("https://$trimmed", "http://$trimmed")
         }
-        val httpsUrl = normalizeWithScheme("https://$trimmed") ?: return null
-        val httpUrl = normalizeWithScheme("http://$trimmed") ?: return null
-        return listOf(httpsUrl, httpUrl)
+        val candidates = urls.mapNotNull(::normalizeWithScheme)
+        return candidates.takeIf { it.isNotEmpty() && it.size == urls.size }
     }
 
     private fun normalizeWithScheme(url: String): String? {
-        val uri = parseUri(url) ?: return null
-        val scheme = uri.scheme?.lowercase() ?: return null
-        if (scheme != "http" && scheme != "https") return null
-        val host = uri.host?.takeIf { it.isNotBlank() } ?: return null
+        val uri = parseUri(url)
+        val scheme = uri?.scheme?.lowercase()
+        val host = uri?.host?.takeIf { it.isNotBlank() }
+        if (uri == null || scheme !in WEB_SCHEMES || host == null) return null
         val portPart = if (uri.port != -1) ":${uri.port}" else ""
-        val path = (uri.rawPath ?: "").trimEnd('/')
+        val path = uri.rawPath.orEmpty().trimEnd('/')
         return "$scheme://$host$portPart$path"
     }
 
     fun watchUrl(baseUrl: String): String = "${baseUrl.trimEnd('/')}/watch"
 
-    fun isSameOrigin(url: String?, baseUrl: String?): Boolean =
-        parseSameOriginPair(url, baseUrl) != null
+    fun isSameOrigin(url: String?, baseUrl: String?): Boolean {
+        val origin = locate(url)?.origin
+        return origin != null && origin == locate(baseUrl)?.origin
+    }
 
     fun isHomeUrl(url: String?, baseUrl: String): Boolean {
         if (url.isNullOrBlank()) return true
-        val (current, base) = parseSameOriginPair(url, baseUrl) ?: return false
-        val basePath = (base.rawPath ?: "").trimEnd('/')
-        val currentPath = (current.rawPath ?: "").trimEnd('/')
-        val relative = if (basePath.isNotEmpty() && currentPath.startsWith(basePath)) {
-            currentPath.removePrefix(basePath)
-        } else {
-            currentPath
-        }
-        return relative.isEmpty() || relative == "/watch"
+        val current = locate(url)
+        val base = locate(baseUrl)
+        return current != null && base != null && current.origin == base.origin &&
+            current.path.removePrefix(base.path) in HOME_PATHS
     }
 
     fun buildUserAgent(defaultUserAgent: String, appVersion: String): String =
@@ -49,18 +54,14 @@ object ServerAddress {
             .filter { it.isNotEmpty() }
             .joinToString(" ")
 
-    private fun parseSameOriginPair(url: String?, baseUrl: String?): Pair<URI, URI>? {
-        if (url.isNullOrBlank() || baseUrl.isNullOrBlank()) return null
-        val current = parseUri(url) ?: return null
-        val base = parseUri(baseUrl) ?: return null
-        val schemeA = current.scheme?.lowercase() ?: return null
-        val schemeB = base.scheme?.lowercase() ?: return null
-        if (schemeA != schemeB) return null
-        val hostA = current.host?.lowercase() ?: return null
-        val hostB = base.host?.lowercase() ?: return null
-        if (hostA != hostB) return null
-        if (effectivePort(schemeA, current.port) != effectivePort(schemeB, base.port)) return null
-        return current to base
+    private fun locate(url: String?): Location? = url?.let(::parseUri)?.let { uri ->
+        val scheme = uri.scheme?.lowercase()
+        val host = uri.host?.lowercase()
+        if (scheme == null || host == null) {
+            null
+        } else {
+            Location(Origin(scheme, host, effectivePort(scheme, uri.port)), uri.rawPath.orEmpty().trimEnd('/'))
+        }
     }
 
     private fun parseUri(url: String): URI? = try {
@@ -69,8 +70,9 @@ object ServerAddress {
         null
     }
 
-    private fun effectivePort(scheme: String, port: Int): Int {
-        if (port != -1) return port
-        return if (scheme == "https") 443 else 80
+    private fun effectivePort(scheme: String, port: Int): Int = when {
+        port != -1 -> port
+        scheme == "https" -> HTTPS_DEFAULT_PORT
+        else -> HTTP_DEFAULT_PORT
     }
 }

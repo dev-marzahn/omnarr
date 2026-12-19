@@ -16,7 +16,7 @@ concurrency:
 jobs:
   version:
     if: github.ref == 'refs/heads/main'
-    uses: dev-marzahn/release-workflows/.github/workflows/prerelease-version.yml@v1.0.0
+    uses: dev-marzahn/conventions/.github/workflows/prerelease-version.yml@100.0.0
 
   build:
     needs: version
@@ -62,10 +62,9 @@ jobs:
     needs: [version, assets]
     permissions:
       contents: write
-    uses: dev-marzahn/release-workflows/.github/workflows/publish-prerelease.yml@v1.0.0
+    uses: dev-marzahn/conventions/.github/workflows/publish-prerelease.yml@100.0.0
     with:
       channel: canary
-      app-name: Omnarr
       built-version: ${{ needs.version.outputs.version }}
       assets-artifact: channel-assets
       extra-notes: images.md

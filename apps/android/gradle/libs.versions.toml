@@ -1,0 +1,2 @@
+[libraries]
+junit4 = { module = "junit:junit", version = "4.13.2" }

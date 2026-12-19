@@ -32,20 +32,28 @@ class RemoteKeyMapperTest {
 
     @Test
     fun consumesBackRepeatDownsAndUpOnWeb() {
-        assertEquals(WebKeyAction.TriggerBack, RemoteKeyMapper.handleWebKey(KeyEvent.KEYCODE_BACK, KeyEvent.ACTION_DOWN, 0))
+        assertEquals(
+            WebKeyAction.TriggerBack,
+            RemoteKeyMapper.handleWebKey(KeyEvent.KEYCODE_BACK, KeyEvent.ACTION_DOWN, 0),
+        )
         assertEquals(WebKeyAction.Consume, RemoteKeyMapper.handleWebKey(KeyEvent.KEYCODE_BACK, KeyEvent.ACTION_DOWN, 1))
         assertEquals(WebKeyAction.Consume, RemoteKeyMapper.handleWebKey(KeyEvent.KEYCODE_BACK, KeyEvent.ACTION_UP, 0))
     }
 
     @Test
     fun passesDpadSelectAndOtherKeysThroughToWebView() {
-        assertEquals(WebKeyAction.PassThrough, RemoteKeyMapper.handleWebKey(KeyEvent.KEYCODE_DPAD_UP, KeyEvent.ACTION_DOWN, 0))
-        assertEquals(WebKeyAction.PassThrough, RemoteKeyMapper.handleWebKey(KeyEvent.KEYCODE_DPAD_DOWN, KeyEvent.ACTION_DOWN, 0))
-        assertEquals(WebKeyAction.PassThrough, RemoteKeyMapper.handleWebKey(KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.ACTION_DOWN, 0))
-        assertEquals(WebKeyAction.PassThrough, RemoteKeyMapper.handleWebKey(KeyEvent.KEYCODE_DPAD_RIGHT, KeyEvent.ACTION_DOWN, 0))
-        assertEquals(WebKeyAction.PassThrough, RemoteKeyMapper.handleWebKey(KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.ACTION_DOWN, 0))
-        assertEquals(WebKeyAction.PassThrough, RemoteKeyMapper.handleWebKey(KeyEvent.KEYCODE_ENTER, KeyEvent.ACTION_DOWN, 0))
-        assertEquals(WebKeyAction.PassThrough, RemoteKeyMapper.handleWebKey(KeyEvent.KEYCODE_VOLUME_UP, KeyEvent.ACTION_DOWN, 0))
+        val passedThrough = listOf(
+            KeyEvent.KEYCODE_DPAD_UP,
+            KeyEvent.KEYCODE_DPAD_DOWN,
+            KeyEvent.KEYCODE_DPAD_LEFT,
+            KeyEvent.KEYCODE_DPAD_RIGHT,
+            KeyEvent.KEYCODE_DPAD_CENTER,
+            KeyEvent.KEYCODE_ENTER,
+            KeyEvent.KEYCODE_VOLUME_UP,
+        )
+        for (keyCode in passedThrough) {
+            assertEquals(WebKeyAction.PassThrough, RemoteKeyMapper.handleWebKey(keyCode, KeyEvent.ACTION_DOWN, 0))
+        }
     }
 
     @Test
