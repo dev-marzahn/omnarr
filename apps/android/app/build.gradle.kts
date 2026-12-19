@@ -44,7 +44,7 @@ android {
             create("release") {
                 storeFile = file(releaseKeystorePath!!)
                 storePassword = releaseKeystorePassword
-                keyAlias = "omnarr-tv"
+                keyAlias = "omnarr"
                 keyPassword = releaseKeystorePassword
             }
         }
