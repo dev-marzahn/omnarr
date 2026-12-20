@@ -28,7 +28,7 @@ Every setting is optional. Save the release's `env.example` in the install folde
 | `OMNARR_PEER_PORT` | 6881 | qBittorrent's peer port (direct layout). |
 | `OMNARR_SETUP_PASSWORD` | unset: generated | The setup password first run asks for. |
 | `OMNARR_DATA_DIR` | `./data` | The media folder: a host path, absolute or relative to the install folder, never a Docker volume name. |
-| `PUID`, `PGID` | 1000, 1000 | The owner of the media folder, and the user the worker, the stream service and the clients run as. |
+| `PUID`, `PGID` | 1000, 1000 | The user and group the worker, stream service and clients run as. `setup` assigns them ownership of the standard subdirectories it manages under `OMNARR_DATA_DIR`. |
 | `OMNARR_UPDATE_CHECK` | `on` | The daily release check. |
 | `TMDB_API_TOKEN` | unset: built-in | Your own TMDB Read Access Token. |
 | `COMPOSE_FILE` | unset | `compose.yml:compose.vpn.yml` for the VPN layout. |
@@ -39,7 +39,7 @@ Every setting is optional. Save the release's `env.example` in the install folde
 
 **Existing media** goes under `library/series` (series and anime) and `library/movies` in the media folder, readable and writable by `PUID:PGID`. `setup` gives only the tree's folders that owner, never your files. If a storage area isn't writable or the folders that must share a filesystem span devices, check the [storage Issue](../ARCHITECTURE.md#worker-appsworker). Use `ls -ldn` on the affected folder to see its owner.
 
-**Weak hardware.** The backend allows each function 5 seconds instead of Convex's 1 second (`DATABASE_UDF_USER_TIMEOUT_SECONDS=5` in `compose.yml`), so a NAS or a busy host doesn't fail functions that are merely slow. A still slower host can raise it there.
+**Weak hardware.** The backend allows each query or mutation 5 seconds instead of Convex's default of 1 second. If queries or mutations still time out on a NAS or a busy host, raise `DATABASE_UDF_USER_TIMEOUT_SECONDS` in `compose.yml`.
 
 **Site definitions.** Settings › Indexers › Add indexer › Site › Other site lists the sites of Prowlarr's definitions, which the worker downloads at its first start and once a day; System › Site definitions shows the last download and has "Check for definition updates". omnarr ships no definition file. omnarr runs the public sites that need no FlareSolverr; the others are listed with the reason it can't run them. **Your own definitions** go in the `definitions` folder of the install, as Cardigann `.yml` files; a file with the `id` of one of Prowlarr's replaces it. `setup` creates the folder, empty and owned by `PUID:PGID`, and leaves its files alone. The worker reads the folder at each definitions download.
 
@@ -78,9 +78,11 @@ Let `setup` finish before starting the other services. An exit code of zero mean
 
 For a deployment from the `release` branch, redeploy instead of steps 2 and 3.
 
-**Importing Jellyfin watch state.** Keep `jellyfin-config` until you finish the import. Stop Jellyfin. In **Settings › Viewers › Watch state from Jellyfin**, map each Jellyfin user to a Viewer and run the import. The worker reads the database from that volume read-only. Check the resume positions and watched marks before pressing **Done with Jellyfin**. Follow the cleanup instructions there. Compose creates an empty volume for the read-only mount if you remove it.
-
 The web app is unreachable until the backend has applied the release; there is no maintenance page. Any 100.x release upgrades to the latest. The files' pins are the tested set: you may pin other versions, at your own risk. A downgrade is a restore of the backup taken before the upgrade.
+
+### Upgrading from a release that included Jellyfin
+
+Keep `jellyfin-config` until you finish the import. Stop Jellyfin. In **Settings › Viewers › Watch state from Jellyfin**, map each Jellyfin user to a Viewer and run the import. The worker reads the database from that volume read-only. Check the resume positions and watched marks before pressing **Done with Jellyfin**. Follow the cleanup instructions there. Compose creates an empty volume for the read-only mount if you remove it.
 
 ## Backups
 
