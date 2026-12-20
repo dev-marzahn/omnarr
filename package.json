@@ -48,7 +48,7 @@
     "@ctrl/video-filename-parser": "5.13.1",
     "@convex-dev/migrations": "^0.3.8",
     "@convex-dev/workflow": "0.4.10",
-    "@convex-dev/workpool": "0.4.16",
+    "@convex-dev/workpool": "0.5.1",
     "@dev-marzahn/convex-release": "100.2.1",
     "@dev-marzahn/convex-workflow-migrations": "^100.0.0",
     "@edge-runtime/vm": "5.0.0",
