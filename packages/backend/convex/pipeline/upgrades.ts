@@ -12,6 +12,7 @@ import { z } from 'zod';
 import { internal } from '../_generated/api';
 import type { Doc, Id } from '../_generated/dataModel';
 import { internalMutation, type MutationCtx, type QueryCtx } from '../_generated/server';
+import { activeLinksOf } from '../library/naming';
 import { isPlayableFile, libraryVersionsOf } from '../library/primary';
 import { targetOf } from '../playback/target';
 
@@ -76,10 +77,7 @@ export async function currentRelease(ctx: QueryCtx, unit: Doc<'units'>, now = Da
   const name = file.path.slice(file.path.lastIndexOf('/') + 1);
   const release = file.release ?? parseRelease(name, work.kind);
   const step = file.probe ? mostExpensive(compare(file.probe, await targetOf(ctx, work.libraryId)).steps) : 'none';
-  const links = await ctx.db
-    .query('fileUnits')
-    .withIndex('by_file', (q) => q.eq('fileId', primary.fileId))
-    .collect();
+  const links = await activeLinksOf(ctx, primary.fileId);
   const fileUnitIds = [...new Set([unit._id, ...links.map((link) => link.unitId)])];
   return { unitId: unit._id, release, step, cooldownActive: await cooldownActive(ctx, unit._id, now), fileUnitIds };
 }

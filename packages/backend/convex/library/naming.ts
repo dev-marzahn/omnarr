@@ -51,12 +51,23 @@ export async function workFolderPathOf(ctx: QueryCtx, library: Doc<'libraries'>,
   return `${library.rootPath}/${await workFolderOf(ctx, work)}`;
 }
 
-/** A file's Units in part order (`fileUnits.part`). */
-export async function unitsOfFile(ctx: QueryCtx, fileId: Id<'files'>): Promise<Doc<'units'>[]> {
-  const links = await ctx.db
-    .query('fileUnits')
-    .withIndex('by_file', (q) => q.eq('fileId', fileId))
-    .collect();
+export async function activeLinksOf(ctx: QueryCtx, fileId: Id<'files'>): Promise<Doc<'fileUnits'>[]> {
+  const [links, versions] = await Promise.all([
+    ctx.db
+      .query('fileUnits')
+      .withIndex('by_file', (q) => q.eq('fileId', fileId))
+      .collect(),
+    ctx.db
+      .query('fileVersions')
+      .withIndex('by_file', (q) => q.eq('fileId', fileId))
+      .collect(),
+  ]);
+  const retained = new Set(versions.filter((version) => version.kind === 'alternate').map((version) => version.unitId));
+  return links.filter((link) => !retained.has(link.unitId));
+}
+
+export async function activeUnitsOfFile(ctx: QueryCtx, fileId: Id<'files'>): Promise<Doc<'units'>[]> {
+  const links = await activeLinksOf(ctx, fileId);
   links.sort((a, b) => (a.part ?? 0) - (b.part ?? 0));
   const units = await Promise.all(links.map((link) => ctx.db.get(link.unitId)));
   return units.filter((unit) => unit !== null);
@@ -135,7 +146,7 @@ export async function unitsRetitled(ctx: MutationCtx, unitIds: Id<'units'>[]): P
   for (const fileId of fileIds) {
     const file = await ctx.db.get(fileId);
     if (!file?.probe || file.keepsName) continue;
-    const units = await unitsOfFile(ctx, fileId);
+    const units = await activeUnitsOfFile(ctx, fileId);
     const work = units[0] && (await ctx.db.get(units[0].workId));
     if (!work || (await preparationRacesTheRename(ctx, units))) continue;
     const naming = await namingContextOf(ctx, work, file);
@@ -167,7 +178,7 @@ export async function unitsRetitled(ctx: MutationCtx, unitIds: Id<'units'>[]): P
  */
 export async function moveToLibraryNaming(ctx: MutationCtx, fileId: Id<'files'>): Promise<boolean> {
   const file = await ctx.db.get(fileId);
-  const units = await unitsOfFile(ctx, fileId);
+  const units = await activeUnitsOfFile(ctx, fileId);
   const found = units[0] && (await ctx.db.get(units[0].workId));
   const library = found && (await ctx.db.get(found.libraryId));
   if (!file?.probe || !found || !library) return false;
@@ -196,7 +207,7 @@ async function syncAndRecompute(ctx: MutationCtx, fileId: Id<'files'>): Promise<
   await syncRungs(ctx, fileId, 'retry');
   await recomputeUnits(
     ctx,
-    (await unitsOfFile(ctx, fileId)).map((unit) => unit._id),
+    (await activeUnitsOfFile(ctx, fileId)).map((unit) => unit._id),
   );
 }
 
