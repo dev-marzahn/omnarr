@@ -18,7 +18,7 @@ const query = (name: string, args: object = {}): Promise<Any> => d.admin.query(m
 const action = (name: string, args: object): Promise<Any> => d.admin.action(makeFunctionReference<'action'>(name), args);
 const mutation = (name: string, args: object = {}): Promise<Any> => d.admin.mutation(makeFunctionReference<'mutation'>(name), args);
 
-type UnitRow = { unitId: string; tmdbSeason?: number; tmdbEpisode?: number; state: string };
+type UnitRow = { unitId: string; tmdbSeason?: number; tmdbEpisode?: number; state: string; lastSearch?: { outcome: string } };
 type Row = { _id: string } & Record<string, Any>;
 type NyaaRequest = { at: number; path: string; query: string; userAgent: string };
 
@@ -94,6 +94,15 @@ describe('Nyaa', () => {
   test('an episode published on Nyaa is grabbed from RSS as a magnet, with its info hash and peers, and becomes ready', async () => {
     // The first fetch only sets the high-water mark; the cron may have run it already.
     runInternal(d, 'pipeline/rssAction:fetch', { indexerId: nyaaId });
+    const episode3 = await waitFor(
+      'episode 3 to have no search running',
+      async () => {
+        const row = await unit(3);
+        return row.lastSearch && row.lastSearch.outcome !== 'running' ? row : undefined;
+      },
+      180_000,
+    );
+    expect(episode3.state).toBe('wanted');
     nyaaFake('/_fake/publish', 'POST');
     runInternal(d, 'pipeline/rssAction:fetch', { indexerId: nyaaId });
 

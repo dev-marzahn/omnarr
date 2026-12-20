@@ -45,16 +45,14 @@ afterAll(async () => {
   if (process.env.E2E_KEEP !== '1') await down();
 });
 
-const recordFirstPlayingTime = (page: Page) =>
-  page.evaluate(() => {
-    delete document.documentElement.dataset.firstPlayingAt;
-    const record = (event: Event) => {
-      if (!(event.target instanceof HTMLVideoElement)) return;
-      document.documentElement.dataset.firstPlayingAt = String(event.target.currentTime);
-      document.removeEventListener('playing', record, { capture: true });
-    };
-    document.addEventListener('playing', record, { capture: true });
-  });
+const recordFirstPlayingTime = () => {
+  const record = (event: Event) => {
+    if (!(event.target instanceof HTMLVideoElement)) return;
+    document.documentElement.dataset.firstPlayingAt = String(event.target.currentTime);
+    document.removeEventListener('playing', record, { capture: true });
+  };
+  document.addEventListener('playing', record, { capture: true });
+};
 
 const firstPlayingTime = async (page: Page): Promise<number> =>
   Number(await page.waitForFunction(() => document.documentElement.dataset.firstPlayingAt).then((handle) => handle.jsonValue()));
@@ -147,7 +145,7 @@ test('the Viewer plays S01E01 from the stream service, and its position survives
   const resumeAt = Math.floor(PAUSED_AT_SECONDS);
   const resume = page.getByRole('link', { name: `Resume from 0:${String(resumeAt).padStart(2, '0')}`, exact: true });
   expect(await resume.getAttribute('href')).toBe(`/watch/play/${published.unitId}?at=${resumeAt}`);
-  await recordFirstPlayingTime(page);
+  await page.evaluate(recordFirstPlayingTime);
   await resume.click();
   expect(await firstPlayingTime(page)).toBeGreaterThanOrEqual(resumeAt);
   await page.close();
@@ -173,11 +171,9 @@ test(
 test('S01E01 played to its end counts down to S01E02; cancelled, it shows watched, and Next up offers S01E02', async (ctx) => {
   after(ctx, 'the Admin creates a Viewer', 'S01E02 is published');
   const page = await signedInViewer(browser, d, VIEWER);
+  await page.addInitScript(recordFirstPlayingTime);
   await page.goto(`/watch/play/${published.unitId}?at=0`);
-  await page.waitForFunction(() => {
-    const video = document.querySelector('video');
-    return video !== null && !video.paused && Number.isFinite(video.duration);
-  });
+  await firstPlayingTime(page);
   await page.locator('video').evaluate((video: HTMLVideoElement) => {
     video.currentTime = video.duration - 1;
   });
@@ -447,12 +443,10 @@ test('the TV layout activates for OmnarrTV/ and ?tv=1, scales 1080p to 720p, and
   await page.keyboard.press('Escape');
   await page.waitForURL((url) => !url.pathname.startsWith('/watch/play/'));
 
+  await page.addInitScript(recordFirstPlayingTime);
   await page.goto(`/watch/play/${secondEpisode.unitId}?at=0&tv=1`);
   await page.locator('[data-tv-screen="player"]').waitFor();
-  await page.waitForFunction(() => {
-    const video = document.querySelector('video');
-    return video !== null && !video.paused && Number.isFinite(video.duration);
-  });
+  await firstPlayingTime(page);
   await page.keyboard.press('ArrowLeft');
   await page.getByText('−10 s', { exact: true }).waitFor();
   await page.keyboard.press('Enter');
@@ -471,10 +465,7 @@ test('the TV layout activates for OmnarrTV/ and ?tv=1, scales 1080p to 720p, and
 
   await page.goto(`/watch/play/${published.unitId}?at=0&tv=1`);
   await page.locator('[data-tv-screen="player"]').waitFor();
-  await page.waitForFunction(() => {
-    const video = document.querySelector('video');
-    return video !== null && !video.paused && Number.isFinite(video.duration);
-  });
+  await firstPlayingTime(page);
   await page.locator('video').evaluate((video: HTMLVideoElement) => {
     video.currentTime = video.duration - 0.3;
   });
