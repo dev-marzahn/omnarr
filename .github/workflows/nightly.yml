@@ -130,13 +130,17 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
       - uses: ./.github/actions/setup-workspace
+      - uses: dev-marzahn/conventions/.github/android-signing@101.0.0
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
       - uses: ./.github/actions/build-android-apk
         with:
           version: ${{ needs.version.outputs.version }}
           artifact-suffix: ${{ env.CHANNEL }}
           tasks: testDebugUnitTest assembleRelease
-          keystore-base64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
-          keystore-password: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
           log-path: ${{ runner.temp }}/android.log
       - if: failure()
         uses: ./.github/actions/report-nightly-failure
