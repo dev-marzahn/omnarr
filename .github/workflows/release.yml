@@ -36,13 +36,9 @@ jobs:
           node-version: 24
       - env:
           HAS_DEPLOY_KEY: ${{ secrets.RELEASE_DEPLOY_KEY != '' }}
-          HAS_ANDROID_KEYSTORE: ${{ secrets.ANDROID_KEYSTORE_BASE64 != '' }}
-          HAS_ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD != '' }}
         run: |
           if [ "$GITHUB_REF" != refs/heads/main ]; then echo "A release runs on main, not $GITHUB_REF."; exit 1; fi
           if [ "$HAS_DEPLOY_KEY" != true ]; then echo "The release environment's secret RELEASE_DEPLOY_KEY is missing (CONTRIBUTING.md, Releases)."; exit 1; fi
-          if [ "$HAS_ANDROID_KEYSTORE" != true ]; then echo "The release environment's secret ANDROID_KEYSTORE_BASE64 is missing (CONTRIBUTING.md, Releases)."; exit 1; fi
-          if [ "$HAS_ANDROID_KEYSTORE_PASSWORD" != true ]; then echo "The release environment's secret ANDROID_KEYSTORE_PASSWORD is missing (CONTRIBUTING.md, Releases)."; exit 1; fi
       - name: Resolve and verify green nightly commit
         id: nightly
         env:
@@ -82,12 +78,16 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           ref: ${{ needs.preflight.outputs.sha }}
+      - uses: dev-marzahn/conventions/.github/android-signing@101.0.0
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
       - uses: ./.github/actions/build-android-apk
         with:
           version: ${{ env.VERSION }}
           artifact-suffix: ${{ env.VERSION }}
-          keystore-base64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
-          keystore-password: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
 
   release:
     name: Pin and release

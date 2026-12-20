@@ -71,7 +71,7 @@ class MainActivity : Activity() {
     }
 
     override fun onKeyDown(keyCode: Int, event: KeyEvent): Boolean {
-        if (keyCode == KeyEvent.KEYCODE_BACK && currentScreen is Screen.Error) {
+        if (isBackOnError(keyCode)) {
             event.startTracking()
             return true
         }
@@ -79,7 +79,7 @@ class MainActivity : Activity() {
     }
 
     override fun onKeyLongPress(keyCode: Int, event: KeyEvent): Boolean {
-        if (keyCode == KeyEvent.KEYCODE_BACK && currentScreen is Screen.Error) {
+        if (isBackOnError(keyCode)) {
             show(Screen.Address(web.baseUrl.orEmpty()))
             return true
         }
@@ -87,13 +87,15 @@ class MainActivity : Activity() {
     }
 
     override fun onKeyUp(keyCode: Int, event: KeyEvent): Boolean {
-        val backOnError = keyCode == KeyEvent.KEYCODE_BACK && currentScreen is Screen.Error
-        if (backOnError && event.isTracking && !event.isCanceled) {
+        if (isBackOnError(keyCode) && event.isTracking && !event.isCanceled) {
             finish()
             return true
         }
         return super.onKeyUp(keyCode, event)
     }
+
+    private fun isBackOnError(keyCode: Int): Boolean =
+        keyCode == KeyEvent.KEYCODE_BACK && currentScreen is Screen.Error
 
     private fun webOrAddress(baseUrl: String?): Screen =
         if (baseUrl != null) Screen.Web(baseUrl) else Screen.Address("")

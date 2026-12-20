@@ -17,7 +17,7 @@ Other scripts:
 
 | Script                                                                                    | What it does                                                                                                                                                                                                                                                                                                                                                         |
 | ----------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `bun run codegen`                                                                         | Rewrites `packages/backend/convex/_generated/` and convex-release's `migrations/_generated.ts` and `seeds/_generated.ts`, against a throwaway backend. Commit the result.                                                                                                                                                                                            |
+| `bun run codegen`                                                                         | Rewrites convex-release's `migrations/_generated.ts` and `seeds/_generated.ts`, then regenerates `convex/_generated/` in `packages/backend`, `e2e/apps/upgrade-v1` and `e2e/apps/upgrade-v2` against a throwaway backend. Commit the result.                                                                                                                         |
 | `bun run check-ports`                                                                     | Fails if a compose file publishes a port a download client or gluetun mustn't: anything of NZBGet's or gluetun's, and anything of qBittorrent's but its peer port, which only the direct layout publishes. In the shipped `compose.yml` and `compose.vpn.yml` it also allows only the backend's, stream's and the web app's ports and requires every image's digest. |
 | `bun run smoke`                                                                           | Deploys the backend to a throwaway backend and runs the built worker against it, with a matching and a mismatched protocol version. Run `bun run build` first.                                                                                                                                                                                                       |
 | `bun run auth:schema`                                                                     | Regenerates the Better Auth component's schema after a change to `convex/authOptions.ts`, with the CLI's absolute path stripped from its header.                                                                                                                                                                                                                     |
@@ -28,6 +28,10 @@ For workspace-wide tests and optional coverage, see the `test` and `coverage` sc
 **Android TV app (`apps/android/`).** The Android build runs separately from `ready`. See [the Gradle settings](apps/android/settings.gradle.kts) for the shared conventions and [the wrapper properties](apps/android/gradle/wrapper/gradle-wrapper.properties) for the Gradle distribution.
 
 `bun run check-android`, from the repository root, runs `./gradlew fastCheck` only when a file under `apps/android/` differs from its merge base with `origin/main`, committed, uncommitted or untracked.
+
+Both `fastCheck` and `check` run `cpdCheck`, the copy-paste check. It flags repeated blocks of at least 17 Kotlin tokens in the app's main sources, excluding imports, tests and generated code. To inspect all matches, run `./gradlew cpdReport` from `apps/android/` and open `app/build/reports/cpd/duplicates.txt`.
+
+Extract shared logic where you can. If a repeat belongs in both places, review all matches before running `./gradlew cpdBaseline` from `apps/android/`: it accepts every current match. Review the diff and commit [the baseline](apps/android/app/config/cpd/baseline.txt). A file rename can break a baseline match because it includes paths, not line numbers.
 
 `bun run e2e` runs every end-to-end scenario in Docker; `node e2e/run.ts <scenario>` runs one. The `vpn` scenario runs gluetun and a WireGuard test server, so its Docker host must allow `NET_ADMIN` and `/dev/net/tun`. For `ui` and `screenshot` scenarios, first run `e2e/node_modules/.bin/playwright install chromium` from the root with the browser's system libraries installed. `e2e/host.ts` derives the default Compose project from the normalized, truncated checkout folder name. Set distinct `E2E_PROJECT` values for concurrent runs if names collide.
 
@@ -63,9 +67,11 @@ docker build -f apps/web/Dockerfile -t omnarr-web .
 - **`omnarr-worker`** also runs the one-shot `setup` service: `setup` (secrets, the setup password, the `/data` tree and `./definitions`, `setup-clients`, owners) and `show-setup-password` (`apps/worker/src/setup/setup.ts`).
 - **`omnarr-web`** serves the built app from Nuxt's Node server. It reads the URLs from its environment when it starts, never at build.
 
-**Releases.** `.github/workflows/release.yml`, run by hand on `main` with a version (`0.1.0-p1` for a pre-release), promotes the commit tagged `nightly` after verifying that a green nightly run completed and published it (and for a regular release, that `origin/release` is an ancestor of that commit). It runs no test suite: `stackUpgrade` and the other heavy suites already ran in the nightly. It rebuilds the three images for amd64 and arm64 and the signed Android TV APK (`omnarr-tv-<version>.apk`) at that `nightly` commit, pushes the images by digest, tags them, writes their digests into `compose.yml` with `node scripts/pin-images.ts`, rewrites `compose.vpn.merged.yml`, commits "Release <version>" on top of the `nightly` commit (and if `main` has moved ahead of `nightly`, also commits "Pin release <version>" on `main`), pushes atomically to `main`, to the `release` branch (not for a pre-release) and as the tag `v<version>`, and creates the GitHub release with `compose.yml`, `compose.vpn.yml`, `compose.vpn.merged.yml`, `.env.example` (uploaded as `env.example` because GitHub renames an asset whose name starts with a dot) and `omnarr-tv-<version>.apk` (on both regular releases and pre-releases). It runs only on `main` and pushes with a deploy key, which `main`'s ruleset lets past its required checks; that push starts CI on `main`. If `main` moved while it ran, the push is refused and nothing moves: start a new run (a re-run of the old one builds on the same commit and is refused again). `release` always holds the newest release, for an install that follows a branch (Coolify, in `docs/install.md`), so `main`'s compose files may need images that aren't released yet.
+**Releases.** Start with the [one-time setup](#release-setup) before dispatching a release. `.github/workflows/release.yml`, run by hand on `main` with a version (`0.1.0-p1` for a pre-release), promotes the commit tagged `nightly` after verifying that a green nightly run completed and published it (and for a regular release, that `origin/release` is an ancestor of that commit). It runs no test suite: `stackUpgrade` and the other heavy suites already ran in the nightly. It rebuilds the three images for amd64 and arm64 and the signed Android TV APK (`omnarr-tv-<version>.apk`) at that `nightly` commit, pushes the images by digest, tags them, writes their digests into `compose.yml` with `node scripts/pin-images.ts`, rewrites `compose.vpn.merged.yml`, commits "Release <version>" on top of the `nightly` commit (and if `main` has moved ahead of `nightly`, also commits "Pin release <version>" on `main`), pushes atomically to `main`, to the `release` branch (not for a pre-release) and as the tag `v<version>`, and creates the GitHub release with `compose.yml`, `compose.vpn.yml`, `compose.vpn.merged.yml`, `.env.example` (uploaded as `env.example` because GitHub renames an asset whose name starts with a dot) and `omnarr-tv-<version>.apk` (on both regular releases and pre-releases). It runs only on `main` and pushes with a deploy key, which `main`'s ruleset lets past its required checks; that push starts CI on `main`. `release` always holds the newest release, for an install that follows a branch (Coolify, in `docs/install.md`), so `main`'s compose files may need images that aren't released yet.
 
-**Rolling prereleases.** Canary and nightly call `prerelease-version.yml` and `publish-prerelease.yml` from `dev-marzahn/conventions`. Every pin of that repository moves together: these two, CI's `gradle-check.yml` and `drift.yml`, the plugins and catalog in `apps/android/settings.gradle.kts`, and the wrapper's Gradle in `apps/android/gradle/wrapper/gradle-wrapper.properties`, which `./gradlew wrapper` rewrites. `renovate.json` extends its Renovate preset. The APK and image labels carry `<last stable>+<commits since>.<short sha>`. The APK keeps the next patch's `-p1` version code and a fixed download name (`omnarr-tv-canary.apk` or `omnarr-tv-nightly.apk`). Canary and nightly sign the APK in the `canary` environment without waiting for approval. The shared publishing workflow receives the assets, not the signing keys. Each channel moves its tag and replaces its prerelease, titled with the channel and the version without its short sha (`Canary 100.0.2+5`, `Nightly 100.0.2+5`), with changes since its previous build, all changes since the last stable tag, and the image tags and digests. Nightly waits for all heavy suites, including an upgrade from the latest stable release.
+If `main` advances after the workflow's final `git fetch origin main`, Git rejects the atomic push. None of the Git branches or tags change in that push, but the workflow has already updated the image tags on GHCR. Start a new release run.
+
+**Rolling prereleases.** Canary and nightly call `prerelease-version.yml` and `publish-prerelease.yml` from `dev-marzahn/conventions`. Every pin of that repository moves together: these two, the `.github/android-signing` action in canary, nightly and release, CI's `gradle-check.yml` and `drift.yml`, the plugins and catalog in `apps/android/settings.gradle.kts`, and the wrapper's Gradle in `apps/android/gradle/wrapper/gradle-wrapper.properties`, which `./gradlew wrapper` rewrites. `renovate.json` extends its Renovate preset. The APK and image labels carry `<last stable>+<commits since>.<short sha>`. The APK keeps the next patch's `-p1` version code and a fixed download name (`omnarr-tv-canary.apk` or `omnarr-tv-nightly.apk`). Canary and nightly sign the APK in the `canary` environment without waiting for approval. The shared publishing workflow receives the assets, not the signing keys. Each channel moves its tag and replaces its prerelease, titled with the channel and the version without its short sha (`Canary 100.0.2+5`, `Nightly 100.0.2+5`), with changes since its previous build, all changes since the last stable tag, and the image tags and digests. Nightly waits for all heavy suites, including an upgrade from the latest stable release.
 
 Only after publication does `tag-images` move the three image tags. GHCR cannot update them atomically. If a push fails, the job tries to restore the previous tags where they existed. The published compose files still pull by digest. Check the channel still points to that run's commit before retrying the failed job.
 
@@ -75,24 +81,53 @@ Only after publication does `tag-images` move the three image tags. GHCR cannot 
 bunx git-cliff@2.14.2 v100.0.2..main
 ```
 
-The release's push and APK signing, set up once by a repository admin:
+### Release setup
 
-1. `ssh-keygen -t ed25519 -N "" -C omnarr-release -f release_key`.
-2. Settings › Deploy keys › Add deploy key: `release_key.pub`, with write access.
-3. Under Settings › Environments › New environment, create `release` and `canary`. For each, allow only the branch `main` under Deployment branches and tags. Add a required reviewer to `release`, which only `release.yml` uses. Leave `canary` without required reviewers. Store the deploy key in `release` alone (`gh secret set RELEASE_DEPLOY_KEY --env release < release_key`), then delete both key files.
-4. Generate one APK signing keystore (`keytool -genkeypair -v -keystore omnarr-tv.jks -storetype PKCS12 -alias omnarr -keyalg RSA -keysize 2048 -validity 10000`). Set both environment secrets in `release`, then repeat these commands with `--env canary` using the same keystore and password:
+As a repository admin, do this once. Work in a private directory outside the checkout and set `GH_REPO` to your `OWNER/REPO` so `gh` targets the right repository.
 
-   ```sh
-   base64 < omnarr-tv.jks | tr -d '\n' | gh secret set ANDROID_KEYSTORE_BASE64 --env release
-   gh secret set ANDROID_KEYSTORE_PASSWORD --env release
+For the shared action, see [Signing in the conventions workflows](https://github.com/dev-marzahn/conventions/blob/101.0.0/docs/workflows.md#signing). Use the branch rules below for omnarr: you dispatch releases from `main`, not a tag.
+
+1. Under Settings › Environments › New environment, create `canary` and `release`. For each, choose **Selected branches and tags** under Deployment branches and tags and add just one rule: branch `main`.
+   - `canary`: leave required reviewers off. The `build-android` jobs in `canary.yml` and `nightly.yml` use this environment.
+   - `release`: add a required reviewer. The `preflight`, `build-android` and `release` jobs in `release.yml` use this environment.
+2. Generate a deploy key with `ssh-keygen -t ed25519 -N "" -C omnarr-release -f release_key`. Under Settings › Deploy keys › Add deploy key, paste the contents of `release_key.pub` and grant write access.
+3. Store the private deploy key in `release` alone with `gh secret set RELEASE_DEPLOY_KEY --env release < release_key`, then delete both key files.
+4. Use the same APK signing key in both environments so users can install updates. For an existing app, use its original keystore. For a first build, generate one with `keytool -genkeypair -v -keystore omnarr-tv.jks -storetype PKCS12 -alias omnarr -keyalg RSA -keysize 2048 -validity 10000`.
+
+   Run this block in Bash, substituting your keystore's filename for `omnarr-tv.jks`. It checks and encodes the file before uploading it to either environment.
+
+   ```bash
+   (
+     set -o pipefail
+     keystore=omnarr-tv.jks
+     [[ -f "$keystore" && -r "$keystore" && -s "$keystore" ]] || exit 1
+     encoded=$(base64 < "$keystore" | tr -d '\n') || exit 1
+     [[ -n "$encoded" ]] || exit 1
+     printf '%s' "$encoded" | gh secret set ANDROID_KEYSTORE_BASE64 --env canary || exit 1
+     printf '%s' "$encoded" | gh secret set ANDROID_KEYSTORE_BASE64 --env release
+   )
    ```
 
-   Back up `omnarr-tv.jks` offline before you delete the local copy.
+   After both uploads succeed, run these commands one at a time. At the prompts enter the keystore password, key alias and key password. For the PKCS12 file above, use `omnarr` as the alias and the keystore password for both passwords.
+
+   ```sh
+   gh secret set ANDROID_KEYSTORE_PASSWORD --env canary
+   gh secret set ANDROID_KEY_ALIAS --env canary
+   gh secret set ANDROID_KEY_PASSWORD --env canary
+
+   gh secret set ANDROID_KEYSTORE_PASSWORD --env release
+   gh secret set ANDROID_KEY_ALIAS --env release
+   gh secret set ANDROID_KEY_PASSWORD --env release
+   ```
+
+   Back up the keystore and credentials offline before you delete the local copy.
 
 5. Settings › Rules › the ruleset on `main` › Bypass list: add Deploy keys, Always allow.
 6. Settings › Rules › New branch ruleset on `release`: Restrict updates, Restrict deletions and Block force pushes, with Deploy keys on its bypass list, so only the release moves it.
 
-On a fork, publish a GitHub release for a stable `vX.Y.Z` tag before the first nightly. Nightly needs a starting version for `stackUpgrade`. A tag alone, a draft or a prerelease doesn't count.
+Before the first nightly on a fork, publish a stable GitHub release on the fork with a `vX.Y.Z` tag that matches a release in `dev-marzahn/omnarr`. A tag alone, a draft or a prerelease doesn't count. `stackUpgrade` downloads `compose.yml` and `compose.vpn.yml` from the upstream release at that tag. Give the nightly runner pull access to the registry images those files reference.
+
+### Maintaining release files
 
 **`compose.vpn.merged.yml`** is `compose.yml` with `compose.vpn.yml` merged over it, the VPN layout in one file for front ends that ignore `COMPOSE_FILE`. It is generated: change the two source files, then run `node scripts/merge-vpn-compose.ts`. A test fails while it is out of date or differs from what `docker compose -f compose.yml -f compose.vpn.yml config` resolves to.
 
@@ -171,7 +206,7 @@ The platform's own code is GPL-3.0. Each project image carries `/licenses`: the 
 | `boolbase` (`css-select`'s)                                                                                                                                                                                             | ISC                                                                                                                  |
 | `cheerio` (the definition engine's HTML and XML selectors), and its `parse5`, `parse5-htmlparser2-tree-adapter`, `parse5-parser-stream`, `undici`, `whatwg-mimetype`, `encoding-sniffer`, `iconv-lite`, `safer-buffer`  | MIT                                                                                                                  |
 | `cheerio-select` (`cheerio`'s), and `domhandler` 5, `domutils`, `css-select` 5 (its versions)                                                                                                                           | BSD-2-Clause                                                                                                         |
-| `fflate` (the definitions package)                                                                                                                                                                                      | MIT                                                                                                                  |
+| `fflate` (the worker unpacks site definitions)                                                                                                                                                                          | MIT                                                                                                                  |
 | `re2js` (the scorer: scene-mapping release filters, matched in linear time)                                                                                                                                             | MIT                                                                                                                  |
 | `yaml` in the worker (definition files)                                                                                                                                                                                 | ISC                                                                                                                  |
 | **Ported from Prowlarr** (`apps/worker/src/sites/`: template, filters, dates, sizes, selectors, JSON paths, request, parse, download; each file names its Prowlarr source at commit `46c468c` and says it was modified) | GPL-3.0                                                                                                              |

@@ -1,0 +1,4 @@
+8281b72f4125d6d86a625b89a8c72f230c5fd24c49a1be59fd2b371a72fd21d7 20 src/main/java/dev/marzahn/omnarr/tv/RemoteKeyMapper.kt, src/main/java/dev/marzahn/omnarr/tv/RemoteKeyMapper.kt
+bc47ab096603caa5933de5316294b7ce575e42b2745a99478ee134635f707701 18 src/main/java/dev/marzahn/omnarr/tv/MainActivity.kt, src/main/java/dev/marzahn/omnarr/tv/MainActivity.kt
+e43a358114d8c82e93518a5a535f8fbf36ac0508189f4868f768b382c2fdad26 20 src/main/java/dev/marzahn/omnarr/tv/MainActivity.kt, src/main/java/dev/marzahn/omnarr/tv/MainActivity.kt
+e468b11354721603778ab2cb453d2409f1c6eb00e805ca91745accd1fe43288a 18 src/main/java/dev/marzahn/omnarr/tv/AddressScreen.kt, src/main/java/dev/marzahn/omnarr/tv/ErrorScreen.kt

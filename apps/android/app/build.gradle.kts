@@ -17,16 +17,6 @@ fun versionCodeFromSemver(version: String): Int {
 }
 
 val appVersionName = (project.findProperty("omnarrVersion") as String?)?.takeIf { it.isNotBlank() } ?: "0.0.0"
-val releaseKeystorePath = System.getenv("ANDROID_KEYSTORE_PATH")
-val releaseKeystorePassword = System.getenv("ANDROID_KEYSTORE_PASSWORD")
-val hasReleaseSigning = !releaseKeystorePath.isNullOrBlank() && !releaseKeystorePassword.isNullOrBlank()
-
-gradle.taskGraph.whenReady {
-    val buildingReleaseApk = allTasks.any { it.path == ":app:assembleRelease" || it.path == ":app:packageRelease" }
-    if (buildingReleaseApk && !hasReleaseSigning) {
-        throw GradleException("ANDROID_KEYSTORE_PATH and ANDROID_KEYSTORE_PASSWORD must be set to build a release APK.")
-    }
-}
 
 android {
     namespace = "dev.marzahn.omnarr.tv"
@@ -39,23 +29,9 @@ android {
         versionName = appVersionName
     }
 
-    signingConfigs {
-        if (hasReleaseSigning) {
-            create("release") {
-                storeFile = file(releaseKeystorePath!!)
-                storePassword = releaseKeystorePassword
-                keyAlias = "omnarr"
-                keyPassword = releaseKeystorePassword
-            }
-        }
-    }
-
     buildTypes {
         release {
             proguardFiles("proguard-rules.pro")
-            if (hasReleaseSigning) {
-                signingConfig = signingConfigs.getByName("release")
-            }
         }
     }
 
