@@ -18,13 +18,12 @@ through worker functions, and those functions write the state.
 
 ```text
                         Browser (Nuxt + Nuxt UI)
-                                 │  WebSocket: queries and mutations (admin session)
+                                 │  WebSocket: public queries, mutations and actions
                                  ▼
 ┌───────────────────────── Convex backend ─────────────────────────┐
-│ public queries/mutations: caller check, DTO out                  │
+│ public functions: access wrappers, DTOs                         │
 │ internal mutations: state machines, job queue, events, Issues    │
-│ actions: indexers (Newznab, Torznab, Nyaa), TMDB, TheXEM,        │
-│          Anime-Lists, GitHub releases                            │
+│ actions: indexers, metadata, numbering, GitHub releases          │
 │ crons: RSS, supervision, backfill, upgrades, metadata, retention │
 └──────────────────────────────▲───────────────────────────────────┘
                                │  WebSocket: job queue subscription, claim,
@@ -55,21 +54,20 @@ namespace, so torrent traffic stops when the tunnel drops.
 
 ### Convex backend (`packages/backend/convex`)
 
-The backend holds the library and every pipeline state machine. Public
-functions live in `api/` and are the only entry points the web app uses;
-each one checks its caller (an admin session, or the worker token for the
-worker's functions) and returns a DTO declared in `packages/contracts`. The
-wrappers that enforce this are in `lib/functions.ts`.
+The backend holds the library and the pipeline state machines. Public
+functions live in `api/` and in feature modules such as `devices/code.ts`,
+where the TV sign-in page calls `requestCode` and `pollCode`.
+`lib/functions.ts` defines wrappers for admin and Viewer sessions, devices
+and workers, plus separate wrappers for setup and the TV code flow.
 
-Convex actions make only these outside calls: indexer searches, RSS and
-connection tests (`indexers/`), TMDB requests (`metadata/`), numbering data
-from TheXEM and Anime-Lists (`mapping/`), and the update check against
-GitHub releases (`updates.ts`). They never reach the worker, a download
-client or `/data`.
+Convex actions handle indexer searches, RSS and connection tests
+(`indexers/`), [metadata and numbering](#existing-media-and-metadata),
+and the GitHub release check (`updates.ts`). They hand work that needs
+access to a download client or `/data` to the worker through the job queue.
 
 Scheduled work is in `crons.ts`: RSS every 5 minutes, job supervision
 every 30 seconds, a sweep every 5 minutes that ends searches whose action
-stopped, a daily backfill search, a weekly upgrade search, the
+stopped, backfill and upgrade searches, the
 hourly metadata tick, the daily site-definition sync, the update check, and
 retention for candidates, artifacts and finished runs.
 
@@ -78,7 +76,6 @@ the shipped release profiles ships as reference seeds in `referenceSeeds/`.
 
 ### Worker (`apps/worker`)
 
-The only component that touches `/data`, the download clients and ffmpeg.
 One worker runs per installation. It:
 
 - connects with a handshake that checks its protocol version against the
@@ -87,12 +84,12 @@ One worker runs per installation. It:
 - subscribes to a reactive job queue and claims jobs per class, with a
   lease that its heartbeat renews every 20 seconds (`runtime/lease.ts`,
   `runtime/heartbeat.ts`);
-- runs each job class's handler in `jobs/`: `download.submit`, `import`,
-  `prepare`, `rung`, `maintenance`, and `indexer` (a request for a
-  site-definition indexer);
-- polls NZBGet and qBittorrent every 30 seconds and reports only changes
-  (`runtime/reconcile.ts`); the same reconciler is the only code that
-  writes the clients' configuration;
+- runs the handlers registered in `main.ts`: `watchImport` in
+  `watchImport/handler.ts` and the other [job classes](packages/contracts/src/kinds.ts)
+  in `jobs/`;
+- reconciles NZBGet and qBittorrent state and configuration every 30 seconds
+  and polls for progress alone every 5 seconds while downloads are active
+  (`worker.ts`, `runtime/reconcile.ts`);
 - watches the VPN through gluetun's control API (`runtime/vpnMonitor.ts`).
 
 Everything the worker writes lives on one `/data` volume, which must be a
@@ -141,8 +138,7 @@ the model:
 - **Work**: one series or movie (`works`). Anime is a numbering scheme on a
   series, not a separate kind. A Work's folder is set once, by its first
   import or by the scan, and never recomputed, so a title change at TMDB
-  never splits a series folder. Library folders keep Jellyfin-safe names so
-  the media stays portable.
+  never splits a series folder.
 - **Unit**: one episode, special or movie (`units`). Its document ID is its
   identity; TMDB, TVDB, IMDb and AniDB IDs are lookups in `externalIds`,
   never keys. `unitMappings` maps a Unit to the other numberings releases
@@ -162,7 +158,8 @@ the model:
   Each has its own small state machine.
 - **File**: one file on disk (`files`), linked to the Units it holds
   through `fileUnits` (multi-episode files and packs). `fileVersions` says
-  what a file is to a Unit: `primary` (the one the Player plays), `staged`
+  what a file is to a Unit: `primary` (the one the Player plays),
+  `alternate` (an earlier copy the library keeps on disk), `staged`
   (waiting for a preparation or to move into the library), `original` (a
   source kept under `/data/originals` when the profile keeps originals), or
   `rung` (a lower-resolution copy of a primary for the Player, under
@@ -186,9 +183,9 @@ the same transaction.
 
 ### Searching
 
-A search has five triggers: subscribing to a Work, RSS, the daily backfill,
-"Search now", and a next-best search after a bad release. The code is in
-`packages/backend/convex/pipeline/`.
+[`SearchTrigger`](packages/backend/convex/pipeline/search.ts) distinguishes
+subscription, RSS, backfill, manual, next-best, interactive and upgrade
+searches. The search pipeline lives in `packages/backend/convex/pipeline/`.
 
 1. **Search** (`search.ts`, `searchAction.ts`). The wanted Units are
    grouped (a whole season when every Unit of it is wanted, else one group
@@ -267,10 +264,11 @@ every Rung recorded before a file check that finds its ladder folder
 missing, empty or gone. None of that raises an Issue. A failed Rung raises
 the preparation Issue while the primary keeps playing.
 
-**Upgrades** (`pipeline/upgrades.ts`). RSS and a weekly search look for a
-better release of a Unit that already plays; a candidate that isn't an
-upgrade for every Unit it covers is rejected. An upgrade is an ordinary
-Grab whose new file replaces the Primary once it is in place and probed.
+**[Quality upgrades](README.md#major-features)** (`pipeline/upgrades.ts`).
+A Grab counts as an upgrade if any Unit it covers already plays. The
+candidate must improve each such Unit and cover all Units that share its
+current file. A held upgrade stays `staged` while the old Primary plays.
+On promotion, `retireOldVersions` marks retained versions as `alternate`.
 
 **Cancel and delete.** `cancelGrab` (`pipeline/grabs.ts`) is the one way to stop a run,
 whether the user cancelled, unmonitored the Units or deleted the Work
@@ -288,11 +286,14 @@ a minute.
 
 Every failure has a code in `packages/contracts/src/failures.ts` with its
 class, its retry policy and the fix actions the user is offered. Transient
-failures back off and retry up to the class's attempt limit. A bad release
-(missing articles, a failed repair, a stalled torrent, the wrong content)
-ends the run: the release is blocklisted and a next-best search starts a
-new Grab, up to three bad releases before an Issue asks the user. A run
-never loops internally; each retry is a new Grab with its own run.
+failures back off and retry up to the class's attempt limit.
+
+A bad release ends the run. `pipeline/grabs.ts` blocklists the release.
+For an upgrade or a release you picked by hand, it stops there: no
+next-best search and no Issue. For initial Grabs that omnarr picked, it
+counts failures per Unit since the last import. On the third failure it
+raises an Issue. Before that limit, it searches for the next-best release
+and starts a new Grab or raises an Issue if no acceptable release remains.
 
 The limits (attempts, concurrency per job class, timeouts, the bad-release
 count) are `DEFAULT_LIMITS` in the same file.
@@ -304,8 +305,6 @@ TMDB on the hourly tick, through a small pool so requests stay within
 TMDB's limits, and reconciles its Units. Numbering data from TheXEM,
 Anime-Lists and Sonarr's scene mappings (`mapping/`) is projected into `unitMappings`, so a
 release numbered differently from TMDB still matches the right episode.
-Each installation fetches these sources itself; none of their data is in
-the repository.
 
 **The scan** (`packages/backend/convex/scan/`, `apps/worker/src/scan/`)
 walks the library folders for files omnarr doesn't know, matches them to

@@ -24,8 +24,8 @@ Status: 100.0.0, the first release. Everything below works today.
 - **Indexers built in.** Newznab and Torznab indexers, Nyaa, and public sites from Prowlarr's indexer definitions, with health and rate limits on one page. No Prowlarr or Jackett needed.
 - **Download clients you never open.** omnarr runs and configures NZBGet for Usenet and qBittorrent for torrents, seeds to your goal, and can route torrents through a VPN (gluetun) that stops traffic when the tunnel drops.
 - **Explains every pick.** Release profiles decide what to grab. Every candidate keeps its score and the reasons it was picked or rejected, and you can search yourself and pick by hand.
-- **Recovers by itself.** A broken release (missing articles, a stalled torrent, the wrong episode) is blocklisted and the next-best one is grabbed, up to three times before it raises an Issue. A release you picked by hand is blocklisted but not replaced.
-- **Quality upgrades.** RSS and a weekly search replace a file when a better release turns up.
+- **Automatic recovery.** See [when omnarr tries the next-best release](ARCHITECTURE.md#jobs-and-failures) after a stalled torrent, missing articles or a wrong episode.
+- **Quality upgrades.** omnarr checks RSS and runs a weekly search for better releases. The upgrade plays by default. The old primary file and its original each stay on disk if you scanned that file or anyone has played it. omnarr can delete an unplayed download or an unplayed prepared copy, even one made from a scanned original.
 - **Files that direct-play.** Tick your platforms (desktop browser, Android phone, Android TV, Fire TV) and omnarr prepares files with ffmpeg so the Player can direct-play them, with optional lower-resolution rungs for slow connections. If preparation fails, the original stays playable.
 - **Built-in Player.** Watch in a browser or on Fire TV and Android TV with per-Viewer accounts, resume positions and watched marks. Library folders keep Jellyfin-safe names so your media stays portable.
 - **Brings your existing media.** A scan finds the files already in your library folders, matches them to titles and lets you review what it couldn't match.
