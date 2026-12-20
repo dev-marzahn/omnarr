@@ -24,6 +24,7 @@ import type { ClientRuntimeStore } from '../runtime/clientRuntime.ts';
 import { type JobHandler, JobFailure } from '../runtime/lease.ts';
 import { definitionFor, download as engineDownload } from '../sites/engine.ts';
 import type { SiteFetch } from '../sites/http.ts';
+import type { SitePacing } from '../sites/pacing.ts';
 
 export type DownloadSubmitDeps = {
   clients: Partial<Record<ClientKind, DownloadClient>>;
@@ -34,7 +35,7 @@ export type DownloadSubmitDeps = {
   /** The worker's outside GET; injected so tests never leave the process. */
   fetch: ReleaseFetch;
   /** A definition indexer's `siteUrl` goes through the engine: the site functions and the engine's GET. */
-  sites?: { backend: SitesBackend; fetch: SiteFetch };
+  sites?: { backend: SitesBackend; fetch: SiteFetch; pacing: SitePacing };
 };
 
 const CLIENT_NAME = { nzbget: 'NZBGet', qbittorrent: 'qBittorrent' } as const;
@@ -119,16 +120,11 @@ async function siteRelease(
   const config = await deps.sites.backend.siteConfig({ ...lease, indexerId: source.indexerId });
   if (!config) throw new JobFailure('releaseFileInvalid', `${indexerName} or its definition is no longer stored.`);
   const definition = definitionFor(config.sha256, config.yaml);
-  const backend = deps.sites.backend;
+  const { backend, fetch, pacing } = deps.sites;
   const result = await engineDownload({ indexerId: config.indexerId, baseUrl: config.baseUrl, settings: config.settings }, definition, source.url, {
-    fetch: deps.sites.fetch,
+    fetch,
     signal,
-    pace: async (indexerId) => {
-      const slot = await backend.reservePacing({ ...lease, indexerId: indexerId as never });
-      if ('skip' in slot) return 'skip';
-      if (slot.waitMs > 0) await new Promise((resolve) => setTimeout(resolve, slot.waitMs));
-      return 'go';
-    },
+    pace: pacing.forJob(() => backend.reservePacing({ ...lease, indexerId: config.indexerId }), signal),
   });
   if (!result.ok) {
     if ('skipped' in result) throw new JobFailure('releaseFetchFailed', `Too many requests are queued for ${indexerName}; the grab tries again.`);

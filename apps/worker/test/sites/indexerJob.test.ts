@@ -8,6 +8,7 @@ import { describe, expect, test } from 'vite-plus/test';
 import type { SitesBackend } from '../../src/convex.ts';
 import { indexerHandler } from '../../src/jobs/indexer.ts';
 import { JobFailure } from '../../src/runtime/lease.ts';
+import { SitePacing } from '../../src/sites/pacing.ts';
 import { LANTERN_PAGE, LANTERN_YML } from './fixtures.ts';
 
 const CONFIG: SiteConfig = {
@@ -46,7 +47,7 @@ const fetchPage = async (url: string) => {
 describe('indexerHandler', () => {
   test('a search runs the engine with the stored settings, paced through reservePacing, and completes with the page', async () => {
     const { backend, paced } = fakeBackend();
-    const handler = indexerHandler({ backend, fetch: fetchPage, log: () => {} });
+    const handler = indexerHandler({ backend, fetch: fetchPage, pacing: new SitePacing(0), log: () => {} });
     const request = { fn: 'search' as const, q: 'Star Lantern', categories: [], limit: 100, offset: 0 };
     const result = await handler(job({ class: 'indexer', action: 'search', indexerId: CONFIG.indexerId, request }), context);
     expect(result.class).toBe('indexer');
@@ -60,7 +61,7 @@ describe('indexerHandler', () => {
 
   test('a refused slot completes with the paced skip', async () => {
     const { backend } = fakeBackend(CONFIG, { skip: true });
-    const result = await indexerHandler({ backend, fetch: fetchPage, log: () => {} })(
+    const result = await indexerHandler({ backend, fetch: fetchPage, pacing: new SitePacing(0), log: () => {} })(
       job({ class: 'indexer', action: 'rss', indexerId: CONFIG.indexerId }),
       context,
     );
@@ -69,7 +70,12 @@ describe('indexerHandler', () => {
 
   test("a site failure is the job's result, not a failed job", async () => {
     const { backend } = fakeBackend();
-    const handler = indexerHandler({ backend, fetch: async () => new Response('<title>DDOS-GUARD</title>', { status: 503 }), log: () => {} });
+    const handler = indexerHandler({
+      backend,
+      fetch: async () => new Response('<title>DDOS-GUARD</title>', { status: 503 }),
+      pacing: new SitePacing(0),
+      log: () => {},
+    });
     expect(await handler(job({ class: 'indexer', action: 'rss', indexerId: CONFIG.indexerId }), context)).toMatchObject({
       class: 'indexer',
       outcome: { ok: false, failure: { kind: 'challenged', challenge: 'ddosGuard', host: 'lantern.test' } },
@@ -78,7 +84,7 @@ describe('indexerHandler', () => {
 
   test("a test of the form's values reads the definition file and takes no slot (no indexer yet)", async () => {
     const { backend, paced } = fakeBackend();
-    const handler = indexerHandler({ backend, fetch: fetchPage, log: () => {} });
+    const handler = indexerHandler({ backend, fetch: fetchPage, pacing: new SitePacing(0), log: () => {} });
     const result = await handler(
       job({ class: 'indexer', action: 'testDraft', draft: { definitionId: 'lanternsite', baseUrl: 'https://lantern.test/', settings: {} } }),
       context,
@@ -89,7 +95,7 @@ describe('indexerHandler', () => {
 
   test('a stored test runs through the stored config', async () => {
     const { backend } = fakeBackend();
-    const result = await indexerHandler({ backend, fetch: fetchPage, log: () => {} })(
+    const result = await indexerHandler({ backend, fetch: fetchPage, pacing: new SitePacing(0), log: () => {} })(
       job({ class: 'indexer', action: 'test', indexerId: CONFIG.indexerId }),
       context,
     );
@@ -99,7 +105,10 @@ describe('indexerHandler', () => {
   test('a removed indexer fails the job', async () => {
     const { backend } = fakeBackend(null);
     await expect(
-      indexerHandler({ backend, fetch: fetchPage, log: () => {} })(job({ class: 'indexer', action: 'rss', indexerId: CONFIG.indexerId }), context),
+      indexerHandler({ backend, fetch: fetchPage, pacing: new SitePacing(0), log: () => {} })(
+        job({ class: 'indexer', action: 'rss', indexerId: CONFIG.indexerId }),
+        context,
+      ),
     ).rejects.toBeInstanceOf(JobFailure);
   });
 
@@ -111,9 +120,13 @@ describe('indexerHandler', () => {
       settings: { sort: 'seeders' },
     });
     const lines: string[] = [];
-    const handler = indexerHandler({ backend, fetch: fetchPage, log: (line) => lines.push(line) });
-    await handler(job({ class: 'indexer', action: 'rss', indexerId: 'ix-legacy' as SiteConfig['indexerId'] }), context);
-    await handler(job({ class: 'indexer', action: 'rss', indexerId: 'ix-legacy' as SiteConfig['indexerId'] }), context);
+    const rssJob = () =>
+      indexerHandler({ backend, fetch: fetchPage, pacing: new SitePacing(0), log: (line) => lines.push(line) })(
+        job({ class: 'indexer', action: 'rss', indexerId: 'ix-legacy' as SiteConfig['indexerId'] }),
+        context,
+      );
+    await rssJob();
+    await rssJob();
     expect(lines.filter((line) => line.includes('legacy'))).toEqual([
       'indexer Lantern: its link https://old.lantern.test/ is a legacy link; using https://lantern.test/',
     ]);

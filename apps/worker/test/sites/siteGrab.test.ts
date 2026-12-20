@@ -2,12 +2,14 @@
 // a `siteUrl` source runs the definition's download block through the engine,
 // paced, and submits the .torrent or magnet it found as any other grab does.
 import type { DownloadSubmitPayload, LeasedJob, SiteConfig, StorageSpace } from '@omnarr/contracts';
-import { beforeEach, describe, expect, test } from 'vite-plus/test';
+import { afterEach, beforeEach, describe, expect, test, vi } from 'vite-plus/test';
 
 import type { SitesBackend } from '../../src/convex.ts';
 import { downloadSubmitHandler } from '../../src/jobs/downloadSubmit.ts';
+import { indexerHandler } from '../../src/jobs/indexer.ts';
 import { ClientRuntimeStore } from '../../src/runtime/clientRuntime.ts';
 import { JobFailure } from '../../src/runtime/lease.ts';
+import { SitePacing } from '../../src/sites/pacing.ts';
 import { FakeDownloadClient } from '../fakeDownloadClient.ts';
 import { LANTERN_YML } from './fixtures.ts';
 
@@ -37,14 +39,17 @@ const plenty = { freeBytes: 1e12, device: '1' };
 const storage = async (): Promise<StorageSpace> => ({ downloads: plenty, staging: plenty, originals: plenty, ladder: plenty, series: plenty, movies: plenty });
 const ctx = { signal: new AbortController().signal, progress: () => {} };
 
-const job = (url: string): LeasedJob => ({
-  jobId: 'job1' as never,
+const SUBMIT_JOB_ID = 'submit-job-1' as LeasedJob['jobId'];
+const SEARCH_JOB_ID = 'search-job-1' as LeasedJob['jobId'];
+
+const job = (url: string, jobId: LeasedJob['jobId'] = SUBMIT_JOB_ID, leaseEpoch = 2): LeasedJob => ({
+  jobId,
   class: 'download.submit',
-  leaseEpoch: 2,
+  leaseEpoch,
   payload: {
     class: 'download.submit',
-    grabId: 'grab1' as never,
-    downloadId: 'dl1' as never,
+    grabId: 'grab1' as DownloadSubmitPayload['grabId'],
+    downloadId: 'dl1' as DownloadSubmitPayload['downloadId'],
     source: { kind: 'siteUrl', url, indexerId: CONFIG.indexerId },
     correlationTag: 'grab1',
     category: 'platform-series',
@@ -56,20 +61,35 @@ let qbittorrent: FakeDownloadClient;
 let runtime: ClientRuntimeStore;
 let paced: number;
 let fetched: string[];
+let arrivals: number[];
 let pages: Record<string, () => Response>;
+
+const validLeases = [
+  { jobId: SUBMIT_JOB_ID, leaseEpoch: 2 },
+  { jobId: SEARCH_JOB_ID, leaseEpoch: 1 },
+];
 
 const sites = (slot: { waitMs: number } | { skip: true } = { waitMs: 0 }): SitesBackend => ({
   reservePacing: async () => {
     paced++;
     return slot;
   },
-  siteConfig: async ({ jobId, leaseEpoch, indexerId }) => (jobId === 'job1' && leaseEpoch === 2 && indexerId === CONFIG.indexerId ? CONFIG : null),
+  siteConfig: async ({ jobId, leaseEpoch, indexerId }) =>
+    validLeases.some((lease) => lease.jobId === jobId && lease.leaseEpoch === leaseEpoch) && indexerId === CONFIG.indexerId ? CONFIG : null,
   definitionFile: async () => null,
   upsertDefinitions: async () => undefined,
   finishDefinitionSync: async () => ({ supported: 0, unsupported: 0, pending: 0 }),
 });
 
-const handler = (backend = sites()) =>
+const siteFetch = async (url: string) => {
+  fetched.push(url);
+  arrivals.push(performance.now());
+  const page = pages[url];
+  if (!page) return new Response('not found', { status: 404 });
+  return page();
+};
+
+const handler = (backend = sites(), pacing = new SitePacing(0)) =>
   downloadSubmitHandler({
     clients: { qbittorrent },
     runtime,
@@ -77,16 +97,29 @@ const handler = (backend = sites()) =>
     fetch: async () => {
       throw new Error('the release fetch is not used for a siteUrl');
     },
-    sites: {
-      backend,
-      fetch: async (url) => {
-        fetched.push(url);
-        const page = pages[url];
-        if (!page) return new Response('not found', { status: 404 });
-        return page();
-      },
-    },
+    sites: { backend, fetch: siteFetch, pacing },
   });
+
+const settled = async <T>(running: Promise<T>) => {
+  await vi.runAllTimersAsync();
+  return await running;
+};
+
+const LANTERN_INTERVAL_MS = 3000;
+
+function slotsAsTheBackendHandsThemOut(): SitesBackend {
+  let nextAt = 0;
+  return {
+    ...sites(),
+    reservePacing: async () => {
+      paced++;
+      const now = performance.now();
+      const slot = Math.max(now, nextAt);
+      nextAt = slot + LANTERN_INTERVAL_MS;
+      return { waitMs: slot - now };
+    },
+  };
+}
 
 beforeEach(() => {
   qbittorrent = new FakeDownloadClient('qbittorrent');
@@ -94,20 +127,57 @@ beforeEach(() => {
   runtime.markConfigured('qbittorrent');
   paced = 0;
   fetched = [];
+  arrivals = [];
   pages = {
     'https://lantern.test/torrent/7': () => new Response('<a class="get" href="/files/7.torrent">get</a>'),
     'https://lantern.test/files/7.torrent': () => new Response(TORRENT),
   };
 });
 
+afterEach(() => {
+  vi.useRealTimers();
+});
+
 describe('download.submit with a siteUrl', () => {
   test("the details page's link is fetched through the engine, paced, and its torrent submitted", async () => {
-    expect(await handler()(job('https://lantern.test/torrent/7'), ctx)).toEqual({ class: 'download.submit', clientRef: HASH });
+    vi.useFakeTimers();
+    expect(await settled(handler()(job('https://lantern.test/torrent/7'), ctx))).toEqual({ class: 'download.submit', clientRef: HASH });
     expect(fetched).toEqual(['https://lantern.test/torrent/7', 'https://lantern.test/files/7.torrent']);
     expect(paced).toBe(2);
     expect(qbittorrent.items).toEqual([
       expect.objectContaining({ release: { kind: 'torrentFile', bytes: new TextEncoder().encode(TORRENT), infoHash: HASH } }),
     ]);
+  });
+
+  test('a search whose request reached the site late still leaves the full interval before the grab reaches it', async () => {
+    vi.useFakeTimers();
+    const backend = slotsAsTheBackendHandsThemOut();
+    const pacing = new SitePacing(0);
+    const slowToArrive = async (url: string) => {
+      await new Promise((resolve) => setTimeout(resolve, 149));
+      return await siteFetch(url);
+    };
+    const searchJob: LeasedJob = {
+      jobId: SEARCH_JOB_ID,
+      class: 'indexer',
+      leaseEpoch: 1,
+      payload: {
+        class: 'indexer',
+        action: 'search',
+        indexerId: CONFIG.indexerId,
+        request: { fn: 'search', q: 'Lantern', categories: [], limit: 100, offset: 0 },
+      },
+    };
+    await settled(indexerHandler({ backend, fetch: slowToArrive, pacing, log: () => {} })(searchJob, ctx));
+    await settled(handler(backend, pacing)(job('https://lantern.test/torrent/7'), ctx));
+
+    expect(fetched).toEqual([
+      'https://lantern.test/search/Lantern?cat=3&order=added',
+      'https://lantern.test/torrent/7',
+      'https://lantern.test/files/7.torrent',
+    ]);
+    const gaps = arrivals.slice(1).map((at, i) => at - arrivals[i]!);
+    expect(Math.min(...gaps)).toBeGreaterThanOrEqual(LANTERN_INTERVAL_MS);
   });
 
   test('a details page that offers a magnet submits the magnet', async () => {

@@ -5,6 +5,7 @@ import { describe, expect, test } from 'vite-plus/test';
 
 import { loadDefinition } from '../../src/sites/definition.ts';
 import { download, type EngineDeps, rss, search, test as testIndexer } from '../../src/sites/engine.ts';
+import { PacedSkip } from '../../src/sites/http.ts';
 import { JSONSITE_BODY, JSONSITE_YML, LANTERN_EMPTY, LANTERN_PAGE, LANTERN_YML, variant } from './fixtures.ts';
 
 const NOW = Date.UTC(2026, 10, 20, 12);
@@ -21,9 +22,9 @@ function fakeSite(routes: (url: string, init: RequestInit) => Response | undefin
       if (!response) throw new Error(`unexpected fetch of ${url}`);
       return response;
     },
-    pace: async () => {
+    pace: () => async (send) => {
       paced++;
-      return 'go';
+      return await send();
     },
     now: () => NOW,
   };
@@ -137,7 +138,12 @@ describe('search', () => {
 
   test('a refused pacing slot sends nothing', async () => {
     const site = fakeSite(() => html(LANTERN_PAGE));
-    const result = await rss(indexer(), load(LANTERN_YML), { ...site.deps, pace: async () => 'skip' });
+    const result = await rss(indexer(), load(LANTERN_YML), {
+      ...site.deps,
+      pace: () => async () => {
+        throw new PacedSkip();
+      },
+    });
     expect(result).toEqual({ ok: false, skipped: 'paced' });
     expect(site.calls).toHaveLength(0);
   });

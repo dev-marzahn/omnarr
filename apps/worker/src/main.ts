@@ -66,6 +66,7 @@ import { VpnMonitor } from './runtime/vpnMonitor.ts';
 import { readSecret, readWorkerToken } from './secrets.ts';
 import { runSetupClients } from './setup/clients.ts';
 import { MOUNTS, runSetup, showSetupPassword } from './setup/setup.ts';
+import { SitePacing } from './sites/pacing.ts';
 import { serveStream } from './stream/server.ts';
 import { LogBuffer } from './supportBundle.ts';
 import { watchImportHandler } from './watchImport/handler.ts';
@@ -174,6 +175,7 @@ const runtime = new ClientRuntimeStore();
 
 /** The engine's outside GET: sites and the definitions server. */
 const siteFetch = (url: string, init: RequestInit) => fetch(url, init);
+const sitePacing = new SitePacing(limits.definitionMinIntervalMs);
 
 const workerId = process.env.WORKER_ID ?? hostname();
 const storage = () => storageSpace(layout);
@@ -185,9 +187,15 @@ const worker = startWorker({
   storage,
   writeCheck: () => writeCheck(layout, workerId),
   handlers: {
-    'download.submit': downloadSubmitHandler({ clients, runtime, storage, fetch: (url, init) => fetch(url, init), sites: { backend, fetch: siteFetch } }),
+    'download.submit': downloadSubmitHandler({
+      clients,
+      runtime,
+      storage,
+      fetch: (url, init) => fetch(url, init),
+      sites: { backend, fetch: siteFetch, pacing: sitePacing },
+    }),
     // A definition indexer's requests, relayed by the backend.
-    indexer: indexerHandler({ backend, fetch: siteFetch, log }),
+    indexer: indexerHandler({ backend, fetch: siteFetch, pacing: sitePacing, log }),
     import: importHandler({ layout, probe, backend }),
     prepare: prepareHandler({ layout, probe, run: runChild, backend }),
     rung: rungHandler({ layout, probe, run: runChild, backend }),

@@ -211,10 +211,12 @@ export function loadDefinition(text: string): Loaded {
   const fields = isObject(search.fields) ? (Object.entries(search.fields) as [string, SelectorBlock][]) : [];
   const links = listOf(raw.links) ?? [];
   if (!links.length) return { ok: false, reason: 'invalidYaml', detail: 'no links' };
+  const { requestDelay: rawDelay, ...rest } = raw;
   const definition = {
-    ...(raw as unknown as Definition),
+    ...(rest as unknown as Definition),
     name: yamlText(raw.name ?? raw.id),
     links,
+    ...(typeof rawDelay === 'number' && Number.isFinite(rawDelay) ? { requestDelay: rawDelay } : {}),
     ...(raw.legacylinks !== undefined ? { legacylinks: listOf(raw.legacylinks) } : {}),
     caps: isObject(raw.caps) ? (raw.caps as Definition['caps']) : {},
     // Prowlarr adds a username and password when a file has no settings (IndexerDefinitionUpdateService).

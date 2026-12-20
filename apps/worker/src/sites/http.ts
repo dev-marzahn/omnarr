@@ -25,7 +25,7 @@ export type SiteResponse =
   | { ok: true; status: number; url: string; body: string; bytes: Uint8Array; contentType: string }
   | { ok: false; failure: IndexerFailure };
 
-export type Pace = () => Promise<'go' | 'skip'>;
+export type Pace = <T>(send: () => Promise<T>) => Promise<T>;
 
 /** The pacing slot was refused: no request was sent. */
 export class PacedSkip extends Error {
@@ -118,30 +118,32 @@ const percent = (text: string, encoding: string | undefined) =>
 
 /** Sends one paced request. Throws PacedSkip when the slot was refused. */
 export async function siteRequest(request: SiteRequest, options: SiteHttpOptions): Promise<SiteResponse> {
-  if ((await options.pace()) === 'skip') throw new PacedSkip();
-  const headers: Record<string, string> = { 'user-agent': siteUserAgent(), ...lowerKeys(request.headers ?? {}) };
-  const cookie = options.jar.header(request.url);
-  if (cookie) headers.cookie = cookie;
-  let body: string | undefined;
-  if (request.method === 'POST') {
-    headers['content-type'] = 'application/x-www-form-urlencoded';
-    body = formBody(request.form ?? [], options.encoding);
-  }
-  const signals = [AbortSignal.timeout(options.timeoutMs), ...(options.signal ? [options.signal] : [])];
-  let response: Response;
-  try {
-    response = await options.fetch(request.url, {
-      method: request.method,
-      headers,
-      ...(body !== undefined ? { body } : {}),
-      redirect: request.followRedirect ? 'follow' : 'manual',
-      signal: AbortSignal.any(signals),
-    });
-  } catch (error) {
-    const name = error instanceof Error || error instanceof DOMException ? error.name : '';
-    return { ok: false, failure: siteFailure(name === 'TimeoutError' || name === 'AbortError' ? 'timeout' : 'unreachable', request.url) };
-  }
-  options.jar.store(request.url, response);
+  const outcome = await options.pace(async (): Promise<{ ok: true; response: Response } | { ok: false; failure: IndexerFailure }> => {
+    const headers: Record<string, string> = { 'user-agent': siteUserAgent(), ...lowerKeys(request.headers ?? {}) };
+    const cookie = options.jar.header(request.url);
+    if (cookie) headers.cookie = cookie;
+    let body: string | undefined;
+    if (request.method === 'POST') {
+      headers['content-type'] = 'application/x-www-form-urlencoded';
+      body = formBody(request.form ?? [], options.encoding);
+    }
+    try {
+      const response = await options.fetch(request.url, {
+        method: request.method,
+        headers,
+        ...(body !== undefined ? { body } : {}),
+        redirect: request.followRedirect ? 'follow' : 'manual',
+        signal: AbortSignal.any([AbortSignal.timeout(options.timeoutMs), ...(options.signal ? [options.signal] : [])]),
+      });
+      options.jar.store(request.url, response);
+      return { ok: true, response };
+    } catch (error) {
+      const name = error instanceof Error || error instanceof DOMException ? error.name : '';
+      return { ok: false, failure: siteFailure(name === 'TimeoutError' || name === 'AbortError' ? 'timeout' : 'unreachable', request.url) };
+    }
+  });
+  if (!outcome.ok) return outcome;
+  const { response } = outcome;
   let bytes: Uint8Array;
   try {
     bytes = new Uint8Array(await response.arrayBuffer());
