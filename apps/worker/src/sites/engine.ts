@@ -7,7 +7,8 @@ import type { IndexerFailure, IndexerItem, IndexerPage, IndexerRequest, IndexerR
 import { buildCaps } from './caps.ts';
 import { type Definition, loadDefinition, siteLinkOf } from './definition.ts';
 import { type Downloaded, runDownload } from './download.ts';
-import { CookieJar, PacedSkip, type Pace, SITE_TIMEOUT_MS, type SiteFetch, siteFailure, siteRequest, TEST_TIMEOUT_MS } from './http.ts';
+import { CookieJar, PacedSkip, SITE_TIMEOUT_MS, type SiteFetch, siteFailure, siteRequest, TEST_TIMEOUT_MS } from './http.ts';
+import type { SitePace } from './pacing.ts';
 import { andMatch, parseResponse, type Release, toItem } from './parse.ts';
 import { baseVariables, searchRequests } from './request.ts';
 
@@ -16,8 +17,7 @@ export type EngineIndexer = { indexerId: string; baseUrl: string; settings: Site
 
 export type EngineDeps = {
   fetch: SiteFetch;
-  /** Takes the indexer's pacing slot (`worker.reservePacing`). */
-  pace: (indexerId: string) => Promise<'go' | 'skip'>;
+  pace: SitePace;
   now?: () => number;
   signal?: AbortSignal;
   /** Called once per indexer whose stored base URL is a legacy link: it runs as `links[0]`, and the rewrite is logged once. */
@@ -51,11 +51,17 @@ function context(indexer: EngineIndexer, definition: Definition, deps: EngineDep
     legacyLogged.add(indexer.indexerId);
     deps.onLegacyLink?.(indexer.indexerId, indexer.baseUrl, siteLink);
   }
-  const pace: Pace = () => deps.pace(indexer.indexerId);
   return {
     siteLink,
     now: deps.now?.() ?? Date.now(),
-    http: { fetch: deps.fetch, pace, jar: jarOf(indexer.indexerId), encoding: definition.encoding, timeoutMs, ...(deps.signal ? { signal: deps.signal } : {}) },
+    http: {
+      fetch: deps.fetch,
+      pace: deps.pace(indexer.indexerId, definition.requestDelay),
+      jar: jarOf(indexer.indexerId),
+      encoding: definition.encoding,
+      timeoutMs,
+      ...(deps.signal ? { signal: deps.signal } : {}),
+    },
   };
 }
 
