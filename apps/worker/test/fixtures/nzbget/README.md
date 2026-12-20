@@ -1,13 +1,13 @@
 # NZBGet fixtures
 
-JSON-RPC responses for `failures.test.ts` and the fake NZBGet (`test/fakes/nzbget.ts`). Each entry carries the platform's correlation tag as the post-processing parameter `omnarr` (`grab-<case>`); the tests find entries by it.
+`version.json` and `listgroups-fetching.json` are reference recordings only. The adapter tests and fake NZBGet (`test/fakes/nzbget.ts`) read the other JSON-RPC fixtures through `load.ts`. The tests identify queue and history entries by the `omnarr` post-processing parameter (`grab-<case>`).
 
 ## Recorded
 
 `history.json`, `listgroups-fetching.json` and `listgroups-halfway.json` are verbatim responses of a real NZBGet 26.3 (`nzbgetcom/nzbget:latest`, 2026-11-17), recorded as follows:
 
 - NZBGet's only news server was a throwaway NNTP server on the host that served yEnc articles from local files and answered `430` for articles left out on purpose. An HTTP server on the host served the NZBs.
-- Each case was added the way the adapter adds it: `append("", <NZB URL>, <category>, 0, false, false, "", 0, "FORCE", [{ "omnarr": "grab-<case>" }])`.
+- Each case was added by URL: `append("", <NZB URL>, <category>, 0, false, false, "", 0, "FORCE", [{ "omnarr": "grab-<case>" }])`.
 - `listgroups` was read while each article of one NZB was held back for 60 s (`grab-slow`) and another NZB URL was held back for 60 s (`grab-slownzb`): after 8 s (`listgroups-fetching.json`: `grab-slow` `DOWNLOADING` with nothing in yet, `grab-slownzb` a `URL` entry in `FETCHING`) and after 78 s (`listgroups-halfway.json`: `grab-slow` with 2 of 4 articles in, `grab-slownzb` fetched and `QUEUED`). `history(false)` was read at the same time; every other case had finished by then.
 
 | Tag                                               | What NZBGet got                                                                 | Status                        |
@@ -21,11 +21,11 @@ JSON-RPC responses for `failures.test.ts` and the fake NZBGet (`test/fakes/nzbge
 | `grab-broken`                                     | a `.7z` with 32 bytes overwritten                                               | `FAILURE/UNPACK`              |
 | `grab-doesnotexist`, `grab-paused`, `grab-queued` | an NZB URL that answered 404                                                    | `FAILURE/FETCH` (`Kind: URL`) |
 
-The `URL` fields hold the recorder's local addresses; a real one is an indexer link with an API key, which is why the adapter never copies it.
+The `URL` fields hold the recorder's local addresses. The adapter adds every NZB as uploaded content, so its entries have no URL.
 
 `version.json`, `loadconfig.json`, `testserver.json`, `history-bad.json` and `listgroups-uploaded.json` are verbatim responses of `nzbgetcom/nzbget:v26.3` (2026-11-18), reformatted only, recorded as follows:
 
-- The container ran as the e2e runs it (`PUID=1000`, `PGID=1000`, a host directory at `/config`), started from an `nzbget.conf` holding only the control keys setup writes. The news servers were the repo's NNTP fake (`e2e/fakes/nntp/server.ts`) on the host, once with AUTHINFO (`u`/`p`) and once without, the second behind a proxy that held back each article request of the `slow` and `uploaded` NZBs (built with `e2e/fakes/usenet/release.ts`).
+- The recorder ran the container with `PUID=1000`, `PGID=1000` and a host directory mounted at `/config`. Its `nzbget.conf` held only the control keys setup writes. The news servers were the repo's NNTP fake (`e2e/fakes/nntp/server.ts`) on the host, once with AUTHINFO (`u`/`p`) and once without, the second behind a proxy that held back each article request of the `slow` and `uploaded` NZBs (built with `e2e/fakes/usenet/release.ts`).
 - `version.json` and `loadconfig.json` were read right after that first start. `loadconfig.json`'s `ControlPassword` is replaced with `fixture-control-password`.
 - `testserver.json` holds three calls of `testserver(host, port, username, password, false, "", 15, 2)`: `ok` with the right login on the AUTHINFO fake, `authRejected` with a wrong password on it, `unreachable` with a port on the host where nothing listened. `host.docker.internal` is the recorder's host name.
 - Every NZB was added as uploaded content, the way the worker adds it: `append("<name>.nzb", base64(content), <category>, 0, false, false, "", 0, "FORCE", [{ "omnarr": "grab-<case>" }])`. `listgroups-uploaded.json` was read 4.5 s after adding `grab-uploaded`, with 1 of its 5 articles in. `history-bad.json` is `history(false)` after the three cases below; the `DestDir` fields hold the recorder's paths.
@@ -38,7 +38,7 @@ The `URL` fields hold the recorder's local addresses; a real one is an indexer l
 
 ## Derived by hand
 
-`history-derived.json` holds states that were not quick to produce, written from the recorded entries with the fields NZBGet's API documentation gives for them. Only the fields the adapter reads are kept.
+`history-derived.json` models these cases on recorded history entries. It includes fields such as `MarkStatus` and `SuccessArticles` that the adapter ignores.
 
 | Tag                  | Status                                                                | Why it is there                                                       |
 | -------------------- | --------------------------------------------------------------------- | --------------------------------------------------------------------- |
@@ -68,4 +68,4 @@ The queue stages other than `QUEUED`, `DOWNLOADING` and `FETCHING` (`PAUSED` and
 - `saveconfig` writes exactly the options it gets, in their order, and returns `true`. Saving the full `loadconfig` list plus three changed or added options wrote all of them. Saving that list without `KeepHistory`, `MainDir` and the `Category2.*` options removed them from the file, and after `reload` `config` showed `KeepHistory=7` and no `Category2`.
 - `reload` returns `true` and restarts NZBGet in the same container. The old instance kept answering `version` for 50–150 ms after `reload` returned, then the port refused connections, and the new one answered 400–730 ms after the call (`status`'s `UpTimeSec` starts again at 0). So a `version` answer right after `reload` doesn't show the new config is applied.
 - The queue and the history survive `reload`; a running download continues with the same `NZBID` and `Parameters`. The article in flight is cancelled and fetched again. With `ContinuePartial=no` (the built-in default) the file's finished articles are lost too: 3 of 10 were in, and the download started again at article 1 (`SuccessArticles` 0). With `ContinuePartial=yes` it went on at article 4 with 3 of 10 kept.
-- After `saveconfig` with a few options and `reload`, options left out fell back to their defaults (`MainDir` and `DestDir` did), so `saveconfig` replaces the whole configuration. That is why `applyConfig` saves the full list `loadconfig` read, with the platform's options merged in (`src/clients/nzbgetConfig.ts`).
+- After `saveconfig` with a few options and `reload`, options left out fell back to their defaults (`MainDir` and `DestDir` did), so `saveconfig` replaces the whole configuration. That is why `applyConfig` (`src/clients/nzbget.ts`) passes the full `loadconfig` list to `mergeOwnedOptions` (`src/clients/nzbgetConfig.ts`) before saving changes.

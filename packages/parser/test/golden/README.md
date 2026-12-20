@@ -1,32 +1,43 @@
 # Golden corpus
 
-The parser's golden corpus. `golden.test.ts` parses every line and fails on any difference, printing the fields that differ. There is no update mode: an expectation changes only by editing its line.
-
-## Source and licence
-
-- **`handwritten` cases** were written for this project by its implementers, starting 2026-11-17, with made-up show names (`The Long Harbor`, `Quiet Orchard`, `Lantern Keeper` and others) and made-up groups.
-- **`indexer` cases** are titles the author collected from their own indexers with `scripts/collect-titles.ts` and labelled by hand. Each records the milestone it was added in.
-- No title comes from Sonarr's, Radarr's or any other project's tests.
+The parser's golden corpus. `golden.test.ts` parses every line and fails on any difference, printing the fields that differ. There is no update mode: an expectation changes only by editing its line. How to add a case, and where its title may come from, is in [CONTRIBUTING.md](../../../../CONTRIBUTING.md#parser-corpus).
 
 ## Format
 
-One JSON object a line, in the file for its kind of release (`series`, `anime`, `movies`, `daily`, `packs`, `edge`):
+[The loader](corpus.ts) defines the file names (`FILES`) and validates each nonblank line against `Case`. Here is a record from [series.jsonl](series.jsonl), expanded for readability:
 
 ```json
 {
-  "title": "…",
+  "title": "The.Long.Harbor.S01E02.1080p.WEB-DL.DDP5.1.H.264-GRPA",
   "kind": "series",
-  "expected": { "episodes": [{ "season": 1, "episode": 2 }], "notes": ["languageAssumed"] },
+  "expected": {
+    "title": "The Long Harbor",
+    "normalizedTitle": "the long harbor",
+    "episodes": [{ "season": 1, "episode": 2 }],
+    "resolution": 1080,
+    "source": "webdl",
+    "videoCodec": "h264",
+    "audioCodec": "eac3",
+    "audioChannels": "5.1",
+    "group": "GRPA",
+    "languages": [],
+    "notes": ["languageAssumed"]
+  },
   "source": "handwritten",
   "addedIn": "M2"
 }
 ```
 
-- `expected` lists only the fields the case checks. `null` means the field must be absent.
+The outer `source` says where the title came from: `handwritten` for a title invented for the corpus, `indexer` for one collected from a contributor's own indexer. `expected.source` describes the release itself (`webdl` here).
+
+[Comparison rules](corpus.ts):
+
 - `notes` is always checked, as `[]` when not listed, except `unparsedTokens:` entries.
 - Objects (`edition`, `pack`, `revision`) compare by content; lists compare in order.
 - A title appears once in the whole corpus.
 
 ## The corpus rule
 
-`golden.test.ts` also checks the corpus against a coverage rule: at least 20 cases setting each `ParsedRelease` field, and the category minimums (50 anime, 50 packs, 20 daily, 50 movies, 30 multi-episode, 30 with language tags, 30 without, 30 `WEB-DL` titles without `multi`). The "500 cases, 250 from indexers" part runs once the first `indexer` case is committed.
+[The tests](../golden.test.ts) require at least 20 non-empty expectations per `ParsedRelease` field. Missing values, `null`, `false`, empty strings, empty lists and empty objects don't count. A `revision` counts only if `version > 1`, `real > 0` or `repack` is true.
+
+The category minimums in [`corpusRule`](corpus.ts) apply even without indexer titles. If any case has `source: "indexer"`, the tests also require at least 500 cases overall, including at least 250 from indexers.
