@@ -6,14 +6,14 @@
 
 - Docker Engine and Docker Compose 2.24 or later.
 - For the VPN layout: `/dev/net/tun` on the host.
-- One filesystem for all media (`OMNARR_DATA_DIR`), so imports can hard-link and rename instead of copying.
+- Keep staging, originals, ladder and both libraries on one filesystem under `OMNARR_DATA_DIR`. Put downloads there too to avoid copying files on import.
 
 ## First start
 
-1. Put `compose.yml` and `compose.vpn.yml` from a release into an empty folder.
-2. Run `docker compose up -d`. The `setup` container runs first on every `up`, generates the secrets it needs once, creates the media tree, and exits.
+1. Download `compose.yml` and `compose.vpn.yml` from the [latest release](https://github.com/dev-marzahn/omnarr/releases/latest) into an empty folder. They pull the `ghcr.io/dev-marzahn/omnarr-*` images of that release.
+2. Run `docker compose up -d`. No `.env` is needed. The `setup` container runs first on every `up`, generates the secrets it needs once, creates the media tree, and exits.
 3. Get the setup password: `docker compose logs setup` shows it once, in the line `[setup] Setup password (needed once, to create the admin account): …`. If the logs are gone, `docker compose run --rm setup show-setup-password` prints it again. To choose it yourself, set `OMNARR_SETUP_PASSWORD` in `.env` before the first start.
-4. Open `http://<this host>:3000`. First run asks for the setup password, creates the admin account, and walks you through the indexer, the Usenet provider, torrents, your platforms and the metadata key. The setup password stops working once the admin exists.
+4. Open `http://<this host>:3000`. First run asks for the setup password, creates the admin account, and walks you through the addresses, the indexer, the Usenet provider, torrents, your platforms, the metadata key and your existing media. The setup password stops working once the admin exists.
 
 ## Configuration
 
@@ -37,7 +37,7 @@ Every setting is optional. Save the release's `env.example` in the install folde
 
 **A configuration error** keeps the backend from starting, and the web app and the worker wait for it. `docker compose logs backend` names the variable and the rule, for example `[omnarr] pre-push failed: OMNARR_CONVEX_URL is not an http(s) URL without a path`. An `OMNARR_CONVEX_URL` or `OMNARR_CONVEX_SITE_URL` that isn't `http(s)` is refused by the Convex backend itself, whose line reads `Origin url should start with https:// or http://`. Fix `.env` and run `docker compose up -d`.
 
-**Existing media** goes under `library/series` (series and anime) and `library/movies` in the media folder, readable and writable by `PUID:PGID`. `setup` gives only the tree's folders that owner, never your files. If the owner is wrong, omnarr raises "A storage folder can't be used" with the folder; `ls -ln <folder>` shows the owner.
+**Existing media** goes under `library/series` (series and anime) and `library/movies` in the media folder, readable and writable by `PUID:PGID`. `setup` gives only the tree's folders that owner, never your files. If a storage area isn't writable or the folders that must share a filesystem span devices, check the [storage Issue](../ARCHITECTURE.md#worker-appsworker). Use `ls -ldn` on the affected folder to see its owner.
 
 **Weak hardware.** The backend allows each function 5 seconds instead of Convex's 1 second (`DATABASE_UDF_USER_TIMEOUT_SECONDS=5` in `compose.yml`), so a NAS or a busy host doesn't fail functions that are merely slow. A still slower host can raise it there.
 
@@ -66,21 +66,9 @@ Without a web URL, omnarr accepts sign-in from any address on the web port, whic
 
 ### Coolify and other compose front ends
 
-**Coolify from git.** Coolify deploys one compose file from a repository branch and ignores `COMPOSE_FILE`, so the VPN layout comes as one file too:
+For a deployment from Git, use the `release` branch of `https://github.com/dev-marzahn/omnarr`. Choose `/compose.yml` for direct connections or `/compose.vpn.merged.yml` for the VPN layout in a single file. Set [the variables](#configuration) on the resource. Use an absolute path for `OMNARR_DATA_DIR` and check each `/data` mount before starting.
 
-1. Add a resource from the public repository `https://github.com/dev-marzahn/omnarr`, branch **`release`**, build pack Docker Compose. `release` always holds the newest release's files; `main` may need images that aren't released yet.
-2. Set Docker Compose Location to `/compose.yml` for the direct layout, or `/compose.vpn.merged.yml` for the VPN layout (`compose.yml` with `compose.vpn.yml` merged in).
-3. Set the variables from [Configuration](#configuration) in the resource's Environment Variables instead of `.env`. Set `OMNARR_DATA_DIR` to the media folder's absolute path on the Coolify server, such as `/srv/media`: unset, the media lands in Coolify's own folder for the resource. Then deploy, and check in "Show Deployable Compose" that every `/data` mount's `source` is your folder.
-4. To switch to the VPN layout later, choose the VPN in Settings › Downloads, change Docker Compose Location to `/compose.vpn.merged.yml` and redeploy. omnarr's "Add COMPOSE_FILE…" notice means this step. Later VPN changes in Settings › Downloads need no redeploy.
-5. After each release, redeploy. Coolify redeploys on its own only through a webhook on a repository you administer.
-
-Then:
-
-- Up to 100.0.2, gluetun on Coolify didn't get its settings: Coolify runs `docker compose` from another folder than the one `vpn/` is in. If you copied `vpn/gluetun.env`'s lines into the resource's Environment Variables to work around it, delete those variables and redeploy once you run a newer release. Left there, a variable that omnarr no longer writes, such as an old provider's, stays in gluetun's settings.
-- Coolify deploys with `docker compose`, so the start order holds. `setup` has `restart: "no"`, and Coolify 4.0.0-beta.445 and later leave such a service out of the resource's status, so the exited container doesn't make the stack look degraded. On an older Coolify, update it: a compose file from git can't take Coolify's `exclude_from_hc`, which plain Docker Compose refuses.
-- Coolify's log view shows `setup`'s output, including the generated setup password.
-- If a front end doesn't wait for `setup` to finish, start it first: `docker compose up -d setup`, then `docker compose up -d`.
-- Coolify prefixes volume names with the resource's UUID, so they aren't `omnarr_<name>`. Find them with `docker volume ls` or Coolify's "Show Deployable Compose", and use them in the commands below. Run the commands on the Coolify server. `./backups` is relative to the folder Coolify deploys from.
+Let `setup` finish before starting the other services. An exit code of zero means success. Keep VPN settings in omnarr: variables copied from `vpn/gluetun.env` into the resource can outlive a provider change. Check the deployed volume names and bind paths before backing up.
 
 ## Upgrades
 
@@ -88,20 +76,11 @@ Then:
 2. Replace `compose.yml` and `compose.vpn.yml` with the new release's. Keep `.env`.
 3. Run `docker compose pull && docker compose up -d --remove-orphans`.
 
-On Coolify from the `release` branch, redeploy instead of steps 2 and 3; Coolify removes dropped services on redeploy.
+For a deployment from the `release` branch, redeploy instead of steps 2 and 3.
 
-**Upgrading from a release that included Jellyfin:**
+**Importing Jellyfin watch state.** Keep `jellyfin-config` until you finish the import. Stop Jellyfin. In **Settings › Viewers › Watch state from Jellyfin**, map each Jellyfin user to a Viewer and run the import. The worker reads the database from that volume read-only. Check the resume positions and watched marks before pressing **Done with Jellyfin**. Follow the cleanup instructions there. Compose creates an empty volume for the read-only mount if you remove it.
 
-1. Run `docker compose pull && docker compose up -d --remove-orphans` (or redeploy on Coolify). The `jellyfin` service is gone from the compose files; `--remove-orphans` stops and removes its old container and frees port 8096. Without `--remove-orphans`, Docker leaves the old container running, unused. Any `OMNARR_JELLYFIN_URL` or `OMNARR_JELLYFIN_PORT` lines in `.env` are ignored and can be removed.
-2. If you run behind a reverse proxy (`OMNARR_WEB_URL` set) and haven't set up the stream service yet, add its proxy route ([Remote access](#remote-access), step 6) and `OMNARR_STREAM_URL=https://<its host>` to `.env`, then run `docker compose up -d`. An install without `OMNARR_WEB_URL` needs nothing: browsers reach the stream port, 3212, directly.
-3. To bring over your household's resume positions and watched marks, open **Settings › Viewers › Watch state from Jellyfin** (or follow the notice shown to the Admin), map each Jellyfin user to a Viewer and run the import. The worker reads Jellyfin's database read-only from the kept `omnarr_jellyfin-config` volume with no Jellyfin running. When you are satisfied with the result, press **Done with Jellyfin**.
-4. **What stays on disk:** omnarr never deletes Jellyfin's Docker volumes, and your library keeps its Jellyfin-safe folder and file names so the media stays portable. `omnarr_jellyfin-config` stays mounted read-only on `worker` so the import can read it any time after the upgrade. **Do not remove it before you finish the import**, or the import won't be offered and Jellyfin's watch state will be lost. Once you have pressed **Done with Jellyfin**, run the same command shown there in the install folder to delete both `jellyfin-config` and `jellyfin-cache` (on Coolify, run it on the server). When `docker compose up -d` starts the stack again, Docker recreates an empty `jellyfin-config` volume for the read-only mount—that empty volume is expected and does not mean the removal failed; a later release drops the mount:
-
-```sh
-docker compose down; p=$(docker compose config | sed -n "s|^name: ||p"); docker volume rm -f "${p}_jellyfin-config" "${p}_jellyfin-cache"; docker compose up -d
-```
-
-The web app is unreachable until the backend has applied the release; there is no maintenance page. Any v1.x release upgrades to the latest. The files' pins are the tested set: you may pin other versions, at your own risk. A downgrade is a restore of the backup taken before the upgrade.
+The web app is unreachable until the backend has applied the release; there is no maintenance page. Any 100.x release upgrades to the latest. The files' pins are the tested set: you may pin other versions, at your own risk. A downgrade is a restore of the backup taken before the upgrade.
 
 ## Backups
 
@@ -120,38 +99,53 @@ The web app is unreachable until the backend has applied the release; there is n
 | Media | `OMNARR_DATA_DIR` | your choice | Large. The library can be downloaded again; kept originals can't. |
 | Exports | `./backups` | copy off the host, encrypted | They hold secrets in plain text. |
 
-**Backing up**, in the install folder:
+**Backing up.** Use Bash and `jq` in the install folder on the Docker host. Stop the stack for a consistent copy. Use a fresh `volume-backups` directory each time. This saves the named volumes in the active layout, including the stream secret.
 
-```sh
-docker compose stop
-for v in convex-data backend-secrets secrets nzbget-config qbittorrent-config gluetun-data gluetun-auth jellyfin-config; do
-  docker run --rm -v omnarr_$v:/v:ro -v "$PWD/volume-backups":/out <the pinned omnarr-worker image> tar -C /v -czf /out/$v.tgz .
-done
-docker compose up -d
+```bash
+(
+  set -eo pipefail
+  umask 077
+  mkdir volume-backups
+  image=$(docker compose config --format json | jq -er '.services.worker.image')
+  volumes=$(docker compose config --format json | jq -er '.volumes[].name')
+  docker compose stop
+  for v in $volumes; do
+    docker volume inspect "$v" >/dev/null
+    docker run --rm --user 0:0 --entrypoint tar -v "$v:/v:ro" "$image" -C /v -czf - . > "volume-backups/$v.tgz"
+    tar -tzf "volume-backups/$v.tgz" >/dev/null
+  done
+)
 ```
 
-Stopping first keeps the Convex and client files consistent.
+On error, keep the stack stopped and discard the incomplete backup. Copy the install folder and any external media you want to keep while stopped, then run `docker compose up -d`. Encrypt the copies.
 
-**Restoring on a new host:** copy the install folder, the media and `volume-backups/`, then:
+**Restoring on a clean host.** Use a trusted backup, the same Compose project name and layout, and no existing volumes for that project. Restore the folder and media first. Run this in the install folder:
 
-```sh
-for v in convex-data backend-secrets secrets nzbget-config qbittorrent-config gluetun-data gluetun-auth jellyfin-config; do
-  docker volume create omnarr_$v
-  docker run --rm -v omnarr_$v:/v -v "$PWD/volume-backups":/in <the pinned omnarr-worker image> tar -C /v -xzf /in/$v.tgz
-done
-docker compose up -d
+```bash
+(
+  set -eo pipefail
+  image=$(docker compose config --format json | jq -er '.services.worker.image')
+  volumes=$(docker compose config --format json | jq -er '.volumes[].name')
+  existing=$(docker volume ls -q)
+  for v in $volumes; do
+    if grep -Fxq "$v" <<< "$existing"; then exit 1; fi
+    tar -tzf "volume-backups/$v.tgz" >/dev/null
+  done
+  for v in $volumes; do
+    docker volume create "$v"
+    docker run --rm -i --user 0:0 --entrypoint tar -v "$v:/v" "$image" -C /v -xzf - < "volume-backups/$v.tgz"
+  done
+  docker compose up -d
+)
 ```
 
 **Restoring Convex from an export** in `./backups`, for a downgrade or a lost Convex volume:
 
-1. `docker compose down`
-2. Copy the current data aside: `docker volume create omnarr_convex-data-before-restore`, then `docker run --rm -v omnarr_convex-data:/from:ro -v omnarr_convex-data-before-restore:/to <the pinned omnarr-worker image> cp -a /from/. /to/`
-3. `docker volume rm omnarr_convex-data`
-4. Put back the compose files of the export's release, if it differs.
-5. Set `CONVEX_RELEASE_SNAPSHOT=/backups/<file>.zip` in `.env`, run `docker compose up -d`, then remove the line.
-6. Once the install works, `docker volume rm omnarr_convex-data-before-restore`.
+1. Run `docker compose down`. Keep the original volumes and the matching backend secrets.
+2. Use the export's release files. In the top-level `volumes` section of the active base compose file, give `convex-data` a `name:` set to an unused Docker volume name. Check with `docker volume ls`. Keep this override across upgrades so the backend uses the restored data.
+3. Set `CONVEX_RELEASE_SNAPSHOT=/backups/<file>.zip` in `.env` with the export's filename. Run `docker compose up -d`, check the backend logs and your library, then remove the snapshot setting. If the restore fails, stop the stack before investigating. The original Convex volume stays intact.
 
-After a restore, files imported after the export are still in the media folder, and the next scan lists them as untracked. Client items added after it are cleaned up as orphans.
+Scan for files imported since the export. Startup reconciliation reports unmatched client items as `orphanClientItem` and leaves them in the client.
 
 ## Forgotten password
 
@@ -161,37 +155,17 @@ On the host, in the install folder:
 docker compose exec backend reset-admin-password
 ```
 
-It asks for the new password twice and signs out every omnarr session. For scripts: `docker compose exec -T backend reset-admin-password --password-stdin`. Changing the password in the app (user menu › Password) also signs out your other sessions.
+It asks for the new password twice and ends the admin's sessions without signing out other accounts. For scripts: `docker compose exec -T backend reset-admin-password --password-stdin`. Changing the password in the app (user menu › Password) also signs out your other sessions.
 
 ## TV app (Fire TV and Android TV)
 
-Each GitHub release attaches `omnarr-tv-<version>.apk`, a thin Android WebView shell for Fire TV and Android TV.
-
-**Fire TV with Downloader:**
-
-1. Install **Downloader** from the Amazon Appstore.
-2. On the Fire TV, open **Settings › My Fire TV › Developer Options** (if Developer Options is hidden, open **About** and select your device name seven times). Turn on **Install unknown apps** for **Downloader**.
-3. Open **Downloader**, enter the `omnarr-tv-<version>.apk` URL from the [latest release](https://github.com/dev-marzahn/omnarr/releases/latest), download it and choose **Install**.
-
-**Fire TV or Android TV with `adb`:**
-
-1. On the TV, turn on **ADB debugging** (Fire TV: **Settings › My Fire TV › Developer Options**; Android TV: **Settings › System › About › Android TV OS build** seven times, then **Settings › System › Developer options › USB debugging** or **Network debugging**).
-2. Download `omnarr-tv-<version>.apk` from the [latest release](https://github.com/dev-marzahn/omnarr/releases/latest) to your computer and install it over the network:
-
-```sh
-adb connect <tv-ip>:5555
-adb install -r omnarr-tv-<version>.apk
-```
-
-Accept the debugging prompt on the TV screen if asked.
-
-**Android TV without `adb`:** install **Downloader** or a file manager from Google Play, allow it under **Settings › Apps › Security & restrictions › Unknown sources**, download `omnarr-tv-<version>.apk` from the latest release and open it to install.
+Download `omnarr-tv-<version>.apk` from the [latest release](https://github.com/dev-marzahn/omnarr/releases/latest). Follow your TV's instructions for installing an APK from outside its app store.
 
 **First launch:** enter your omnarr server address (for example `192.168.1.20:3000` on your LAN, or your HTTPS proxy URL). The app checks that the server answers as omnarr and remembers the address. If the server moves later, hold **Back** on the connection error screen to enter the new address.
 
 ## Outside calls
 
-The backend calls TMDB, thexem.info, raw.githubusercontent.com (Anime-Lists) and your indexers; once a day it checks GitHub for a new release, which `OMNARR_UPDATE_CHECK=off` turns off. NZBGet, qBittorrent and gluetun connect to your providers; gluetun refreshes its providers' server lists daily. None of these calls sends an instance identifier, and no image sends telemetry.
+The backend calls TMDB (api.themoviedb.org, and image.tmdb.org for posters), thexem.info, raw.githubusercontent.com (Anime-Lists), services.sonarr.tv (Sonarr's scene mappings) and your indexers; once a day it checks GitHub for a new release, which `OMNARR_UPDATE_CHECK=off` turns off. The worker downloads Prowlarr's site definitions once a day from `OMNARR_DEFINITIONS_URL`, searches your site-definition indexers, and fetches each grabbed NZB or torrent file from its indexer. NZBGet, qBittorrent and gluetun connect to your providers; gluetun refreshes its providers' server lists daily. None of these calls sends an instance identifier, and no image sends telemetry.
 
 ## Accepted risks
 
