@@ -60,7 +60,7 @@
     "better-auth": "1.7.25",
     "convex": "^1.50.0",
     "convex-helpers": "^0.1.135",
-    "convex-test": "^0.0.69",
+    "convex-test": "^0.0.76",
     "cheerio": "1.2.0",
     "css-select": "7.0.0",
     "domhandler": "5.0.3",
