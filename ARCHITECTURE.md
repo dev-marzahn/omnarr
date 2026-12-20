@@ -16,10 +16,10 @@ services from the same worker image.
 
 ```text
                         Browser (Nuxt + Nuxt UI)
-                                 │  WebSocket: queries and mutations (admin or Viewer session)
+                                 │  WebSocket (admin or Viewer session)
                                  ▼
 ┌───────────────────────── Convex backend ─────────────────────────┐
-│ public queries/mutations: wrappers and results                  │
+│ public queries, mutations and actions: wrappers and results      │
 │ internal mutations: state machines, job queue, events, Issues    │
 │ actions: indexers (Newznab, Torznab, Nyaa), TMDB, TheXEM,        │
 │          Anime-Lists, Sonarr scene mappings, GitHub releases     │
@@ -237,8 +237,7 @@ pipelineRun(grabId)
   steps.submitDownload   enqueue download.submit  → wait for the job
   (wait)                                          → wait for the download to finish
   steps.startImport      enqueue import           → wait for the job
-  steps.finish           file versions, Unit outcomes, clear the active Grab,
-                         resolve Issues, decide preparation
+  steps.finish           clear the active Grab, resolve Issues, decide preparation
 ```
 
 - **download.submit** (`apps/worker/src/jobs/downloadSubmit.ts`) fetches
@@ -253,7 +252,8 @@ pipelineRun(grabId)
   staged files into the library unless an upgrade needs preparation.
 
 `pipeline/steps.ts` holds the step mutations, and `jobs/results.ts`
-applies each job's result to its entity.
+applies each job's result to its entity. For an import, it records file
+versions and Unit outcomes before `steps.finish` runs.
 
 **Preparation runs outside the run.** `steps.finish` calls
 `preparation.decide` (`pipeline/preparation.ts`), which compares the file
@@ -282,9 +282,12 @@ missing, empty or gone. None of that raises an Issue. A failed Rung raises
 the preparation Issue while the primary keeps playing.
 
 **[Quality upgrades](README.md#major-features)** (`pipeline/upgrades.ts`).
-A Grab counts as an upgrade if any Unit it covers already plays. The
-candidate must improve each such Unit and cover all Units that share its
-current file. A held upgrade stays `staged` while the old Primary plays.
+A Grab counts as an upgrade if any Unit it covers already plays. For an
+automatic pick, the candidate must improve each such Unit and cover all
+Units that share its current file. You can override that rejection by
+picking the release by hand.
+
+A held upgrade stays `staged` while the old Primary plays.
 `steps.startImport` sets `holdUnlessFits` for upgrades. A file that needs
 preparation waits under `staging/held/<jobId>/`.
 On promotion, `retireOldVersions` marks retained versions as `alternate`.
@@ -329,8 +332,10 @@ release numbered differently from TMDB still matches the right episode.
 
 **The scan** (`packages/backend/convex/scan/`, `apps/worker/src/scan/`)
 walks the library folders for files omnarr doesn't know, matches them to
-Works and Units, and lets the user review and import them. A scanned file
-keeps its name and path.
+Works and Units, and lets the user review and import them. On import,
+omnarr moves a file to the library naming scheme if it doesn't recognise
+the name, you matched it by hand, it uses absolute numbering or it sits
+outside the Work's established folder. Other files keep their names and paths.
 
 ## Where things are
 
