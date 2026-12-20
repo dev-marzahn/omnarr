@@ -61,7 +61,7 @@ omnarr replaces Prowlarr, Sonarr, Radarr and Jellyfin, and the wiring between th
 
 ## Install
 
-omnarr runs on Docker Compose from the two compose files of a release. [docs/install.md](docs/install.md) has the requirements, the first start, the settings, the VPN, remote access behind your own HTTPS proxy, upgrades, backups, the password reset and the TV app.
+omnarr runs on Docker Compose. The [installation guide](docs/install.md) lists the requirements and which release files to download. It covers first start, configuration, VPN setup, remote access behind your own HTTPS proxy, upgrades, backups, password reset and the TV app.
 
 ## Data sources
 
