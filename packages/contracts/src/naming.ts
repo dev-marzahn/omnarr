@@ -294,8 +294,8 @@ const nameOf = (parts: NameParts): string => {
 };
 
 /** The library file's name with its extension (`ext` includes the dot). */
-export function libraryFileName(input: { naming: NamingContext; units: readonly NamedUnit[]; probe: ProbeSummary; ext: string }): string {
-  const { naming, units, probe } = input;
+export function libraryFileName(input: { naming: NamingContext; units: readonly NamedUnit[]; probe: ProbeSummary; ext: string; suffix?: string }): string {
+  const { naming, units, probe, suffix = '' } = input;
   const videoStream = probe.streams.find((stream): stream is VideoStream => stream.kind === 'video');
   const audioStream = probe.streams.find((stream): stream is AudioStream => stream.kind === 'audio');
   const sorted = [...units].sort((a, b) => (a.season ?? 0) - (b.season ?? 0) || (a.episode ?? 0) - (b.episode ?? 0) || (a.absolute ?? 0) - (b.absolute ?? 0));
@@ -319,20 +319,29 @@ export function libraryFileName(input: { naming: NamingContext; units: readonly 
     video: naming.anime && videoStream !== undefined ? [videoCodec, `${videoStream.bitDepth}bit`].filter((v) => v !== undefined).join(' ') : videoCodec,
     group: cleanOptional(naming.release.group),
   };
-  return `${nameOf(fitLength(parts))}${input.ext}`;
+  return `${nameOf(fitLength(parts, utf8Bytes(suffix)))}${suffix}${input.ext}`;
 }
 
-const fits = (parts: NameParts): boolean => utf8Bytes(nameOf(parts)) <= MAX_NAME_BYTES;
+export function keptFileName(base: string, ext: string, suffix = ''): string {
+  const fitted = suffix ? truncateToFit(base, (value) => utf8Bytes(value + suffix) <= MAX_NAME_BYTES) : base;
+  return `${fitted ?? ''}${suffix}${ext}`;
+}
 
-/** Drops characters from the end of `value` until `withValue` fits; undefined when none fits. */
-const shortened = (value: string, withValue: (v: string) => NameParts): NameParts | undefined => {
+const fits = (parts: NameParts, reservedBytes: number): boolean => utf8Bytes(nameOf(parts)) + reservedBytes <= MAX_NAME_BYTES;
+
+const truncateToFit = (value: string, accepts: (cut: string) => boolean): string | undefined => {
   const chars = Array.from(value);
-  while (chars.length > 1) {
-    chars.pop();
+  while (chars.length) {
     const cut = chars.join('').replace(/[\s.]+$/, '');
-    if (cut !== '' && fits(withValue(cut))) return withValue(cut);
+    if (cut !== '' && accepts(cut)) return cut;
+    chars.pop();
   }
   return undefined;
+};
+
+const shortened = (value: string, reservedBytes: number, withValue: (v: string) => NameParts): NameParts | undefined => {
+  const cut = truncateToFit(value, (v) => fits(withValue(v), reservedBytes));
+  return cut === undefined ? undefined : withValue(cut);
 };
 
 /**
@@ -341,22 +350,22 @@ const shortened = (value: string, withValue: (v: string) => NameParts): NamePart
  * dropped. A Work title too long for any name (the folder would be refused
  * too) is cut as a last resort, so the name always fits.
  */
-const fitLength = (parts: NameParts): NameParts => {
-  if (fits(parts)) return parts;
+const fitLength = (parts: NameParts, reservedBytes = 0): NameParts => {
+  if (fits(parts, reservedBytes)) return parts;
   let next = parts;
   if (next.episodeTitle !== undefined) {
     const base = next;
-    const cut = shortened(base.episodeTitle ?? '', (episodeTitle) => ({ ...base, episodeTitle }));
+    const cut = shortened(base.episodeTitle ?? '', reservedBytes, (episodeTitle) => ({ ...base, episodeTitle }));
     if (cut !== undefined) return cut;
     next = { ...next, episodeTitle: undefined };
-    if (fits(next)) return next;
+    if (fits(next, reservedBytes)) return next;
   }
   next = { ...next, customFormats: undefined };
-  if (fits(next)) return next;
+  if (fits(next, reservedBytes)) return next;
   next = { ...next, audioLanguages: undefined };
-  if (fits(next)) return next;
+  if (fits(next, reservedBytes)) return next;
   const base = next;
-  return shortened(base.title, (title) => ({ ...base, title })) ?? base;
+  return shortened(base.title, reservedBytes, (title) => ({ ...base, title })) ?? base;
 };
 
 /**

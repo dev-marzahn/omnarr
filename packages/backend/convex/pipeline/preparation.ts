@@ -21,13 +21,13 @@ import { internal } from '../_generated/api';
 import type { Doc, Id } from '../_generated/dataModel';
 import { internalMutation, type MutationCtx, type QueryCtx } from '../_generated/server';
 import { enqueueJob, enqueueWith } from '../jobs/queue';
-import { isMissing, recomputeUnits } from '../lib/derivedState';
+import { recomputeUnits } from '../lib/derivedState';
 import { appendEvent } from '../lib/events';
 import { raiseIssue, resolveIssuesForUnit } from '../lib/issues';
 import { cancelRendition, live, pendingPreparationsOf, pendingRenditionsOf, withJobs } from '../lib/renditions';
 import { transition } from '../lib/stateMachine';
 import { resolveFileMissingOnceAFileOfItPlays } from '../library/missingFiles';
-import { baseNameOf, folderOf, namedUnits, namingContextOf, unitsOfFile, unitsRetitled } from '../library/naming';
+import { activeLinksOf, activeUnitsOfFile, baseNameOf, folderOf, namedUnits, namingContextOf, unitsRetitled } from '../library/naming';
 import { sameTarget } from '../playback/profiles';
 import { targetOf } from '../playback/target';
 import { contextOf, twinIn } from './fileContext';
@@ -163,7 +163,7 @@ export async function start(ctx: MutationCtx, sourceFileId: Id<'files'>, reason:
         units: await namedUnits(ctx, work, units),
         outputFolder,
         originalsFolder: originalsTwin(library, outputFolder),
-        ...(replaced ? { replacesPath: replaced.path } : {}),
+        ...(replaced && !held ? { replacesPath: replaced.path } : {}),
       };
     },
   );
@@ -324,8 +324,7 @@ export function droppedNote(dropped: Dropped): string | undefined {
   return `Dropped ${dropped.length} image subtitle track${dropped.length === 1 ? '' : 's'} (${names.join(', ')}): OCR comes later`;
 }
 
-async function removeVersions(ctx: MutationCtx, fileId: Id<'files'>, withFile: boolean): Promise<void> {
-  if (!withFile) return;
+async function removeVersions(ctx: MutationCtx, fileId: Id<'files'>): Promise<void> {
   const versions = await ctx.db
     .query('fileVersions')
     .withIndex('by_file', (q) => q.eq('fileId', fileId))
@@ -339,40 +338,96 @@ async function removeVersions(ctx: MutationCtx, fileId: Id<'files'>, withFile: b
   await ctx.db.delete(fileId);
 }
 
-export async function retireOldVersions(ctx: MutationCtx, unitId: Id<'units'>, fileId: Id<'files'>): Promise<void> {
-  const current = await ctx.db.get(fileId);
-  const unit = await ctx.db.get(unitId);
-  const work = unit && (await ctx.db.get(unit.workId));
-  if (!work) return;
-  for (const version of await versionsOf(ctx, unitId)) {
-    if (version.fileId === fileId || (version.kind !== 'primary' && version.kind !== 'original')) continue;
-    const old = await ctx.db.get(version.fileId);
-    if (!old || (version.kind === 'original' && old.candidateId === current?.candidateId)) continue;
-    const goneFromDiskSoItsShareMayOnlyBeDown = old.missingSince !== undefined;
-    if (goneFromDiskSoItsShareMayOnlyBeDown) continue;
-    await ctx.db.delete(version._id);
-    const links = await ctx.db
-      .query('fileUnits')
-      .withIndex('by_file', (q) => q.eq('fileId', old._id))
-      .collect();
-    for (const link of links) if (link.unitId === unitId) await ctx.db.delete(link._id);
-    const others = links.filter((link) => link.unitId !== unitId).map((link) => link.unitId);
-    if (others.length > 0) {
-      await unitsRetitled(ctx, others);
-      continue;
-    }
-    for (const rendition of await pendingRenditionsOf(ctx, old._id).collect()) await cancelRendition(ctx, rendition);
+async function keepOnUpgrade(ctx: QueryCtx, old: Doc<'files'>, unitId: Id<'units'>): Promise<boolean> {
+  if (old.origin === 'scan') return true;
+  if (old.everPlayed !== undefined) return old.everPlayed;
+  const legacyWatch = await ctx.db
+    .query('watchStates')
+    .withIndex('by_unit', (q) => q.eq('unitId', unitId))
+    .first();
+  return legacyWatch !== null;
+}
+
+type RetirementAction = 'keep' | 'swap' | 'delete';
+
+async function retirementDecision(
+  ctx: QueryCtx,
+  version: Doc<'fileVersions'>,
+  unitId: Id<'units'>,
+  fileId: Id<'files'>,
+  current: Doc<'files'> | null,
+  replacesPath: string | undefined,
+): Promise<{ action: RetirementAction; old: Doc<'files'> } | undefined> {
+  if (version.fileId === fileId || (version.kind !== 'primary' && version.kind !== 'original')) return undefined;
+  const old = await ctx.db.get(version.fileId);
+  if (!old || (version.kind === 'original' && old.candidateId === current?.candidateId)) return undefined;
+  const goneFromDiskSoItsShareMayOnlyBeDown = old.missingSince !== undefined;
+  if (goneFromDiskSoItsShareMayOnlyBeDown) return undefined;
+  if (version.kind === 'primary' && old.path === replacesPath) return { action: 'swap', old };
+  const keep = (old.candidateId !== undefined && old.candidateId === current?.candidateId) || (await keepOnUpgrade(ctx, old, unitId));
+  return { action: keep ? 'keep' : 'delete', old };
+}
+
+async function cancelPendingRenditions(ctx: MutationCtx, fileId: Id<'files'>): Promise<void> {
+  for (const rendition of await pendingRenditionsOf(ctx, fileId).collect()) await cancelRendition(ctx, rendition);
+}
+
+async function applyRetirement(
+  ctx: MutationCtx,
+  {
+    version,
+    old,
+    action,
+    unitId,
+    libraryId,
+  }: { version: Doc<'fileVersions'>; old: Doc<'files'>; action: RetirementAction; unitId: Id<'units'>; libraryId: Id<'libraries'> },
+): Promise<void> {
+  const links = await activeLinksOf(ctx, old._id);
+  const others = links.filter((link) => link.unitId !== unitId).map((link) => link.unitId);
+  if (action === 'keep') {
+    await ctx.db.patch(version._id, { kind: 'alternate' });
+    if (others.length === 0) await cancelPendingRenditions(ctx, old._id);
+    return;
+  }
+  await ctx.db.delete(version._id);
+  for (const link of links) if (link.unitId === unitId) await ctx.db.delete(link._id);
+  if (others.length > 0) {
+    await unitsRetitled(ctx, others);
+    return;
+  }
+  await cancelPendingRenditions(ctx, old._id);
+  const retainedLink = await ctx.db
+    .query('fileUnits')
+    .withIndex('by_file', (q) => q.eq('fileId', old._id))
+    .first();
+  if (retainedLink) return;
+  await ctx.db.delete(old._id);
+  if (action === 'swap') return;
+  const stillOwned = await ctx.db
+    .query('files')
+    .withIndex('by_path', (q) => q.eq('path', old.path))
+    .first();
+  if (!stillOwned)
     await enqueueJob(ctx, {
       payload: {
         class: 'maintenance',
         action: 'deleteLibraryFiles',
         paths: [old.path, ...(old.sidecars ?? []).map((sidecar) => sidecar.path)],
-        libraryId: work.libraryId,
+        libraryId,
         folders: [],
       },
       idempotencyKey: `deleteLibraryFiles:${old._id}`,
     });
-    await ctx.db.delete(old._id);
+}
+
+export async function retireOldVersions(ctx: MutationCtx, unitId: Id<'units'>, fileId: Id<'files'>, replacesPath?: string): Promise<void> {
+  const current = await ctx.db.get(fileId);
+  const unit = await ctx.db.get(unitId);
+  const work = unit && (await ctx.db.get(unit.workId));
+  if (!work) return;
+  for (const version of await versionsOf(ctx, unitId)) {
+    const decision = await retirementDecision(ctx, version, unitId, fileId, current, replacesPath);
+    if (decision) await applyRetirement(ctx, { version, ...decision, unitId, libraryId: work.libraryId });
   }
   await releaseRungsOfOtherPrimaries(ctx, unitId, fileId, work.libraryId);
 }
@@ -381,10 +436,10 @@ export async function promoteToPrimary(
   ctx: MutationCtx,
   fileId: Id<'files'>,
   unitIds: readonly Id<'units'>[],
-  options: { retireOld: boolean; rungReason?: RenditionReason },
+  options: { retireOld: boolean; rungReason?: RenditionReason; replacesPath?: string },
 ): Promise<void> {
   for (const unitId of unitIds) {
-    if (options.retireOld) await retireOldVersions(ctx, unitId, fileId);
+    if (options.retireOld) await retireOldVersions(ctx, unitId, fileId, options.replacesPath);
     await resolveFileMissingOnceAFileOfItPlays(ctx, unitId, fileId);
   }
   if (options.rungReason) await syncRungs(ctx, fileId, options.rungReason);
@@ -409,7 +464,7 @@ export async function prepared(ctx: MutationCtx, job: Doc<'jobs'>, result: Extra
     return;
   }
   if (!context) return await done('Prepared.');
-  const { file: source, units, library } = context;
+  const { file: source, units } = context;
 
   let outputFileId: Id<'files'>;
   if (result.restored) {
@@ -430,16 +485,14 @@ export async function prepared(ctx: MutationCtx, job: Doc<'jobs'>, result: Extra
       inode: result.inode,
       probe: result.probe,
       origin: 'prepared',
+      everPlayed: false,
       role: 'rendition',
       ...(source.release ? { release: source.release } : {}),
       ...(source.candidateId ? { candidateId: source.candidateId } : {}),
       ...(source.keepsName ? { keepsName: true } : {}),
       sidecars: result.sidecars,
     });
-    const links = await ctx.db
-      .query('fileUnits')
-      .withIndex('by_file', (q) => q.eq('fileId', source._id))
-      .collect();
+    const links = await activeLinksOf(ctx, source._id);
     for (const link of links)
       await ctx.db.insert('fileUnits', { fileId: outputFileId, unitId: link.unitId, ...(link.part !== undefined ? { part: link.part } : {}) });
 
@@ -448,35 +501,12 @@ export async function prepared(ctx: MutationCtx, job: Doc<'jobs'>, result: Extra
     await done([`Prepared: ${result.steps.join(', ')}.`, note && `${note}.`].filter(Boolean).join(' '), { outputFileId, encoder: result.encoder });
   }
 
-  // A primary that wasn't the source (a kept original's job) leaves with its rows; the worker's swap removed its file (`replacesPath`).
-  const replaced = new Set<Id<'files'>>();
-  for (const unit of units)
-    for (const version of await versionsOf(ctx, unit._id))
-      if (version.kind === 'primary' && version.fileId !== source._id && version.fileId !== outputFileId && !(await isMissing(ctx, version.fileId)))
-        replaced.add(version.fileId);
-  for (const fileId of replaced) {
-    // A primary that moved after the job was queued (a rename, say) isn't the file the worker replaced: delete it here.
-    const file = await ctx.db.get(fileId);
-    if (file && file.path !== payload.replacesPath)
-      await enqueueJob(ctx, {
-        payload: {
-          class: 'maintenance',
-          action: 'deleteLibraryFiles',
-          paths: [file.path, ...(file.sidecars ?? []).map((sidecar) => sidecar.path)],
-          libraryId: library._id,
-          folders: [],
-        },
-        idempotencyKey: `deleteLibraryFiles:${fileId}`,
-      });
-    await removeVersions(ctx, fileId, true);
-  }
-
   if (result.restored) {
     for (const version of await ctx.db
       .query('fileVersions')
       .withIndex('by_file', (q) => q.eq('fileId', source._id))
       .collect()) {
-      await ctx.db.patch(version._id, { kind: 'primary', fits: true, playbackProfileId: payload.targetProfileId });
+      if (version.kind !== 'alternate') await ctx.db.patch(version._id, { kind: 'primary', fits: true, playbackProfileId: payload.targetProfileId });
     }
   } else if (result.originalPath) {
     await ctx.db.patch(source._id, { path: result.originalPath, sidecars: result.originalSidecars ?? [] });
@@ -484,9 +514,9 @@ export async function prepared(ctx: MutationCtx, job: Doc<'jobs'>, result: Extra
       .query('fileVersions')
       .withIndex('by_file', (q) => q.eq('fileId', source._id))
       .collect())
-      await ctx.db.patch(version._id, { kind: 'original' });
+      if (version.kind !== 'alternate') await ctx.db.patch(version._id, { kind: 'original' });
   } else if (result.sourceRemoved) {
-    await removeVersions(ctx, source._id, true);
+    await removeVersions(ctx, source._id);
     for (const other of await pendingRenditionsOf(ctx, source._id).collect()) await cancelRendition(ctx, other);
   }
 
@@ -501,7 +531,11 @@ export async function prepared(ctx: MutationCtx, job: Doc<'jobs'>, result: Extra
       });
     }
   }
-  await promoteToPrimary(ctx, outputFileId, ids(units), { retireOld: true, rungReason: rendition?.reason ?? 'import' });
+  await promoteToPrimary(ctx, outputFileId, ids(units), {
+    retireOld: true,
+    rungReason: rendition?.reason ?? 'import',
+    replacesPath: isHeld(source.path) ? undefined : payload.replacesPath,
+  });
   for (const unit of units) await resolveIssuesForUnit(ctx, unit._id, ['transcodeFailed']);
   await recomputeUnits(ctx, ids(units));
 }
@@ -518,7 +552,7 @@ async function heldEnded(
   source: Doc<'files'>,
   outcome: 'failed' | 'cancelled',
 ): Promise<void> {
-  const units = await unitsOfFile(ctx, source._id);
+  const units = await activeUnitsOfFile(ctx, source._id);
   const message =
     outcome === 'failed' ? 'Preparing the upgrade failed. The current file stays, and the upgrade file was removed.' : 'Preparation of the upgrade cancelled.';
   await transition(ctx, 'rendition', rendition._id, outcome, {
@@ -532,7 +566,7 @@ async function heldEnded(
       payload: { class: 'maintenance', action: 'deleteLibraryFiles', paths: [folderOf(source.path)], libraryId: work.libraryId, folders: [] },
       idempotencyKey: `deleteLibraryFiles:${source._id}`,
     });
-  await removeVersions(ctx, source._id, true);
+  await removeVersions(ctx, source._id);
   await recomputeUnits(ctx, ids(units));
   if (outcome === 'failed') await syncRungsOfUnits(ctx, ids(units), rendition.reason);
 }
@@ -568,7 +602,7 @@ export async function prepareEnded(
     ...(failureCode ? { failureCode } : {}),
     ...(lastError ? { detail: lastError } : {}),
   });
-  const units = await unitsOfFile(ctx, rendition.sourceFileId);
+  const units = await activeUnitsOfFile(ctx, rendition.sourceFileId);
   const code: FailureCode = failureCode === 'pipelineError' ? 'pipelineError' : 'transcodeFailed';
   for (const unit of units) await raiseIssue(ctx, { code, unitId: unit._id, jobId: job._id, ...(lastError ? { detail: lastError } : {}) });
   await recomputeUnits(ctx, ids(units));

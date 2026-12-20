@@ -215,6 +215,7 @@ export async function imported(ctx: MutationCtx, job: Doc<'jobs'>, result: Resul
       inode: file.inode,
       probe: file.probe,
       origin: 'download',
+      everPlayed: false,
       role: 'source',
       release: candidate.parsed,
       candidateId: candidate._id,

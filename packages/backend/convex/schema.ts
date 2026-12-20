@@ -189,6 +189,7 @@ export default defineSchema({
     inode: v.string(),
     probe: v.optional(zodToConvex(ProbeSummary)),
     origin: v.union(v.literal('download'), v.literal('scan'), v.literal('prepared')),
+    everPlayed: v.optional(v.boolean()),
     role: v.union(v.literal('source'), v.literal('rendition')),
     // The release a downloaded file came from, copied from its candidate at import.
     release: v.optional(zodToConvex(ParsedRelease)),

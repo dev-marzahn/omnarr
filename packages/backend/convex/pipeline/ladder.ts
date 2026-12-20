@@ -20,7 +20,7 @@ import { appendEvent } from '../lib/events';
 import { raiseIssue, resolveIssuesForUnit } from '../lib/issues';
 import { cancelRendition, live, pendingPreparationsOf, pendingRungsOf, withJobs } from '../lib/renditions';
 import { transition } from '../lib/stateMachine';
-import { baseNameOf, filesUnder, folderOf, unitsOfFile } from '../library/naming';
+import { baseNameOf, filesUnder, folderOf, activeUnitsOfFile } from '../library/naming';
 import { primaryVersionsOf } from '../library/primary';
 import { targetOf } from '../playback/target';
 import { contextOf, type FileContext, ladderRootOf, twinIn } from './fileContext';
@@ -296,7 +296,8 @@ export async function rungEnded(
   });
   const code: FailureCode = failureCode === 'pipelineError' ? 'pipelineError' : 'transcodeFailed';
   const issueDetail = lastError ? `Preparing the ${rung} failed: ${lastError}` : `Preparing the ${rung} failed.`;
-  for (const unit of await unitsOfFile(ctx, rendition.sourceFileId)) await raiseIssue(ctx, { code, unitId: unit._id, jobId: job._id, detail: issueDetail });
+  for (const unit of await activeUnitsOfFile(ctx, rendition.sourceFileId))
+    await raiseIssue(ctx, { code, unitId: unit._id, jobId: job._id, detail: issueDetail });
 }
 
 export async function replaceMissingRung(ctx: MutationCtx, file: Doc<'files'>): Promise<boolean> {

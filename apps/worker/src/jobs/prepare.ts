@@ -17,6 +17,7 @@ import {
   type Comparison,
   DEFAULT_LIMITS,
   type JobResult,
+  keptFileName,
   LanguageCode,
   libraryFileName,
   PreparePayload,
@@ -27,7 +28,7 @@ import {
   type TargetFormat,
 } from '@omnarr/contracts';
 
-import { areaOf, toLocal } from '../fs/layout.ts';
+import { areaOf, type DataLayout, inside, toLocal } from '../fs/layout.ts';
 import { inodeOf, statIfExists } from '../fs/space.ts';
 import { mainArgs, outputContainer, videoEncoder } from '../media/ffmpegArgs.ts';
 import { checkOutput, refuseDolbyVisionWithoutFallback } from '../media/prepare.ts';
@@ -45,6 +46,55 @@ type Prepared = Extract<PrepareResult, { noChange: false }>;
 
 const MIB = 1024 * 1024;
 const SIDECAR = /\.(srt|ass)$/i;
+const JOB_ID_PATTERN = /^[a-zA-Z0-9_-]{1,128}$/;
+const UPGRADE_PREFIX = 'upgrade-';
+
+const upgradeNaming = {
+  originalBase: (jobId: string) => `${UPGRADE_PREFIX}${jobId}`,
+  outputSuffix: (jobId: string) => ` (${UPGRADE_PREFIX}${jobId})`,
+  isIsolated: (layout: DataLayout, sourcePath: string): boolean => {
+    if (dirname(dirname(sourcePath)) === layout.held) return true;
+    const stem = basename(sourcePath, extname(sourcePath));
+    if (stem.startsWith(UPGRADE_PREFIX) && JOB_ID_PATTERN.test(stem.slice(UPGRADE_PREFIX.length))) return true;
+    const marker = ` (${UPGRADE_PREFIX}`;
+    const start = stem.lastIndexOf(marker);
+    return start !== -1 && stem.endsWith(')') && JOB_ID_PATTERN.test(stem.slice(start + marker.length, -1));
+  },
+};
+
+const hasTraversal = (path: string): boolean => path.split(/[\\/]/).includes('..');
+
+function assertSafePreparation(
+  layout: DataLayout,
+  payload: Payload,
+  job: { jobId: string },
+): { sourcePath: string; outputFolder: string; originalsFolder: string; held: boolean; replaces: string | undefined } {
+  const sourcePath = toLocal(layout, payload.sourcePath);
+  const outputFolder = toLocal(layout, payload.outputFolder);
+  const originalsFolder = toLocal(layout, payload.originalsFolder);
+  const held = dirname(dirname(sourcePath)) === layout.held;
+  const replacesLocal = payload.replacesPath === undefined ? undefined : toLocal(layout, payload.replacesPath);
+  const rawPaths = [payload.sourcePath, payload.outputFolder, payload.originalsFolder, ...(payload.replacesPath === undefined ? [] : [payload.replacesPath])];
+  const safeSource = held || inside(layout.library, sourcePath) || inside(layout.originals, sourcePath);
+  const safeReplaces = replacesLocal === undefined || inside(layout.library, replacesLocal);
+  const safeKeepBaseName =
+    !('keepBaseName' in payload.naming) ||
+    (payload.naming.keepBaseName !== '' &&
+      payload.naming.keepBaseName !== '.' &&
+      payload.naming.keepBaseName !== '..' &&
+      basename(payload.naming.keepBaseName) === payload.naming.keepBaseName);
+  if (
+    !safeSource ||
+    !inside(layout.library, outputFolder) ||
+    !inside(layout.originals, originalsFolder) ||
+    !safeReplaces ||
+    !safeKeepBaseName ||
+    rawPaths.some((path) => path === '' || hasTraversal(path)) ||
+    !JOB_ID_PATTERN.test(job.jobId)
+  )
+    throw new JobFailure('pipelineError', 'Unsafe preparation path.');
+  return { sourcePath, outputFolder, originalsFolder, held, replaces: held ? undefined : replacesLocal };
+}
 
 const CODECS: Readonly<Record<string, string>> = {
   h264: 'H.264',
@@ -138,25 +188,27 @@ function handle(deps: PrepareDeps): JobHandler {
     const payload: Payload = PreparePayload.parse(job.payload);
     const { layout } = deps;
     const { target } = payload;
-    const sourcePath = toLocal(layout, payload.sourcePath);
-    const outputFolder = toLocal(layout, payload.outputFolder);
-    const originalsFolder = toLocal(layout, payload.originalsFolder);
-    const kept = join(originalsFolder, basename(sourcePath));
+    const { sourcePath, outputFolder, originalsFolder, held, replaces } = assertSafePreparation(layout, payload, job);
+    const kept = join(originalsFolder, held ? `${upgradeNaming.originalBase(job.jobId)}${extname(sourcePath)}` : basename(sourcePath));
     const keep = payload.disposition === 'keep';
     /** The source is a kept original (a later profile edit, "Prepare now" or "Prepare all"): one that fits is restored. */
     const fromOriginal = areaOf(layout, sourcePath) === 'originals';
-    /** The Unit's earlier primary, which a kept original's output replaces. */
-    const replaces = payload.replacesPath === undefined ? undefined : toLocal(layout, payload.replacesPath);
     const { naming } = payload;
+    const suffix = upgradeNaming.isIsolated(layout, sourcePath) ? upgradeNaming.outputSuffix(job.jobId) : '';
     const nameFor = (probe: ProbeSummary, ext: string) =>
-      'keepBaseName' in naming ? `${naming.keepBaseName}${ext}` : libraryFileName({ naming, units: payload.units, probe, ext });
+      'keepBaseName' in naming ? keptFileName(naming.keepBaseName, ext, suffix) : libraryFileName({ naming, units: payload.units, probe, ext, suffix });
     const fits = (probe: ProbeSummary) => compare(probe, target).fits;
     const probeOrNone = (path: string) => deps.probe(path, signal).catch((error: unknown) => (signal.aborted ? Promise.reject(error) : undefined));
 
     /** The source's sidecars go with it: to originals/ for `keep`. */
     const moveToOriginals = async (source: string) => {
       await mkdir(originalsFolder, { recursive: true });
-      for (const sidecar of await sidecarsOf(source)) await rename(sidecar.path, join(originalsFolder, basename(sidecar.path)));
+      const stem = basename(source, extname(source));
+      const keptStem = basename(kept, extname(kept));
+      for (const sidecar of await sidecarsOf(source)) {
+        const tail = basename(sidecar.path).slice(stem.length);
+        await rename(sidecar.path, join(originalsFolder, keptStem + tail));
+      }
       await rename(source, kept);
     };
     /** Whether a file's sidecars are the output's too: beside it, under the same base name. */
@@ -261,7 +313,9 @@ function handle(deps: PrepareDeps): JobHandler {
      */
     const findOutput = async (): Promise<{ path: string; probe: ProbeSummary; restored: boolean } | undefined> => {
       const lead = nameFor({ container: 'other', streams: [] }, '').split('[')[0]!;
-      const names = (await readdir(outputFolder).catch(() => [])).filter((name) => /\.(mp4|m4v|mkv)$/.test(name) && name.startsWith(lead)).sort();
+      const names = (await readdir(outputFolder).catch(() => []))
+        .filter((name) => /\.(mp4|m4v|mkv)$/.test(name) && (suffix ? name.endsWith(suffix + extname(name)) : name.startsWith(lead)))
+        .sort();
       for (const name of names) {
         const path = join(outputFolder, name);
         const info = await statIfExists(path);

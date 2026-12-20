@@ -16,10 +16,10 @@ services from the same worker image.
 
 ```text
                         Browser (Nuxt + Nuxt UI)
-                                 │  WebSocket: queries and mutations (admin or Viewer session)
+                                 │  WebSocket (admin or Viewer session)
                                  ▼
 ┌───────────────────────── Convex backend ─────────────────────────┐
-│ public queries/mutations: wrappers and results                  │
+│ public queries, mutations and actions: wrappers and results      │
 │ internal mutations: state machines, job queue, events, Issues    │
 │ actions: indexers (Newznab, Torznab, Nyaa), TMDB, TheXEM,        │
 │          Anime-Lists, Sonarr scene mappings, GitHub releases     │
@@ -60,7 +60,7 @@ the worker's are in `jobs/`, `sites/`, `scan/`, `library/` and
 for caller checks, exceptions and return schemas.
 
 Convex actions make only these outside calls: indexer searches, RSS and
-connection tests (`indexers/`), TMDB requests and images (`metadata/`),
+connection tests (`indexers/`), [TMDB requests and images](#existing-media-and-metadata) (`metadata/`),
 numbering data from TheXEM, Anime-Lists and Sonarr's scene mappings
 (`mapping/`), and the update check against
 GitHub releases (`updates.ts`). They never reach the worker, a download
@@ -87,7 +87,7 @@ One worker runs per installation. It:
 - subscribes to a reactive job queue and claims jobs per class, with a
   lease that its heartbeat renews every 20 seconds (`runtime/lease.ts`,
   `runtime/heartbeat.ts`);
-- runs each job class's handler: `download.submit`, `import`, `prepare`,
+- runs each [job class](packages/contracts/src/kinds.ts)'s handler: `download.submit`, `import`, `prepare`,
   `rung`, `maintenance` and `indexer` (a request for a site-definition
   indexer) in `jobs/`, and `watchImport` (watch history read from a
   Jellyfin database) in `watchImport/`;
@@ -175,9 +175,9 @@ the model:
   what a file is to a Unit: `primary` (the one the Player plays), `staged`
   (waiting for a preparation or to move into the library), `original` (a
   source kept under `/data/originals` when the profile keeps originals),
-  `alternate` (a missing file that came back beside the newer Primary that
-  replaced it), or `rung` (a lower-resolution copy of a primary for the
-  Player, under
+  `alternate` (an earlier copy the library keeps on disk, including a
+  missing file that came back beside the newer Primary that replaced it),
+  or `rung` (a lower-resolution copy of a primary for the Player, under
   `/data/ladder`, never linked through `fileUnits`). A file records
   where it came from (`download`, `scan` or `prepared`) and whether it fits
   the library's playback profile.
@@ -198,7 +198,7 @@ and every change appends an event in the same transaction.
 
 ### Searching
 
-Search triggers include subscribing to a Work, RSS, the daily
+[Search triggers](packages/backend/convex/pipeline/search.ts) include subscribing to a Work, RSS, the daily
 backfill, "Search now", a next-best search after a bad release, "Search
 and pick", and the weekly upgrade search. The code is in
 `packages/backend/convex/pipeline/`.
@@ -237,8 +237,7 @@ pipelineRun(grabId)
   steps.submitDownload   enqueue download.submit  → wait for the job
   (wait)                                          → wait for the download to finish
   steps.startImport      enqueue import           → wait for the job
-  steps.finish           file versions, Unit outcomes, clear the active Grab,
-                         resolve Issues, decide preparation
+  steps.finish           clear the active Grab, resolve Issues, decide preparation
 ```
 
 - **download.submit** (`apps/worker/src/jobs/downloadSubmit.ts`) fetches
@@ -253,7 +252,8 @@ pipelineRun(grabId)
   staged files into the library unless an upgrade needs preparation.
 
 `pipeline/steps.ts` holds the step mutations, and `jobs/results.ts`
-applies each job's result to its entity.
+applies each job's result to its entity. For an import, it records file
+versions and Unit outcomes before `steps.finish` runs.
 
 **Preparation runs outside the run.** `steps.finish` calls
 `preparation.decide` (`pipeline/preparation.ts`), which compares the file
@@ -281,11 +281,16 @@ every Rung recorded before a file check that finds its ladder folder
 missing, empty or gone. None of that raises an Issue. A failed Rung raises
 the preparation Issue while the primary keeps playing.
 
-**Upgrades** (`pipeline/upgrades.ts`). RSS and a weekly search look for a
-better release. A candidate must improve every playable Unit it covers.
+**[Quality upgrades](README.md#major-features)** (`pipeline/upgrades.ts`).
+A Grab counts as an upgrade if any Unit it covers already plays. For an
+automatic pick, the candidate must improve each such Unit and cover all
+Units that share its current file. You can override that rejection by
+picking the release by hand.
+
+A held upgrade stays `staged` while the old Primary plays.
 `steps.startImport` sets `holdUnlessFits` for upgrades. A file that needs
-preparation waits under `staging/held/<jobId>/` while the existing Primary
-continues to play.
+preparation waits under `staging/held/<jobId>/`.
+On promotion, `retireOldVersions` marks retained versions as `alternate`.
 
 **Cancel and delete.** `cancelGrab` (`pipeline/grabs.ts`) is the one way to stop a run,
 whether the user cancelled, unmonitored the Units or deleted the Work
@@ -327,8 +332,10 @@ release numbered differently from TMDB still matches the right episode.
 
 **The scan** (`packages/backend/convex/scan/`, `apps/worker/src/scan/`)
 walks the library folders for files omnarr doesn't know, matches them to
-Works and Units, and lets the user review and import them. A scanned file
-keeps its name and path.
+Works and Units, and lets the user review and import them. On import,
+omnarr moves a file to the library naming scheme if it doesn't recognise
+the name, you matched it by hand, it uses absolute numbering or it sits
+outside the Work's established folder. Other files keep their names and paths.
 
 ## Where things are
 

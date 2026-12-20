@@ -12,7 +12,7 @@ import {
 import type { StreamTarget } from '@omnarr/contracts/stream';
 
 import type { Doc, Id } from '../_generated/dataModel';
-import type { QueryCtx } from '../_generated/server';
+import type { MutationCtx, QueryCtx } from '../_generated/server';
 import { live, pendingRungsOf, withJobs } from '../lib/renditions';
 import { durationSecondsOf, primaryFileOf } from '../library/primary';
 import { streamSigner } from '../stream/sign';
@@ -119,7 +119,7 @@ export async function playableSourcesOf(ctx: QueryCtx, unitId: Id<'units'>): Pro
   return playable && { formats: playable.files.map(sourceFormatOf), rungDue: playable.rungDue };
 }
 
-export async function playInfo(ctx: QueryCtx, viewerId: string, unitId: Id<'units'>, now: number): Promise<PlayResult> {
+export async function playInfo(ctx: MutationCtx, viewerId: string, unitId: Id<'units'>, now: number): Promise<PlayResult> {
   const playable = await playableFilesOf(ctx, unitId);
   if (!playable) return { error: 'notPlayable' };
   const [primary] = playable.files;
@@ -138,6 +138,7 @@ export async function playInfo(ctx: QueryCtx, viewerId: string, unitId: Id<'unit
     Promise.all(audioTracksOf(primary, viewerId).map(async ({ target, ...track }): Promise<PlayAudio> => ({ ...track, remuxUrl: await sign(target) }))),
     preferencesOf(ctx, viewerId),
   ]);
+  if (!primary.everPlayed) await ctx.db.patch(primary._id, { everPlayed: true });
   const durationSeconds = durationSecondsOf(primary);
   const { watched, resumeSeconds } = unitWatch(await watchStateOf(ctx, viewerId, unitId), durationSeconds);
   return {

@@ -13,12 +13,16 @@ import type { Doc, Id } from '../convex/_generated/dataModel';
 import type { MutationCtx } from '../convex/_generated/server';
 import { recomputeUnits } from '../convex/lib/derivedState';
 import { raiseIssue } from '../convex/lib/issues';
+import { activeUnitsOfFile } from '../convex/library/naming';
+import { primaryFileOf } from '../convex/library/primary';
+import { promoteToPrimary, start } from '../convex/pipeline/preparation';
 import { UPGRADE_PAGE_SIZE, UPGRADE_READ_CAP, upgradeSearchPage } from '../convex/pipeline/upgrades';
+import { isTracked } from '../convex/scan/report';
 import { HEVC_PROBE, prepareWorker } from './fakePrepare';
 import { FITTING_PROBE, WEB_DL_PROBE, type FakeWorker } from './fakeWorker';
 import { pipelineHarness, release } from './harness';
 import { countingReads } from './reads';
-import { INDEXER_KEY, useFetchFakes } from './setup';
+import { INDEXER_KEY, useFetchFakes, worker } from './setup';
 
 const h = pipelineHarness();
 let w: FakeWorker;
@@ -92,6 +96,7 @@ async function seedPrimaryFile(
     await ctx.db.insert('fileVersions', { unitId, fileId, kind: 'primary', playbackProfileId: opts.playbackProfileId, fits: true });
     if (opts.markReady) await ctx.db.patch(unitId, { derivedState: 'ready', firstPlayableAt: Date.now() });
   }
+  return fileId;
 }
 
 beforeEach(async () => {
@@ -152,7 +157,141 @@ const list = (...items: FakeItem[]) => {
   useFetchFakes({ indexers: { 'indexer.fake': h.fake.handle } });
 };
 
+const deletedPaths = async () =>
+  (await h.all('jobs')).flatMap(({ payload }) => (payload?.class === 'maintenance' && payload.action === 'deleteLibraryFiles' ? payload.paths : []));
+
+async function earlierFile(scanned: boolean) {
+  const old = (await h.all('files'))[0]!;
+  const subtitle = old.path.replace(/\.mp4$/, '.en.srt');
+  await h.t.run((ctx) =>
+    ctx.db.patch(old._id, {
+      origin: scanned ? 'scan' : 'download',
+      everPlayed: false,
+      sidecars: [{ path: subtitle, format: 'srt', forced: false, sdh: false }],
+    }),
+  );
+  return { old, subtitle };
+}
+
+async function expectRetired({ old, subtitle }: Awaited<ReturnType<typeof earlierFile>>, kept: boolean) {
+  const primary = await h.t.run((ctx) => primaryFileOf(ctx, e1._id));
+  expect(primary?.release?.group).toBe('TIERONE');
+  const deletions = await deletedPaths();
+  for (const path of [old.path, subtitle]) expect(deletions.includes(path)).toBe(!kept);
+  expect(await h.t.run((ctx) => isTracked(ctx, old.path, old.inode))).toBe(kept);
+  if (kept) expect(await versions()).toContainEqual(expect.objectContaining({ kind: 'alternate', path: old.path }));
+}
+
+async function play() {
+  vi.stubEnv('STREAM_SIGNING_SECRET', 'test-stream-signing-secret-0123456789');
+  vi.stubEnv('STREAM_URL', 'https://stream.example.net');
+  try {
+    expect(await h.admin.mutation(api.api.player.play, { unitId: e1._id })).not.toHaveProperty('error');
+  } finally {
+    vi.unstubAllEnvs();
+  }
+}
+
 describe('an upgrade to a better release', () => {
+  test('a promotion before the first position save protects only the file selected for playback', async () => {
+    const earlier = await earlierFile(false);
+    await play();
+    list(TIER1);
+    await searchNow();
+    await runGrab({ probe: FITTING_PROBE, files: fitting(TIER1.title) });
+    await h.admin.mutation(api.api.player.savePosition, { unitId: e1._id, seconds: 10 });
+    await expectRetired(earlier, true);
+    expect((await h.t.run((ctx) => primaryFileOf(ctx, e1._id)))?.everPlayed).toBe(false);
+  });
+
+  test('a failed upgrade import leaves the primary and subtitle untouched', async () => {
+    const { old } = await earlierFile(false);
+    list(TIER1);
+    await searchNow();
+    await runGrab({ files: fitting('Harbour.Lights.S01E05') });
+    expect((await grabs()).at(-1)?.state).toBe('failed');
+    expect((await h.t.run((ctx) => primaryFileOf(ctx, e1._id)))?._id).toBe(old._id);
+    expect(await deletedPaths()).toEqual([]);
+  });
+
+  test('a queued swap for another path cannot retire a misread scanned primary or its subtitles', async () => {
+    const earlier = await earlierFile(true);
+    await h.t.run(async (ctx) => {
+      await ctx.db.patch(earlier.old._id, { path: earlier.old.path.replace('GRPB', 'PREVIOUS'), origin: 'prepared' });
+      const source = await seedPrimaryFile(ctx, {
+        unitIds: [e1._id],
+        playbackProfileId: (await ctx.db.get(h.libraries.series))!.playbackProfileId,
+        path: earlier.old.path.replace('/library/', '/originals/').replace('GRPB', 'TIERONE'),
+        inode: '2049:2',
+        release: parseRelease(TIER1.title, 'series'),
+      });
+      const original = (await ctx.db
+        .query('fileVersions')
+        .withIndex('by_file', (q) => q.eq('fileId', source))
+        .first())!;
+      await ctx.db.patch(original._id, { kind: 'original' });
+      await ctx.db.patch(source, { probe: WEB_DL_PROBE });
+      await start(ctx, source, 'profileEdit');
+    });
+    await h.t.run((ctx) => ctx.db.patch(earlier.old._id, { path: earlier.old.path, origin: 'scan', release: parseRelease('Harbour.Lights.S01E05', 'series') }));
+    const p = await prepareWorker(h.t);
+    const { payload } = await p.prepareNext();
+    expect(payload.replacesPath).toBe(earlier.old.path.replace('GRPB', 'PREVIOUS'));
+    await expectRetired(earlier, true);
+  });
+
+  test('retiring a path alias never queues the retained alternate or its subtitles', async () => {
+    const { old, subtitle } = await earlierFile(true);
+    await h.t.run(async (ctx) => {
+      const version = (await ctx.db.query('fileVersions').first())!;
+      await ctx.db.patch(version._id, { kind: 'alternate' });
+      const alias = await seedPrimaryFile(ctx, {
+        unitIds: [e1._id],
+        playbackProfileId: version.playbackProfileId,
+        path: old.path,
+        inode: old.inode,
+        release: UNTIERED_RELEASE,
+      });
+      await ctx.db.patch(alias, { sidecars: (await ctx.db.get(old._id))!.sidecars });
+    });
+    list(TIER1);
+    await searchNow();
+    await runGrab({ probe: FITTING_PROBE, files: fitting(TIER1.title) });
+    expect(await deletedPaths()).toEqual([]);
+    expect((await h.get(old._id))?.sidecars?.[0]?.path).toBe(subtitle);
+    expect((await h.t.run((ctx) => primaryFileOf(ctx, e1._id)))?.release?.group).toBe('TIERONE');
+  });
+  test.each(['scanned', 'played', 'legacy play'] as const)('a direct import keeps the %s file and subtitles out of deletion and re-scan', async (kind) => {
+    const earlier = await earlierFile(kind === 'scanned');
+    if (kind === 'played') {
+      await play();
+      await h.admin.mutation(api.api.player.savePosition, { unitId: e1._id, seconds: 2640 });
+      await h.admin.mutation(api.api.player.setWatched, { unitId: e1._id, watched: false });
+    }
+    if (kind === 'legacy play')
+      await h.t.run(async (ctx) => {
+        await ctx.db.patch(earlier.old._id, { everPlayed: undefined });
+        await ctx.db.insert('watchStates', { viewerId: 'earlier', unitId: e1._id, positionSeconds: 0, watched: true, updatedAt: Date.now() });
+      });
+    list(TIER1);
+    await searchNow();
+    await runGrab({ probe: FITTING_PROBE, files: fitting(TIER1.title) });
+    await expectRetired(earlier, true);
+    if (kind !== 'scanned') return;
+    const { scanRunId } = await h.admin.mutation(api.api.scan.start, { trigger: 'manual' });
+    const scan = (await w.claim('maintenance', 5)).find(({ payload }) => payload.class === 'maintenance' && payload.action === 'scanLibrary')!;
+    const { path, sizeBytes, inode } = earlier.old;
+    const untracked = await h.t.mutation(api.scan.report.reportBatch, {
+      ...worker,
+      scanRunId,
+      jobId: scan.jobId,
+      leaseEpoch: scan.leaseEpoch,
+      entries: [{ path, sizeBytes, inode }],
+    });
+    expect(untracked).toEqual([]);
+    expect((await h.t.run((ctx) => primaryFileOf(ctx, e1._id)))?.release?.group).toBe('TIERONE');
+  });
+
   test('Search now on a ready Unit runs an upgrade search, and the better release starts an upgrade Grab', async () => {
     list(TIER1);
     await searchNow();
@@ -178,8 +317,32 @@ describe('an upgrade to a better release', () => {
     expect(timeline.runs[0]).toMatchObject({ grabId: grab._id, kind: 'upgrade' });
   });
 
+  test.each(['scanned', 'played', 'unplayed'] as const)('a direct upgrade checks a %s original separately from its unplayed prepared copy', async (kind) => {
+    const earlier = await earlierFile(kind === 'scanned');
+    if (kind === 'played') await play();
+    const [version] = await h.all('fileVersions');
+    const preparedPath = earlier.old.path.replace('GRPB', 'PREPARED');
+    await h.t.run(async (ctx) => {
+      await ctx.db.patch(version!._id, { kind: 'original' });
+      await seedPrimaryFile(ctx, {
+        playbackProfileId: version!.playbackProfileId,
+        path: preparedPath,
+        inode: '2049:2',
+        release: UNTIERED_RELEASE,
+        unitIds: [e1._id],
+      });
+      const prepared = await primaryFileOf(ctx, e1._id);
+      await ctx.db.patch(prepared!._id, { origin: 'prepared', everPlayed: false, role: 'rendition' });
+    });
+    list(TIER1);
+    await searchNow();
+    await runGrab({ probe: FITTING_PROBE, files: fitting(TIER1.title) });
+    await expectRetired(earlier, kind !== 'unplayed');
+    expect(await deletedPaths()).toContain(preparedPath);
+  });
+
   test('a fitting upgrade file becomes the primary in place and probed, and the old file is deleted', async () => {
-    const [old] = await versions();
+    const earlier = await earlierFile(false);
     list(TIER1);
     await searchNow();
     await w.submitAll();
@@ -195,8 +358,7 @@ describe('an upgrade to a better release', () => {
     expect(now[0]!.path).toContain('TIERONE');
     expect((await unit()).derivedState).toBe('ready');
     expect((await rowOf()).upgrading).toBeUndefined();
-    const deletions = (await h.all('jobs')).filter((job) => job.payload?.class === 'maintenance' && job.payload.action === 'deleteLibraryFiles');
-    expect(deletions.flatMap((job) => (job.payload as { paths: string[] }).paths)).toContain(old!.path);
+    await expectRetired(earlier, false);
   });
 
   test('a later tier-2 release is rejected with notAnUpgrade, because the tier-1 file meets the cutoff', async () => {
@@ -296,9 +458,22 @@ describe('an upgrade file that needs preparation waits under staging/held', () =
     expect(prepare.payload).toMatchObject({
       sourcePath: expect.stringMatching('^/data/staging/held/'),
       outputFolder: old.path.slice(0, old.path.lastIndexOf('/')),
-      replacesPath: old.path,
     });
+    expect(prepare.payload).not.toHaveProperty('replacesPath');
     expect((await grabs()).at(-1)).toMatchObject({ kind: 'upgrade', state: 'done' });
+  });
+
+  test.each(['scanned', 'played during preparation', 'unplayed'] as const)('a held upgrade retires a %s primary only after preparation', async (kind) => {
+    const earlier = await earlierFile(kind === 'scanned');
+    await heldUpgrade();
+    if (kind === 'played during preparation') {
+      await play();
+      expect(await h.admin.mutation(api.api.player.savePosition, { unitId: e1._id, seconds: 2640 })).toEqual({ watched: true, resumeSeconds: null });
+    }
+    const p = await prepareWorker(h.t);
+    await p.prepareNext();
+    await h.settle();
+    await expectRetired(earlier, kind !== 'unplayed');
   });
 
   test('the prepared upgrade swaps in: it becomes the primary once prepared, and the old file and the held source are gone', async () => {
@@ -435,6 +610,39 @@ describe('an old file that holds two episodes', () => {
 
     expect(await candidateOf(E2_TIER1.title)).toMatchObject({ outcome: 'rejected', reason: 'partialUpgrade' });
     expect((await grabs()).filter((grab) => grab.kind === 'upgrade')).toEqual([]);
+  });
+
+  test('a retained pair still prepares for the remaining episode alone and allows its upgrade', async () => {
+    const pair = (await h.all('files')).find((file) => file.path === pairPath)!;
+    const pending = await h.t.run(async (ctx) => {
+      await ctx.db.patch((await ctx.db.get(h.libraries.series))!.playbackProfileId, { keepOriginal: true });
+      await ctx.db.patch(pair._id, { everPlayed: true, probe: WEB_DL_PROBE });
+      const rendition = await start(ctx, pair._id, 'import');
+      const output = await seedPrimaryFile(ctx, {
+        unitIds: [e2._id],
+        playbackProfileId: (await ctx.db.get(h.libraries.series))!.playbackProfileId,
+        path: pairPath.replace('E02-E03', 'E02'),
+        inode: '2049:24',
+        release: parseRelease(E2_TIER1.title, 'series'),
+      });
+      await promoteToPrimary(ctx, output, [e2._id], { retireOld: true });
+      return rendition;
+    });
+    expect((await h.get(pending!))?.state).toBe('pending');
+    expect((await h.t.run((ctx) => activeUnitsOfFile(ctx, pair._id))).map((u) => u._id)).toEqual([e3._id]);
+    expect(await pathsOf(e2._id)).toContain(pairPath);
+    expect(await deletedPaths()).toEqual([]);
+    list(PAIR, E3_TIER1);
+    await search(e3);
+    expect(await candidateOf(E3_TIER1.title)).toMatchObject({ outcome: 'picked' });
+    const p = await prepareWorker(h.t);
+    await p.prepareNext();
+    expect((await h.all('fileVersions')).filter((v) => v.fileId === pair._id).map((v) => [v.unitId, v.kind])).toEqual([
+      [e2._id, 'alternate'],
+      [e3._id, 'original'],
+    ]);
+    expect((await h.t.run((ctx) => primaryFileOf(ctx, e2._id)))?.inode).toBe('2049:24');
+    expect((await h.t.run((ctx) => primaryFileOf(ctx, e3._id)))?.origin).toBe('prepared');
   });
 
   test('a release of both its episodes is an upgrade', async () => {

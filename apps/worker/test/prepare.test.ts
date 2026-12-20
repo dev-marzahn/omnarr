@@ -7,7 +7,7 @@
 import { readFileSync } from 'node:fs';
 import { copyFile, link, mkdir, mkdtemp, readdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join, relative } from 'node:path';
+import { basename, join, relative } from 'node:path';
 
 import {
   compare,
@@ -513,19 +513,79 @@ describe('the prepare job', () => {
       return { source, old };
     }
 
-    test('replace: the output goes into the old primary’s folder, the old primary and the held file go, and so does the held folder', async () => {
+    test('a held upgrade never resumes from or overwrites an earlier video, subtitle or kept original with the planned name', async () => {
+      const { source } = await heldUpgrade();
+      await mkdir(originalsSeason(), { recursive: true });
+      const earlier = [join(season(), `${OUTPUT}.mp4`), join(season(), `${OUTPUT}.en.srt`), join(originalsSeason(), '1.mkv')];
+      for (const path of earlier) await writeFile(path, 'earlier');
+      const lease = await job(source, { disposition: 'keep' });
+      const result = full(await fastHandler()(lease, ctx()));
+      expect(result.outputPath).not.toBe(earlier[0]);
+      expect(result.originalPath).not.toBe(earlier[2]);
+      expect(full(await fastHandler()(lease, ctx())).outputPath).toBe(result.outputPath);
+      const next = await job(result.originalPath!, { disposition: 'keep', replacesPath: toData(result.outputPath) });
+      const second = full(await fastHandler()(backend.lease(next.payload, 'job2'), ctx()));
+      expect(second.outputPath).not.toBe(earlier[0]);
+      for (const path of earlier) expect(await readFile(path, 'utf8')).toBe('earlier');
+    });
+
+    test('a long held member and its subtitle keep a shared retry-stable stem without overwriting an older subtitle', async () => {
+      const stem = 'x'.repeat(247);
+      const source = await place('webdl.mkv', join(layout.held, 'import1'), `${stem}.mkv`);
+      await writeFile(join(layout.held, 'import1', `${stem}.en.srt`), 'new');
+      await mkdir(originalsSeason(), { recursive: true });
+      const earlier = join(originalsSeason(), `${stem}.en.srt`);
+      await writeFile(earlier, 'old');
+      const lease = await job(source, { disposition: 'keep', units: [{ season: 1, episode: 2, title: '月'.repeat(100) }] });
+      const result = full(await fastHandler()(lease, ctx()));
+      expect(basename(result.outputPath)).toContain('S01E02');
+      expect(basename(result.outputPath)).toContain('[WEBDL-1080p][AAC 2.0][h264]-GRP (upgrade-job1)');
+      const subtitle = result.originalPath!.replace(/\.mkv$/, '.en.srt');
+      expect(result.originalSidecars?.map(({ path }) => path)).toEqual([subtitle]);
+      expect(await readFile(subtitle, 'utf8')).toBe('new');
+      expect(await readFile(earlier, 'utf8')).toBe('old');
+      expect(full(await fastHandler()(lease, ctx())).originalPath).toBe(result.originalPath);
+    });
+
+    test.each<[string, Partial<PreparePayload>]>([
+      ['empty originalsFolder', { originalsFolder: '' }],
+      ['originalsFolder outside originals', { originalsFolder: '/data/library/series' }],
+      ['originalsFolder traversal', { originalsFolder: '/data/originals/../library/series' }],
+      ['empty outputFolder', { outputFolder: '' }],
+      ['outputFolder outside library', { outputFolder: '/data/originals/series' }],
+      ['outputFolder traversal', { outputFolder: '/data/library/../originals/series' }],
+      ['empty sourcePath', { sourcePath: '' }],
+      ['sourcePath outside library/originals/held', { sourcePath: '/data/downloads/1.mkv' }],
+      ['sourcePath traversal', { sourcePath: '/data/library/../downloads/1.mkv' }],
+      ['empty replacesPath', { replacesPath: '' }],
+      ['replacesPath outside library', { replacesPath: '/data/originals/series/old.mp4' }],
+      ['replacesPath traversal', { replacesPath: '/data/library/../library/series/old.mp4' }],
+      ['empty keepBaseName', { naming: { keepBaseName: '' } }],
+      ['dotdot keepBaseName', { naming: { keepBaseName: '..' } }],
+      ['traversal keepBaseName', { naming: { keepBaseName: '../escape' } }],
+    ])('refuses unsafe preparation payload (%s) before moving files', async (_label, overrides) => {
+      const { source, old } = await heldUpgrade();
+      const lease = await job(source, { disposition: 'keep', ...overrides });
+      await expect(fastHandler()(lease, ctx())).rejects.toThrow(/unsafe/i);
+      expect(await stat(source)).toBeDefined();
+      expect(await readFile(old, 'utf8')).toBe('the primary that plays now');
+    });
+
+    test('even a previously queued held job leaves the earlier primary for the backend to retire', async () => {
       const { source, old } = await heldUpgrade();
       const result = full(await fastHandler()(await job(source, { replacesPath: toData(old) }), ctx()));
-      expect(result.outputPath).toBe(join(season(), `${OUTPUT}.mp4`));
-      expect(await ls(season())).toEqual([`${OUTPUT}.de.srt`, `${OUTPUT}.en.srt`, `${OUTPUT}.mp4`]);
+      const stem = `${OUTPUT} (upgrade-job1)`;
+      expect(result.outputPath).toBe(join(season(), `${stem}.mp4`));
+      expect(await readFile(old, 'utf8')).toBe('the primary that plays now');
+      expect(await ls(season())).toEqual([basename(old), `${stem}.de.srt`, `${stem}.en.srt`, `${stem}.mp4`].sort((a, b) => a.localeCompare(b)));
       expect(await ls(layout.held)).toEqual([]);
     });
 
     test('keep: the held file becomes the original under originals/, and the held folder goes', async () => {
       const { source, old } = await heldUpgrade();
       const result = full(await fastHandler()(await job(source, { disposition: 'keep', replacesPath: toData(old) }), ctx()));
-      expect(result.originalPath).toBe(join(originalsSeason(), '1.mkv'));
-      expect(await ls(originalsSeason())).toEqual(['1.mkv']);
+      expect(result.originalPath).toBe(join(originalsSeason(), 'upgrade-job1.mkv'));
+      expect(await ls(originalsSeason())).toEqual(['upgrade-job1.mkv']);
       expect(await ls(layout.held)).toEqual([]);
     });
   });

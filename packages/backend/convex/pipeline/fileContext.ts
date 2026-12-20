@@ -1,13 +1,13 @@
 import type { Doc, Id } from '../_generated/dataModel';
 import type { QueryCtx } from '../_generated/server';
-import { folderOf, unitsOfFile } from '../library/naming';
+import { folderOf, activeUnitsOfFile } from '../library/naming';
 
 export type FileContext = { file: Doc<'files'>; units: Doc<'units'>[]; work: Doc<'works'>; library: Doc<'libraries'>; profile: Doc<'playbackProfiles'> };
 
 export async function contextOf(ctx: QueryCtx, fileId: Id<'files'>): Promise<FileContext | null> {
   const file = await ctx.db.get(fileId);
   if (!file) return null;
-  const units = await unitsOfFile(ctx, fileId);
+  const units = await activeUnitsOfFile(ctx, fileId);
   const work = units[0] ? await ctx.db.get(units[0].workId) : null;
   const library = work ? await ctx.db.get(work.libraryId) : null;
   const profile = library ? await ctx.db.get(library.playbackProfileId) : null;
