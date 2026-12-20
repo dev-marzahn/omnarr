@@ -44,7 +44,7 @@
     "node": ">=22.18.0"
   },
   "catalog": {
-    "@convex-dev/better-auth": "0.13.0",
+    "@convex-dev/better-auth": "0.13.1",
     "@ctrl/video-filename-parser": "5.13.1",
     "@convex-dev/migrations": "^0.3.8",
     "@convex-dev/workflow": "0.4.10",
