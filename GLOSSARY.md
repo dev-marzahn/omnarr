@@ -1,6 +1,4 @@
-# omnarr
-
-One self-hosted app that finds series, movies and anime, downloads them, prepares them to direct-play and plays them.
+# Glossary
 
 ## People
 
@@ -9,7 +7,7 @@ The account that runs the installation: library, indexers, downloads, Issues and
 _Avoid_: User, owner
 
 **Viewer**:
-An account that only watches: it browses and plays the library and keeps its own watch state, and never sees how the media got there.
+An account with access to browse and play the library and keep its own Watch state. Managing the installation requires Admin access.
 _Avoid_: User, member, profile
 
 ## Playback
@@ -19,7 +17,7 @@ omnarr's own playback client, which plays prepared files as stored, with no tran
 _Avoid_: Jellyfin, client
 
 **Primary**:
-A Unit's full-quality file, prepared to fit the library's ticked Platforms.
+A Unit's full-quality playback file. Downloads get automatic preparation for the selected Platforms. Scanned files get preparation on demand.
 _Avoid_: Main file, source, original
 
 **Universal ladder**:

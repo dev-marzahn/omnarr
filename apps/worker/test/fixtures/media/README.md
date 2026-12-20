@@ -1,12 +1,10 @@
 # Media fixtures
 
-Small media files and recorded ffprobe output for the worker's media tests: `probe.test.ts`, `subtitles.test.ts`, `archives.test.ts`, and the prepare job's tests. Everything here is committed; CI never regenerates it.
-
-The tests that run real tools (`ffmpeg`, `ffprobe`, `lsar`, `unar`) skip with a `NOTICE:` line on stderr when a tool is missing. With `OMNARR_REQUIRE_MEDIA_TOOLS=1` (CI's worker-image job) a missing tool fails them instead (`tools.ts`).
+Media and ffprobe output for the worker's tests and the `scan` e2e scenario. See [CONTRIBUTING.md](../../../../../CONTRIBUTING.md#media-fixtures) for fixture policy and missing tools.
 
 ## Generated media
 
-Made by `scripts/make-media-fixtures.ts` (`bun run --cwd scripts make-media-fixtures`) from ffmpeg's `testsrc2` and `sine` sources, with Homebrew ffmpeg 8.0.1. All the generator's commands are in that file.
+[The generator](../../../../../scripts/make-media-fixtures.ts) uses `testsrc2` and `sine` with Homebrew ffmpeg 8.0.1 for these recordings.
 
 | File              | What it is                                                                                                                                                           | For                                                                                      |
 | ----------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------- |
@@ -22,30 +20,30 @@ The HDR10 file is encoded twice: the first libx265 pass writes the mastering and
 
 **PGS and VobSub.** ffmpeg has no PGS encoder and can't turn text into bitmaps, so the generator writes a two-event PGS stream byte by byte (`pgs()`: each event a white 100×20 box) and muxes it with `-c:s copy`. The VobSub track is ffmpeg's `dvdsub` encoder run on that PGS stream, with `-fix_sub_duration` so its clearing events end.
 
-`cut-short.mkv` was first made from a 4 s source, whose transcode came out 1.94 s short, inside the check's 2 s tolerance. It was made again from an 8 s source with the generator's command for it alone (Homebrew ffmpeg 8.0.1), so a transcode now comes out about 4 s short and fails the check as it is; its probe JSON was recorded again. `e2e/fakes/usenet/media/` holds a copy of it and of `webdl.mkv` for the e2e releases.
+The duration mismatch in `cut-short.mkv` exceeds the output check's 2 s tolerance (`durationToleranceMs`).
 
-**A 10-minute file** (not committed): `node scripts/make-media-fixtures.ts --long <dir>` also writes `<dir>/hevc-10min.mkv`, 10 minutes of 1920×1080 HEVC Main 10 (libx265 `ultrafast`, 1 Mbit/s) with E-AC-3 5.1 at 384 kbit/s. On the author's Mac the whole generator run took 64 s and the file came to 104 MB. The e2e doesn't use it: `e2e/stack.ts` makes a 3-minute file of the same kind in the worker image (`e2e/fakes/usenet/media/README.md` says why).
+**A 10-minute file** (not committed): `node scripts/make-media-fixtures.ts --long <dir>` also writes `<dir>/hevc-10min.mkv`, 10 minutes of 1920×1080 HEVC Main 10 (libx265 `ultrafast`, 1 Mbit/s) with E-AC-3 5.1 at 384 kbit/s, about 104 MB. For the e2e transcode source, see [Sample media](../../../../../e2e/fakes/usenet/media/README.md).
 
-Matroska files get random UIDs, so a rerun changes their bytes but not their ffprobe JSON; `fits.mp4` comes out byte for byte the same.
+Matroska files get random UIDs, so a rerun changes their bytes but not their ffprobe JSON; with Homebrew ffmpeg 8.0.1, `fits.mp4`, `cover-art.mp4` and `interlaced.m2ts` come out byte for byte the same.
 
 ## ffprobe JSON (`probe/`)
 
 - **Recorded:** `<fixture>.json` is `ffprobe -v error -print_format json -show_format -show_streams <fixture>`, and `hevc-hdr10.mkv.frames.json` is `ffprobe -v error -print_format json -select_streams v:0 -read_intervals %+#1 -show_frames -show_entries frame=side_data_list hevc-hdr10.mkv`, both run by the generator with ffprobe 8.0.1 from this folder and re-indented to two spaces.
-- **Hand-written in ffprobe's shape, not recorded:** `handwritten-dv-p8.1.mkv.json` (Dolby Vision profile 8.1, HDR10 base layer), `handwritten-dv-p5.mp4.json` (profile 5, no base-layer compatibility, no colour tags), `handwritten-hdr10plus.mkv.json` and `handwritten-hdr10plus.mkv.frames.json` (HDR10+). These should be recorded from public sample files (the Kodi test samples), but those are hundreds of megabytes each behind file-hosting links, so they weren't fetched, and ffmpeg can't make Dolby Vision or HDR10+ metadata from a test source. The side-data entries use ffprobe's names and keys (`DOVI configuration record` with `dv_profile` and `dv_bl_signal_compatibility_id`; `HDR Dynamic Metadata SMPTE2094-40 (HDR10+)`; `Mastering display metadata`; `Content light level metadata`) as `fftools/ffprobe.c` prints them, and the values are invented. Replace them with recordings when a sample is at hand.
+- **Hand-written in ffprobe's shape, not recorded:** `handwritten-dv-p8.1.mkv.json` (Dolby Vision profile 8.1, HDR10 base layer), `handwritten-dv-p5.mp4.json` (profile 5, no base-layer compatibility, no colour tags), `handwritten-hdr10plus.mkv.json` and `handwritten-hdr10plus.mkv.frames.json` (HDR10+). The side-data entries include `DOVI configuration record` with `dv_profile` and `dv_bl_signal_compatibility_id`, `HDR Dynamic Metadata SMPTE2094-40 (HDR10+)`, `Mastering display metadata` and `Content light level metadata`.
 
 ## RAR sets (`rar/`)
 
-Each set holds one file, a copy of `fits.mp4` as it was made (112,323 bytes, sha256 `213454f7ecb7cb3fe59bc44b1c05919c55294de793e2a468a047081062405261`), stored (`-m0`), in 40 KiB volumes.
+Each set holds one file, a copy of `fits.mp4` as it was made (112,323 bytes, sha256 `213454f7ecb7cb3fe59bc44b1c05919c55294de793e2a468a047081062405261`), stored without compression (`-m0`). Only `rar4`, `rar5` and `truncated` split the archive into volumes of up to 40 KiB. Each encrypted set is a single `.rar` file.
 
-They were made with RARLAB's `rar` 6.24 (the trial build `rarlinux-x64-624.tar.gz`, sha256 `88e22a8e84125c947637bbf28c746e338a0a63279d80f9f9d7373603875db1eb`) in a throwaway `debian:trixie-slim` `linux/amd64` container. RAR 7, which Debian's non-free `rar` package now ships, can't write RAR4 any more (`-ma4` was removed). Only the archives are committed; the free `unar` reads them in the worker image.
+Use RARLAB's `rar` 6.24 trial build (`rarlinux-x64-624.tar.gz`, sha256 `88e22a8e84125c947637bbf28c746e338a0a63279d80f9f9d7373603875db1eb`). RAR 7 can't create RAR4 archives (`-ma4`). Create the output folders alongside the input folder before running these commands.
 
-| Folder               | Command (in a folder holding `Show.S01E0n.mp4`)                                                                      |
-| -------------------- | -------------------------------------------------------------------------------------------------------------------- |
-| `rar4/`              | `rar a -ma4 -m0 -v40k -vn ../rar4/Show.S01E01.rar Show.S01E01.mp4` → `.rar`, `.r00`, `.r01`                          |
-| `rar5/`              | `rar a -ma5 -m0 -v40k ../rar5/Show.S01E02.rar Show.S01E02.mp4` → `.part1.rar` … `.part3.rar`                         |
-| `encrypted/`         | `rar a -ma5 -m0 -psecret ../encrypted/Show.S01E03.rar Show.S01E03.mp4` (file data encrypted, names visible)          |
-| `encrypted-headers/` | `rar a -ma5 -m0 -hpsecret ../encrypted-headers/Show.S01E04.rar Show.S01E04.mp4` (names encrypted too)                |
-| `truncated/`         | `rar a -ma5 -m0 -v40k ../truncated/Show.S01E05.rar Show.S01E05.mp4`, then `truncate -s <half> Show.S01E05.part3.rar` |
+| Folder               | Command (in a folder holding `Show.S01E0n.mp4`)                                                                                  |
+| -------------------- | -------------------------------------------------------------------------------------------------------------------------------- |
+| `rar4/`              | `rar a -ma4 -m0 -v40k -vn ../rar4/Show.S01E01.rar Show.S01E01.mp4` → `.rar`, `.r00`, `.r01`                                      |
+| `rar5/`              | `rar a -ma5 -m0 -v40k ../rar5/Show.S01E02.rar Show.S01E02.mp4` → `.part1.rar` … `.part3.rar`                                     |
+| `encrypted/`         | `rar a -ma5 -m0 -psecret ../encrypted/Show.S01E03.rar Show.S01E03.mp4` (file data encrypted, names visible)                      |
+| `encrypted-headers/` | `rar a -ma5 -m0 -hpsecret ../encrypted-headers/Show.S01E04.rar Show.S01E04.mp4` (names encrypted too)                            |
+| `truncated/`         | `rar a -ma5 -m0 -v40k ../truncated/Show.S01E05.rar Show.S01E05.mp4`, then `truncate -s 15459 ../truncated/Show.S01E05.part3.rar` |
 
 What `unar` 1.10.8 (Debian trixie's `unar 1.10.8+ds1-9`) does with them, as `archives.ts` relies on:
 

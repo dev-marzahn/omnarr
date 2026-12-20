@@ -16,17 +16,14 @@
 
 omnarr replaces Prowlarr, Sonarr, Radarr and Jellyfin, and the wiring between them and your download clients. It runs NZBGet and qBittorrent for you and configures them itself. When a download fails, it tells you why and what to do in one place.
 
-Status: 100.0.0, the first release. Everything below works today.
-
 ## Major features
 
 - **One library.** Series, movies and anime in one place. Add a title from TMDB, choose the seasons and episodes to follow, and see each episode's state at a glance.
 - **Indexers built in.** Newznab and Torznab indexers, Nyaa, and public sites from Prowlarr's indexer definitions, with health and rate limits on one page. No Prowlarr or Jackett needed.
 - **Download clients you never open.** omnarr runs and configures NZBGet for Usenet and qBittorrent for torrents, seeds to your goal, and can route torrents through a VPN (gluetun) that stops traffic when the tunnel drops.
-- **Explains every pick.** Release profiles decide what to grab. Every candidate keeps its score and the reasons it was picked or rejected, and you can search yourself and pick by hand.
-- **Automatic recovery.** See [when omnarr tries the next-best release](ARCHITECTURE.md#jobs-and-failures) after a stalled torrent, missing articles or a wrong episode.
+- **Release choices.** Compare scores and rejection reasons in search results, pick by hand or let a release profile choose. See [when omnarr tries another release](ARCHITECTURE.md#jobs-and-failures).
 - **Quality upgrades.** omnarr checks RSS and runs a weekly search for better releases. The upgrade plays by default. The old primary file and its original each stay on disk if you scanned that file or anyone has played it. omnarr can delete an unplayed download or an unplayed prepared copy, even one made from a scanned original.
-- **Files that direct-play.** Tick your platforms (desktop browser, Android phone, Android TV, Fire TV) and omnarr prepares files with ffmpeg so the Player can direct-play them, with optional lower-resolution rungs for slow connections. If preparation fails, the original stays playable.
+- **Playback profiles.** Choose your platforms (desktop browser, Safari, Android phone, Android TV, Fire TV) and resolutions. See [how preparation and quality upgrades work](ARCHITECTURE.md#the-run).
 - **Built-in Player.** Watch in a browser or on Fire TV and Android TV with per-Viewer accounts, resume positions and watched marks. Library folders keep Jellyfin-safe names so your media stays portable.
 - **Brings your existing media.** A scan finds the files already in your library folders, matches them to titles and lets you review what it couldn't match.
 - **Problems in one place.** The Issues page lists what needs you, most with a fix action. Each episode has a timeline of every search, download and import, and a support bundle collects what a bug report needs.
@@ -65,14 +62,7 @@ Status: 100.0.0, the first release. Everything below works today.
 
 ## Install
 
-You need Docker Engine and Docker Compose 2.24 or later, with all media on one filesystem.
-
-1. Download `compose.yml` and `compose.vpn.yml` from the [latest release](https://github.com/dev-marzahn/omnarr/releases/latest) into an empty folder. They pull the `ghcr.io/dev-marzahn/omnarr-*` images of that release.
-2. Run `docker compose up -d`. No `.env` is needed.
-3. Run `docker compose logs setup` and copy the setup password it printed.
-4. Open `http://<this host>:3000`, create the admin account with it, and follow the first run: indexer, Usenet provider, torrents, your devices and the metadata key.
-
-Existing media goes in `library/series` (series and anime) and `library/movies` in the media folder (`./data` by default). Settings, the VPN, remote access behind your own HTTPS proxy, upgrades, backups and the password reset are in [docs/install.md](docs/install.md). Your install's state lives in Docker volumes, not in the install folder.
+omnarr runs on Docker Compose. The [installation guide](docs/install.md) lists the requirements and which release files to download. It covers first start, configuration, VPN setup, remote access behind your own HTTPS proxy, upgrades, backups, password reset and the TV app.
 
 ## Data sources
 
@@ -81,6 +71,7 @@ This product uses TMDB and the TMDB APIs but is not endorsed, certified, or othe
 - [TMDB](https://www.themoviedb.org): titles, posters, seasons and air dates.
 - [TheXEM](https://thexem.info): scene numbering, credited with thanks.
 - [Anime-Lists](https://github.com/Anime-Lists/anime-lists): anime numbering and AniDB links, credited with thanks.
+- Sonarr's scene mappings: scene titles and season numbers for series.
 
 Each installation fetches these sources itself; the project publishes none of their data.
 
