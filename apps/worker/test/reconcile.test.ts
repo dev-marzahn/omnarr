@@ -290,7 +290,7 @@ describe('an active item missing from the client', () => {
   });
 
   test('an item that shows again between the passes starts the count over', async () => {
-    const ref = tracked();
+    tracked();
     const item = client.items[0]!;
     const r = reconciler();
     client.items = [];
@@ -300,7 +300,6 @@ describe('an active item missing from the client', () => {
     client.items = [];
     await r.pass();
     expect(missing()).toEqual([]);
-    void ref;
   });
 
   test("a pass that can't list the client doesn't count", async () => {
@@ -503,7 +502,7 @@ describe('torrents', () => {
     const seeding = { stage: 'completed' as const, status: { stage: 'stalledUP', progress: 1, raw: {} } };
 
     test('1. stopped with its goal met: seedingDone with the final ratio and seed time, on every pass until it leaves', async () => {
-      const ref = torrent('completed', {
+      torrent('completed', {
         ...seeding,
         stopped: true,
         ratio: 3.1,
@@ -523,7 +522,6 @@ describe('torrents', () => {
         },
         expect.objectContaining({ outcome: 'seedingDone' }),
       ]);
-      void ref;
     });
 
     test('1. the ratio alone can meet the goal', async () => {
@@ -599,7 +597,7 @@ describe('torrents', () => {
     });
 
     test('3. missing files is a seeding problem on the client report; after an hour, seedingLost', async () => {
-      const ref = torrent('completed', {
+      torrent('completed', {
         stage: 'failed',
         problem: 'missingFiles',
         failureCode: 'unknownClientFailure',
@@ -617,7 +615,6 @@ describe('torrents', () => {
       now += 1;
       await pass.pass();
       expect(outcomes()).toEqual([expect.objectContaining({ outcome: 'seedingLost', clientStatus: { stage: 'missingFiles', progress: 1, raw: {} } })]);
-      void ref;
     });
 
     test('3. a problem that clears is dropped from the report', async () => {

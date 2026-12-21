@@ -10,8 +10,18 @@ const profiles = (t: ReturnType<typeof setup>) => t.run((ctx) => ctx.db.query('r
 
 test('a reference seed runs once per deployment, and a later one still runs', async () => {
   const t = setup();
-  const profile: ReferenceSeed = { name: '0001_profile', apply: async (ctx) => void (await ctx.db.insert('releaseProfiles', shippedProfile())) };
-  const later: ReferenceSeed = { name: '0002_more', apply: async (ctx) => void (await ctx.db.insert('releaseProfiles', shippedProfile('anime-1080p'))) };
+  const profile: ReferenceSeed = {
+    name: '0001_profile',
+    apply: async (ctx) => {
+      await ctx.db.insert('releaseProfiles', shippedProfile());
+    },
+  };
+  const later: ReferenceSeed = {
+    name: '0002_more',
+    apply: async (ctx) => {
+      await ctx.db.insert('releaseProfiles', shippedProfile('anime-1080p'));
+    },
+  };
 
   expect(await t.run((ctx) => applyReferenceSeeds(ctx, [profile]))).toEqual(['0001_profile']);
   expect(await t.run((ctx) => applyReferenceSeeds(ctx, [profile]))).toEqual([]);

@@ -99,7 +99,10 @@ const RESTART_STEP = 'If the tunnel works, run docker compose restart gluetun.';
  * the rest of their `vpnWaitRetryMs`.
  */
 async function applyVpn(ctx: MutationCtx, row: Doc<'downloadClients'>, vpn: VpnRuntime): Promise<void> {
-  if (vpn.state === 'down') return void (await raiseIssue(ctx, { code: 'vpnDown', detail: vpn.exitIpMissing ? `${DOWN} ${RESTART_STEP}` : DOWN }));
+  if (vpn.state === 'down') {
+    await raiseIssue(ctx, { code: 'vpnDown', detail: vpn.exitIpMissing ? `${DOWN} ${RESTART_STEP}` : DOWN });
+    return;
+  }
   if (vpn.state === 'notActive') {
     if (row.vpn) await raiseIssue(ctx, { code: 'vpnDown', detail: NOT_ACTIVE });
     return;

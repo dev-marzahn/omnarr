@@ -96,11 +96,10 @@ export const fetch = internalAction({
         matched = matches.length;
         for (const m of matches) {
           const work = works.find((w) => w.work.id === m.workId)!;
-          const match = matchUnits(
-            m.resolved as Parameters<typeof matchUnits>[0],
-            { unitIds: m.unitIds as never, wantedUnitIds: m.unitIds as never },
-            parsed[m.index]!,
-          );
+          const match = matchUnits(m.resolved as Parameters<typeof matchUnits>[0], {
+            unitIds: m.unitIds as never,
+            wantedUnitIds: m.unitIds as never,
+          });
           const runtime = new Map(m.runtimes.map((r) => [r.unitId as string, r.runtimeMin]));
           const row = candidateRow(fresh[m.index]!, parsed[m.index]!, match, runtime, { ...work, preferredLanguage, currents: m.currents });
           const entry = perWork.get(m.workId) ?? { unitIds: new Set(), rows: [] };

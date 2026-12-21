@@ -52,7 +52,7 @@ export async function evaluatePage(
   const rows = items.map((item, i): CandidateInsert => {
     const title = titles[i]!;
     const match: MatchResult | Extract<TitleMatch, { ok: false }> = title.ok
-      ? matchUnits(resolved.get(i)! as Parameters<typeof matchUnits>[0], context.group as Parameters<typeof matchUnits>[1], parsed[i]!)
+      ? matchUnits(resolved.get(i)! as Parameters<typeof matchUnits>[0], context.group as Parameters<typeof matchUnits>[1])
       : title;
     return candidateRow(item, parsed[i]!, match, runtime, context);
   });

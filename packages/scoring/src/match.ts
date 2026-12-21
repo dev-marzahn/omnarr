@@ -189,8 +189,7 @@ function aliasReading(alias: WorkAlias): MatchedAlias {
 }
 
 /** Decides the Units a release covers in the search group, from the resolveUnits result. */
-export function matchUnits(resolved: ResolveResult, group: { unitIds: Id<'units'>[]; wantedUnitIds: Id<'units'>[] }, parsed: ParsedRelease): MatchResult {
-  void parsed;
+export function matchUnits(resolved: ResolveResult, group: { unitIds: Id<'units'>[]; wantedUnitIds: Id<'units'>[] }): MatchResult {
   if (resolved.problem !== undefined || resolved.unitIds.length === 0)
     return {
       ok: false,
