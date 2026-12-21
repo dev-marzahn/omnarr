@@ -231,7 +231,7 @@ export function parseRelease(raw: string, kind: 'series' | 'movie'): ParsedRelea
     return { ...base, notes: ['libraryError'] };
   }
   let release = quality(cleanTitle, group(cleanTitle, titleInitials(cleanTitle, fromLibrary(lib, cleanTitle, base))));
-  if (kind === 'series') release = seriesTitleYear(cleanTitle, release);
+  if (kind === 'series') release = seriesTitleYear(release);
   for (const pass of [numbers, video, audio, streaming, languages]) release = pass(cleanTitle, release);
   return release;
 }

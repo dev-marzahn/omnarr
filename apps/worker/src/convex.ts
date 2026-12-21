@@ -162,10 +162,18 @@ export function convexBackend(options: {
     connect: (request) => client.mutation(api.jobs.worker.connect, { ...call, ...request }),
     heartbeat: (request) => client.mutation(api.jobs.worker.heartbeat, { ...call, ...request }),
     claim: (request) => client.mutation(api.jobs.queue.claim, { ...call, ...request }),
-    progress: async (request) => void (await client.mutation(api.jobs.queue.progress, { ...call, ...request })),
-    complete: async (request) => void (await client.mutation(api.jobs.queue.complete, { ...call, ...request })),
-    fail: async (request) => void (await client.mutation(api.jobs.queue.fail, { ...call, ...request })),
-    release: async (request) => void (await client.mutation(api.jobs.queue.release, { ...call, ...request })),
+    progress: async (request) => {
+      await client.mutation(api.jobs.queue.progress, { ...call, ...request });
+    },
+    complete: async (request) => {
+      await client.mutation(api.jobs.queue.complete, { ...call, ...request });
+    },
+    fail: async (request) => {
+      await client.mutation(api.jobs.queue.fail, { ...call, ...request });
+    },
+    release: async (request) => {
+      await client.mutation(api.jobs.queue.release, { ...call, ...request });
+    },
     watchQueue: (classes, onCounts) =>
       resilientWatch((onValue, onError) => client.onUpdate(api.jobs.queue.queue, { ...call, classes }, onValue, onError), onCounts, {
         retryMs: WATCH_RETRY_MS,
@@ -173,17 +181,31 @@ export function convexBackend(options: {
         name: 'jobs/queue:queue',
       }),
     watchedDownloads: (request) => client.query(api.jobs.downloads.watched, { ...call, ...request }),
-    report: async (request) => void (await client.mutation(api.jobs.downloads.report, { ...call, ...request })),
-    downloadProgress: async (request) => void (await client.mutation(api.jobs.downloads.progress, { ...call, ...request })),
-    orphans: async (request) => void (await client.mutation(api.jobs.downloads.orphans, { ...call, ...request })),
+    report: async (request) => {
+      await client.mutation(api.jobs.downloads.report, { ...call, ...request });
+    },
+    downloadProgress: async (request) => {
+      await client.mutation(api.jobs.downloads.progress, { ...call, ...request });
+    },
+    orphans: async (request) => {
+      await client.mutation(api.jobs.downloads.orphans, { ...call, ...request });
+    },
     desiredClients: (request) => client.query(api.jobs.clients.desired, { ...call, ...request }),
-    reportClients: async (request) => void (await client.mutation(api.jobs.clients.report, { ...call, ...request })),
+    reportClients: async (request) => {
+      await client.mutation(api.jobs.clients.report, { ...call, ...request });
+    },
     resolveFiles: (request) => client.query(api.jobs.imports.resolveFiles, { ...call, ...request }),
     scanReportBatch: (request) => client.mutation(api.scan.report.reportBatch, { ...call, ...request }),
-    scanRecordProbes: async (request) => void (await client.mutation(api.scan.report.recordProbes, { ...call, ...request })),
+    scanRecordProbes: async (request) => {
+      await client.mutation(api.scan.report.recordProbes, { ...call, ...request });
+    },
     fileCheckPage: (request) => client.mutation(api.library.missingFiles.page, { ...call, ...request }),
-    fileCheckReport: async (request) => void (await client.mutation(api.library.missingFiles.report, { ...call, ...request })),
-    watchImportBatch: async (request) => void (await client.mutation(api.watchImport.apply.applyBatch, { ...call, ...request })),
+    fileCheckReport: async (request) => {
+      await client.mutation(api.library.missingFiles.report, { ...call, ...request });
+    },
+    watchImportBatch: async (request) => {
+      await client.mutation(api.watchImport.apply.applyBatch, { ...call, ...request });
+    },
     artifactUploadUrl: async (request) => {
       const { uploadUrl } = await client.mutation(api.jobs.worker.artifactUploadUrl, { ...call, ...request });
       return { uploadUrl: uploadUrlFor(uploadUrl, options.url) };
@@ -192,7 +214,9 @@ export function convexBackend(options: {
     reservePacing: (request) => client.mutation(api.jobs.worker.reservePacing, { ...call, ...request }),
     siteConfig: (request) => client.query(api.sites.config.config, { ...call, ...request }),
     definitionFile: (request) => client.query(api.sites.config.definitionFile, { ...call, ...request }),
-    upsertDefinitions: async (request) => void (await client.mutation(api.sites.definitions.upsertBatch, { ...call, ...request })),
+    upsertDefinitions: async (request) => {
+      await client.mutation(api.sites.definitions.upsertBatch, { ...call, ...request });
+    },
     finishDefinitionSync: (request) => client.mutation(api.sites.definitions.finishSync, { ...call, ...request }),
     close: () => client.close(),
   };

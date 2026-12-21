@@ -351,7 +351,7 @@ describe('matchUnits', () => {
   const group = { unitIds: ['u1', 'u2', 'u3'].map(unit), wantedUnitIds: ['u1', 'u2'].map(unit) };
 
   test('covers the wanted Units of the group, and records how they were resolved', () => {
-    expect(matchUnits(resolved(['u1']), group, release())).toEqual({
+    expect(matchUnits(resolved(['u1']), group)).toEqual({
       ok: true,
       coveredUnitIds: ['u1'],
       alsoContainsUnitIds: [],
@@ -360,7 +360,7 @@ describe('matchUnits', () => {
   });
 
   test('a pack also contains Units outside the group or not wanted', () => {
-    expect(matchUnits(resolved(['u1', 'u2', 'u3', 'u9'], { confidence: 'assumed' }), group, release())).toEqual({
+    expect(matchUnits(resolved(['u1', 'u2', 'u3', 'u9'], { confidence: 'assumed' }), group)).toEqual({
       ok: true,
       coveredUnitIds: ['u1', 'u2'],
       alsoContainsUnitIds: ['u3', 'u9'],
@@ -369,11 +369,11 @@ describe('matchUnits', () => {
   });
 
   test.each(['ambiguous', 'notFound', 'schemeMismatch'] as const)('a %s problem is a wrong episode, and keeps the problem', (problem) => {
-    expect(matchUnits(resolved(['u1'], { problem }), group, release())).toEqual({ ok: false, detail: 'episode', problem });
+    expect(matchUnits(resolved(['u1'], { problem }), group)).toEqual({ ok: false, detail: 'episode', problem });
   });
 
   test('an ambiguous release keeps the Units it could be, so a manual grab can pick one', () => {
-    expect(matchUnits(resolved([], { problem: 'ambiguous', possibleUnitIds: ['u1', 'u8'].map(unit) }), group, release())).toEqual({
+    expect(matchUnits(resolved([], { problem: 'ambiguous', possibleUnitIds: ['u1', 'u8'].map(unit) }), group)).toEqual({
       ok: false,
       detail: 'episode',
       problem: 'ambiguous',
@@ -382,15 +382,15 @@ describe('matchUnits', () => {
   });
 
   test('no Unit at all is a wrong episode', () => {
-    expect(matchUnits(resolved([]), group, release())).toEqual({ ok: false, detail: 'episode' });
+    expect(matchUnits(resolved([]), group)).toEqual({ ok: false, detail: 'episode' });
   });
 
   test('Units of the Work outside the group are another episode', () => {
-    expect(matchUnits(resolved(['u8', 'u9']), group, release())).toEqual({ ok: false, detail: 'otherEpisode' });
+    expect(matchUnits(resolved(['u8', 'u9']), group)).toEqual({ ok: false, detail: 'otherEpisode' });
   });
 
   test('a release that covers no wanted Unit is another episode too', () => {
-    expect(matchUnits(resolved(['u3']), group, release())).toEqual({ ok: false, detail: 'otherEpisode' });
+    expect(matchUnits(resolved(['u3']), group)).toEqual({ ok: false, detail: 'otherEpisode' });
   });
 });
 

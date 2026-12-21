@@ -83,7 +83,7 @@ test('eight releases: GRPA is picked and every other row has its reason', () => 
     const title_ = matchTitle(parsed, item, work);
     // resolveUnits, stubbed: S02E03 is one Unit through the TVDB ordering.
     const match = title_.ok
-      ? matchUnits({ unitIds: [E03], via: { ordering: 'tvdb', source: 'xem' }, confidence: 'mapped' }, { unitIds: [E03], wantedUnitIds: [E03] }, parsed)
+      ? matchUnits({ unitIds: [E03], via: { ordering: 'tvdb', source: 'xem' }, confidence: 'mapped' }, { unitIds: [E03], wantedUnitIds: [E03] })
       : title_;
     const verdict = evaluate({
       parsed,

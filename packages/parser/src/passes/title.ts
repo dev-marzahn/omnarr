@@ -17,8 +17,7 @@ export function withTitle(partial: ParsedRelease, title: string): ParsedRelease 
  * (`Heartland.2007.CA` → `Heartland CA`, 2007). Series only: a movie's year
  * is the library's, and a movie title such as "Blade Runner 2049" keeps its number.
  */
-export function seriesTitleYear(cleanTitle: string, partial: ParsedRelease): ParsedRelease {
-  void cleanTitle;
+export function seriesTitleYear(partial: ParsedRelease): ParsedRelease {
   const words = partial.title.split(' ');
   const last = words.length - 1;
   let at = -1;

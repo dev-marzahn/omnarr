@@ -17,6 +17,8 @@ import { removeDownloads } from '../convex/pipeline/cleanup';
 import type { FakeWorker } from './fakeWorker';
 import { E1_RELEASES, pipelineHarness } from './harness';
 
+type BadRelease = [FailureCode, (w: FakeWorker) => Promise<void>];
+
 const h = pipelineHarness();
 let w: FakeWorker;
 let workId: Id<'works'>;
@@ -53,27 +55,28 @@ async function toPublishing() {
 }
 
 /** How each bad-release code reaches the run: the reconciler's report, or the job that found it. */
-const BAD_RELEASES: [FailureCode, (w: FakeWorker) => Promise<void>][] = [
-  ['missingArticles', async (w) => void (await w.failed(await h.activeDownload(), 'missingArticles'))],
-  ['parFailed', async (w) => void (await w.failed(await h.activeDownload(), 'parFailed'))],
-  ['unpackFailed', async (w) => void (await w.failed(await h.activeDownload(), 'unpackFailed'))],
+const BAD_RELEASES: BadRelease[] = [
+  ...(['missingArticles', 'parFailed', 'unpackFailed'] as const).map((code): BadRelease => [
+    code,
+    async (w) => {
+      await w.failed(await h.activeDownload(), code);
+    },
+  ]),
   [
     'torrentStalled',
-    async (w) =>
-      void (await w.report([{ downloadId: await h.activeDownload(), outcome: 'stalled', clientStatus: { stage: 'stalledDL', progress: 0.4, raw: {} } }])),
+    async (w) => {
+      await w.report([{ downloadId: await h.activeDownload(), outcome: 'stalled', clientStatus: { stage: 'stalledDL', progress: 0.4, raw: {} } }]);
+    },
   ],
-  ...(['passwordProtected', 'noMediaFile', 'fakeOrWrongContent', 'importMismatch'] as const).map(
-    (code) =>
-      [
-        code,
-        async (w: FakeWorker) => {
-          await w.completed(await h.activeDownload());
-          await h.settle();
-          const [job] = await w.claim('import');
-          await w.fail(job!, code);
-        },
-      ] as [FailureCode, (w: FakeWorker) => Promise<void>],
-  ),
+  ...(['passwordProtected', 'noMediaFile', 'fakeOrWrongContent', 'importMismatch'] as const).map((code): BadRelease => [
+    code,
+    async (w) => {
+      await w.completed(await h.activeDownload());
+      await h.settle();
+      const [job] = await w.claim('import');
+      await w.fail(job!, code);
+    },
+  ]),
 ];
 
 describe('every bad-release row: blocklist and next-best, raised at the third failed Grab', () => {
