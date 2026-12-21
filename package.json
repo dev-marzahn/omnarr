@@ -55,7 +55,7 @@
     "@iconify-json/lucide": "1.2.168",
     "@nuxt/ui": "^4.12.2",
     "@types/node": "^26.6.6",
-    "@vitest/coverage-v8": "5.1.0",
+    "@vitest/coverage-v8": "5.1.2",
     "auth": "1.7.31",
     "better-auth": "1.7.31",
     "convex": "^1.50.0",
