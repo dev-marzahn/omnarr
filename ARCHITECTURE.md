@@ -88,9 +88,10 @@ One worker runs per installation. It:
   lease that its heartbeat renews every 20 seconds (`runtime/lease.ts`,
   `runtime/heartbeat.ts`);
 - runs each [job class](packages/contracts/src/kinds.ts)'s handler: `download.submit`, `import`, `prepare`,
-  `rung`, `maintenance` and `indexer` (a request for a site-definition
-  indexer) in `jobs/`, and `watchImport` (watch history read from a
-  Jellyfin database) in `watchImport/`;
+  `rung`, `markers` (finding intros and credits), `maintenance` and
+  `indexer` (a request for a site-definition indexer) in `jobs/`, and
+  `watchImport` (watch history read from a Jellyfin database) in
+  `watchImport/`;
 - reconciles client configuration and downloads every 30 seconds, with a
   separate progress poll every 5 seconds for active downloads
   (`worker.ts`, `runtime/reconcile.ts`);
@@ -179,8 +180,8 @@ the model:
   missing file that came back beside the newer Primary that replaced it),
   or `rung` (a lower-resolution copy of a primary for the Player, under
   `/data/ladder`, never linked through `fileUnits`). A file records
-  where it came from (`download`, `scan` or `prepared`) and whether it fits
-  the library's playback profile.
+  where it came from (`download`, `scan` or `prepared`), whether it fits
+  the library's playback profile, and its intro and credits (`markers`).
 
 Around the core: `jobs` (the worker's queue) with `jobProgress` and
 `workerSessions`; `events`, an append-only log that every state change
@@ -280,6 +281,22 @@ Unit lets go. A Rung missing from disk is dropped and queued again, as is
 every Rung recorded before a file check that finds its ladder folder
 missing, empty or gone. None of that raises an Issue. A failed Rung raises
 the preparation Issue while the primary keeps playing.
+
+**Intros and credits** (`pipeline/markers.ts`). A file that becomes a
+Primary through an import, a preparation or the scan queues one `markers`
+job for its season, or for its film. So does a missing Primary that comes
+back without markers. A move or rename keeps the markers. The worker reads
+each file's chapters with ffprobe. For a series, it then searches the sound
+for intros and credits separately. If the chapters of any file in the season
+name no intro, it fingerprints the start of every file with ffmpeg and looks
+for a stretch the episodes share; if any name no credits, it does the same
+with the end. A file's own chapters win over a shared stretch. It keeps the
+fingerprints in `/data/fingerprints` and deletes those unused for 90 days.
+The backend stores each file's result in `files.markers`, with
+`chapters` or `fingerprint` as the source. Finding nothing clears the
+file's markers, and the Player offers no skip. A file the worker can't read
+keeps the markers it had, as does every file when the job fails, which
+raises no Issue. The season's next new Primary queues a job again.
 
 **[Quality upgrades](README.md#major-features)** (`pipeline/upgrades.ts`).
 A Grab counts as an upgrade if any Unit it covers already plays. For an

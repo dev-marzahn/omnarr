@@ -32,6 +32,14 @@ _Avoid_: Quality, variant
 A kind of device the Player runs on, such as a desktop browser or Android TV, that a playback profile ticks.
 _Avoid_: Device, client
 
+**Marker**:
+The start and end of the intro or the credits in a file. In a file of several episodes, the credits belong to the last one.
+_Avoid_: Chapter, segment, timestamp
+
+**Fingerprint**:
+A compact record of part of an episode's sound, compared with those of its season's other episodes to find the Markers they share.
+_Avoid_: Hash, sample
+
 **Watch state**:
-One Viewer's resume position and watched mark for one Unit.
+One Viewer's resume position and watched mark for one Unit. Playback sets the mark when it reaches the credits or, for a Unit without a credits Marker, passes 90% of the file. From that point on, no resume is offered.
 _Avoid_: Progress, history

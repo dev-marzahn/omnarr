@@ -99,6 +99,7 @@ Keep `jellyfin-config` until you finish the import. Stop Jellyfin. In **Settings
 | Your definitions | `./definitions` | yes, if you added any | The downloaded ones are in the Convex data. |
 | Jellyfin | `omnarr_jellyfin-config` | until you finish the watch-state import | Holds Jellyfin's watch state until you import it. `omnarr_jellyfin-cache` isn't needed. |
 | Media | `OMNARR_DATA_DIR` | your choice | Large. The library can be downloaded again; kept originals can't. |
+| Fingerprint cache | `fingerprints/` in the media folder (`/data/fingerprints`) | no | Sound fingerprints for finding intros and credits. The files in it are safe to delete: the worker makes the ones it needs again. If you delete the folder itself, run `docker compose up -d` so `setup` creates it again. |
 | Exports | `./backups` | copy off the host, encrypted | They hold secrets in plain text. |
 
 **Backing up.** Use Bash and `jq` in the install folder on the Docker host. Stop the stack for a consistent copy. Use a fresh `volume-backups` directory each time. This saves the named volumes in the active layout, including the stream secret.
