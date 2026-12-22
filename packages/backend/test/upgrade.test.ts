@@ -13,6 +13,7 @@ import type { Doc, Id } from '../convex/_generated/dataModel';
 import type { MutationCtx } from '../convex/_generated/server';
 import { recomputeUnits } from '../convex/lib/derivedState';
 import { raiseIssue } from '../convex/lib/issues';
+import { linkUnits } from '../convex/library/fileUnits';
 import { activeUnitsOfFile } from '../convex/library/naming';
 import { primaryFileOf } from '../convex/library/primary';
 import { promoteToPrimary, start } from '../convex/pipeline/preparation';
@@ -91,8 +92,8 @@ async function seedPrimaryFile(
     role: 'source',
     release: opts.release,
   });
-  for (const [part, unitId] of opts.unitIds.entries()) {
-    await ctx.db.insert('fileUnits', { fileId, unitId, ...(opts.unitIds.length > 1 ? { part: part + 1 } : {}) });
+  await linkUnits(ctx, fileId, opts.unitIds);
+  for (const unitId of opts.unitIds) {
     await ctx.db.insert('fileVersions', { unitId, fileId, kind: 'primary', playbackProfileId: opts.playbackProfileId, fits: true });
     if (opts.markReady) await ctx.db.patch(unitId, { derivedState: 'ready', firstPlayableAt: Date.now() });
   }
@@ -182,11 +183,13 @@ async function expectRetired({ old, subtitle }: Awaited<ReturnType<typeof earlie
   if (kept) expect(await versions()).toContainEqual(expect.objectContaining({ kind: 'alternate', path: old.path }));
 }
 
-async function play() {
+async function play(unitId = e1._id) {
   vi.stubEnv('STREAM_SIGNING_SECRET', 'test-stream-signing-secret-0123456789');
   vi.stubEnv('STREAM_URL', 'https://stream.example.net');
   try {
-    expect(await h.admin.mutation(api.api.player.play, { unitId: e1._id })).not.toHaveProperty('error');
+    const result = await h.admin.mutation(api.api.player.play, { unitId });
+    if ('error' in result) throw new Error(result.error);
+    return result.play;
   } finally {
     vi.unstubAllEnvs();
   }
@@ -612,22 +615,62 @@ describe('an old file that holds two episodes', () => {
     expect((await grabs()).filter((grab) => grab.kind === 'upgrade')).toEqual([]);
   });
 
-  test('a retained pair still prepares for the remaining episode alone and allows its upgrade', async () => {
-    const pair = (await h.all('files')).find((file) => file.path === pairPath)!;
-    const pending = await h.t.run(async (ctx) => {
+  const pairFile = async () => (await h.all('files')).find((file) => file.path === pairPath)!;
+
+  const upgradeOneOfThePlayedPair = (pair: Doc<'files'>, upgraded: Doc<'units'>, title: string) =>
+    h.t.run(async (ctx) => {
       await ctx.db.patch((await ctx.db.get(h.libraries.series))!.playbackProfileId, { keepOriginal: true });
       await ctx.db.patch(pair._id, { everPlayed: true, probe: WEB_DL_PROBE });
       const rendition = await start(ctx, pair._id, 'import');
       const output = await seedPrimaryFile(ctx, {
-        unitIds: [e2._id],
+        unitIds: [upgraded._id],
         playbackProfileId: (await ctx.db.get(h.libraries.series))!.playbackProfileId,
-        path: pairPath.replace('E02-E03', 'E02'),
+        path: pairPath.replace('E02-E03', `E0${upgraded.tmdbEpisode}`),
         inode: '2049:24',
-        release: parseRelease(E2_TIER1.title, 'series'),
+        release: parseRelease(title, 'series'),
       });
-      await promoteToPrimary(ctx, output, [e2._id], { retireOld: true });
+      await promoteToPrimary(ctx, output, [upgraded._id], { retireOld: true });
       return rendition;
     });
+
+  const pickInteractively = async (target: Doc<'units'>, item: FakeItem) => {
+    list(PAIR, item);
+    await h.admin.mutation(api.api.units.searchInteractive, { unitIds: [target._id] });
+    await h.settle();
+    const picked = await h.admin.mutation(api.api.units.grabCandidate, { candidateId: (await candidateOf(item.title))._id });
+    expect(picked).toMatchObject({ outcome: 'grabbed' });
+    await h.settle();
+    await runGrab({ probe: FITTING_PROBE, files: fitting(item.title) });
+  };
+
+  const INTRO = { startSeconds: 30, endSeconds: 90, source: 'fingerprint' as const };
+  const CREDITS = { startSeconds: 940, endSeconds: 990, source: 'chapters' as const };
+  const findMarkers = (fileId: Id<'files'>) => h.t.run((ctx) => ctx.db.patch(fileId, { markers: { intro: INTRO, credits: CREDITS } }));
+
+  test('once its last episode has its own file, the earlier one still gets only the intro', async () => {
+    const pair = await pairFile();
+    await findMarkers(pair._id);
+    await pickInteractively(e3, E3_TIER1);
+
+    expect(await pathsOf(e3._id)).toEqual([expect.stringContaining('TIERONE')]);
+    expect((await h.t.run((ctx) => primaryFileOf(ctx, e2._id)))?._id).toBe(pair._id);
+    expect((await play(e2._id)).markers).toEqual({ intro: INTRO });
+  });
+
+  test('a copy prepared for its earlier episode alone still gives that one only the intro', async () => {
+    const pair = await pairFile();
+    await upgradeOneOfThePlayedPair(pair, e3, E3_TIER1.title);
+    await (await prepareWorker(h.t)).prepareNext();
+    const prepared = (await h.t.run((ctx) => primaryFileOf(ctx, e2._id)))!;
+    expect(prepared.origin).toBe('prepared');
+    await findMarkers(prepared._id);
+
+    expect((await play(e2._id)).markers).toEqual({ intro: INTRO });
+  });
+
+  test('a retained pair still prepares for the remaining episode alone and allows its upgrade', async () => {
+    const pair = await pairFile();
+    const pending = await upgradeOneOfThePlayedPair(pair, e2, E2_TIER1.title);
     expect((await h.get(pending!))?.state).toBe('pending');
     expect((await h.t.run((ctx) => activeUnitsOfFile(ctx, pair._id))).map((u) => u._id)).toEqual([e3._id]);
     expect(await pathsOf(e2._id)).toContain(pairPath);
@@ -664,13 +707,7 @@ describe('an old file that holds two episodes', () => {
   });
 
   test('a release of one episode the user picks: the old file is renamed to the episode it still holds, and deleted once that one has a newer primary', async () => {
-    list(PAIR, E2_TIER1);
-    await h.admin.mutation(api.api.units.searchInteractive, { unitIds: [e2._id] });
-    await h.settle();
-    const picked = await h.admin.mutation(api.api.units.grabCandidate, { candidateId: (await candidateOf(E2_TIER1.title))._id });
-    expect(picked).toMatchObject({ outcome: 'grabbed' });
-    await h.settle();
-    await runGrab({ probe: FITTING_PROBE, files: fitting('Harbour.Lights.S01E02.1080p.WEB-DL.AAC2.0.H.264-TIERONE') });
+    await pickInteractively(e2, E2_TIER1);
 
     // E02 plays from its new file only; the old file stays for E03, under E03's name alone, so Jellyfin no longer reads it as E02.
     expect(await pathsOf(e2._id)).toEqual([expect.stringContaining('TIERONE')]);

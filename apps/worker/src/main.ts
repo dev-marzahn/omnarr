@@ -61,6 +61,7 @@ import { rungHandler } from './jobs/rung.ts';
 import { runChild } from './media/prepare.ts';
 import { probe } from './media/probe.ts';
 import { ClientRuntimeStore } from './runtime/clientRuntime.ts';
+import { JobFailure } from './runtime/lease.ts';
 import { Reconciler } from './runtime/reconcile.ts';
 import { VpnMonitor } from './runtime/vpnMonitor.ts';
 import { readSecret, readWorkerToken } from './secrets.ts';
@@ -200,6 +201,7 @@ const worker = startWorker({
     prepare: prepareHandler({ layout, probe, run: runChild, backend }),
     rung: rungHandler({ layout, probe, run: runChild, backend }),
     watchImport: watchImportHandler({ configDir: jellyfinConfigDir, backend, fileExists: libraryFileExists }),
+    markers: () => Promise.reject(new JobFailure('pipelineError', "This worker can't find intros and credits yet.")),
     maintenance: maintenanceHandler({
       layout,
       clients,

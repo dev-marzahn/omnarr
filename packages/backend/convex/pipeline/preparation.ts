@@ -493,8 +493,7 @@ export async function prepared(ctx: MutationCtx, job: Doc<'jobs'>, result: Extra
       sidecars: result.sidecars,
     });
     const links = await activeLinksOf(ctx, source._id);
-    for (const link of links)
-      await ctx.db.insert('fileUnits', { fileId: outputFileId, unitId: link.unitId, ...(link.part !== undefined ? { part: link.part } : {}) });
+    for (const { unitId, part, partCount } of links) await ctx.db.insert('fileUnits', { fileId: outputFileId, unitId, part, partCount });
 
     // The Rendition's entry names what it did, and the image tracks it dropped.
     const note = droppedNote(result.droppedTracks);

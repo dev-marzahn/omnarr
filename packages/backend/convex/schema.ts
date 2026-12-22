@@ -65,6 +65,7 @@ import {
   MappingSource,
   MappingSourceName,
   MappingStatus,
+  Markers,
   NumberingReason,
   NumberingScheme,
   Ordering,
@@ -188,6 +189,7 @@ export default defineSchema({
     sizeBytes: v.number(),
     inode: v.string(),
     probe: v.optional(zodToConvex(ProbeSummary)),
+    markers: v.optional(zodToConvex(Markers)),
     origin: v.union(v.literal('download'), v.literal('scan'), v.literal('prepared')),
     everPlayed: v.optional(v.boolean()),
     role: v.union(v.literal('source'), v.literal('rendition')),
@@ -208,6 +210,7 @@ export default defineSchema({
     fileId: v.id('files'),
     unitId: v.id('units'),
     part: v.optional(v.number()),
+    partCount: v.optional(v.number()),
   })
     .index('by_unit', ['unitId'])
     .index('by_file', ['fileId']),

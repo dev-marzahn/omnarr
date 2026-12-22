@@ -1,6 +1,7 @@
 import { zid } from 'convex-helpers/server/zod4';
 import { z } from 'zod';
 
+import { Markers } from '../markers.ts';
 import { AudioStream, ProbeContainer, VideoStream } from '../playback.ts';
 import { LanguageCode } from '../release.ts';
 import { LibraryKind, UnitKind, WorkKind } from './library.ts';
@@ -201,6 +202,7 @@ export const PlayDto = z
     preferences: ViewerPreferences,
     linksExpireInMs: z.number().positive(),
     durationSeconds: z.number().nullable(),
+    markers: Markers,
     resumeSeconds: z.number().nullable(),
     watched: z.boolean(),
   })

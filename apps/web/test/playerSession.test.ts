@@ -66,6 +66,7 @@ const dto = (url: string): PlayDto => ({
   preferences: noPreferences(),
   linksExpireInMs: LINKS_EXPIRE_IN_MS,
   durationSeconds: 3600,
+  markers: {},
   resumeSeconds: null,
   watched: false,
 });

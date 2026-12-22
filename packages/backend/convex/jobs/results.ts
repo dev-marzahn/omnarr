@@ -23,6 +23,7 @@ import { appendEvent } from '../lib/events';
 import { workerError } from '../lib/functions';
 import { raiseIssue } from '../lib/issues';
 import { transition, unitsOfGrab } from '../lib/stateMachine';
+import { linkUnits } from '../library/fileUnits';
 import { checked, enqueueFileCheck } from '../library/missingFiles';
 import { moved, renamed } from '../library/naming';
 import { metadataPool } from '../metadata/pool';
@@ -220,8 +221,8 @@ export async function imported(ctx: MutationCtx, job: Doc<'jobs'>, result: Resul
       release: candidate.parsed,
       candidateId: candidate._id,
     });
-    for (const [part, unitId] of file.unitIds.entries()) {
-      await ctx.db.insert('fileUnits', { fileId, unitId, ...(file.unitIds.length > 1 ? { part: part + 1 } : {}) });
+    await linkUnits(ctx, fileId, file.unitIds);
+    for (const unitId of file.unitIds) {
       await ctx.db.insert('fileVersions', { unitId, fileId, kind, playbackProfileId: library.playbackProfileId, fits });
       importedUnits.add(unitId);
     }

@@ -44,4 +44,5 @@ export const { start, status } = release.upgrade([
   internal.migrations["0016_clear_playback_reports"].default,
   internal.migrations["0017_cancel_jellyfin_jobs"].default,
   internal.migrations["0018_resolve_jellyfin_issues"].default,
+  internal.migrations["0019_file_unit_part_count"].default,
 ]);

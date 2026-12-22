@@ -77,6 +77,8 @@ import type * as lib_sha256 from "../lib/sha256.js";
 import type * as lib_stateMachine from "../lib/stateMachine.js";
 import type * as lib_userAgent from "../lib/userAgent.js";
 import type * as library_deleteWork from "../library/deleteWork.js";
+import type * as library_fileUnits from "../library/fileUnits.js";
+import type * as library_markers from "../library/markers.js";
 import type * as library_misread from "../library/misread.js";
 import type * as library_missingFiles from "../library/missingFiles.js";
 import type * as library_naming from "../library/naming.js";
@@ -124,6 +126,7 @@ import type * as migrations_0015_clear_jellyfin_server from "../migrations/0015_
 import type * as migrations_0016_clear_playback_reports from "../migrations/0016_clear_playback_reports.js";
 import type * as migrations_0017_cancel_jellyfin_jobs from "../migrations/0017_cancel_jellyfin_jobs.js";
 import type * as migrations_0018_resolve_jellyfin_issues from "../migrations/0018_resolve_jellyfin_issues.js";
+import type * as migrations_0019_file_unit_part_count from "../migrations/0019_file_unit_part_count.js";
 import type * as migrations__generated from "../migrations/_generated.js";
 import type * as pipeline_backfill from "../pipeline/backfill.js";
 import type * as pipeline_blocklist from "../pipeline/blocklist.js";
@@ -253,6 +256,8 @@ declare const fullApi: ApiFromModules<{
   "lib/stateMachine": typeof lib_stateMachine;
   "lib/userAgent": typeof lib_userAgent;
   "library/deleteWork": typeof library_deleteWork;
+  "library/fileUnits": typeof library_fileUnits;
+  "library/markers": typeof library_markers;
   "library/misread": typeof library_misread;
   "library/missingFiles": typeof library_missingFiles;
   "library/naming": typeof library_naming;
@@ -300,6 +305,7 @@ declare const fullApi: ApiFromModules<{
   "migrations/0016_clear_playback_reports": typeof migrations_0016_clear_playback_reports;
   "migrations/0017_cancel_jellyfin_jobs": typeof migrations_0017_cancel_jellyfin_jobs;
   "migrations/0018_resolve_jellyfin_issues": typeof migrations_0018_resolve_jellyfin_issues;
+  "migrations/0019_file_unit_part_count": typeof migrations_0019_file_unit_part_count;
   "migrations/_generated": typeof migrations__generated;
   "pipeline/backfill": typeof pipeline_backfill;
   "pipeline/blocklist": typeof pipeline_blocklist;

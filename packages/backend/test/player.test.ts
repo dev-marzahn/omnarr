@@ -357,6 +357,7 @@ describe('play', () => {
       preferences: { audioLanguages: [], subtitleLanguages: [], showSubtitles: 'whenAudioUnlisted' },
       linksExpireInMs: STREAM_TOKEN_LIFETIME_MS,
       durationSeconds: DURATION_SECONDS,
+      markers: {},
       resumeSeconds: 120,
       watched: false,
     });
@@ -413,6 +414,22 @@ describe('play', () => {
       expect.objectContaining({ audio: 6 }),
       expect.objectContaining({ audio: 7 }),
     ]);
+  });
+
+  test('every episode a file holds gets its intro, and only the last one its credits', async () => {
+    const intro = { startSeconds: 30, endSeconds: 90, source: 'fingerprint' as const };
+    const credits = { startSeconds: 940, endSeconds: 990, source: 'chapters' as const };
+    const second = await seedUnit(t, workId, 2);
+    const third = await seedUnit(t, workId, 3);
+    const { fileId } = await seedFile(t, { unitIds: [second, third], probe: PROBE, path: `${SEASON_1}/Show - S01E02-E03.mkv`, inode: '2049:203' });
+    await t.run((ctx) => ctx.db.patch(fileId, { markers: { intro, credits } }));
+
+    const markersIn = async (unitId: Id<'units'>) => {
+      const result = await mara.as.mutation(api.api.player.play, { unitId });
+      return 'play' in result ? result.play.markers : result.error;
+    };
+    expect(await markersIn(second)).toEqual({ intro });
+    expect(await markersIn(third)).toEqual({ intro, credits });
   });
 
   test('refuses a Unit without a Primary', async () => {
