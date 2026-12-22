@@ -175,11 +175,11 @@
   "catalog": {
     "@convex-dev/better-auth": "0.13.1",
     "@convex-dev/migrations": "^0.3.8",
-    "@convex-dev/workflow": "0.4.10",
-    "@convex-dev/workpool": "0.4.16",
+    "@convex-dev/workflow": "0.5.1",
+    "@convex-dev/workpool": "0.5.1",
     "@ctrl/video-filename-parser": "5.13.1",
     "@dev-marzahn/convex-release": "100.2.1",
-    "@dev-marzahn/convex-workflow-migrations": "^100.0.0",
+    "@dev-marzahn/convex-workflow-migrations": "^101.0.0",
     "@edge-runtime/vm": "5.0.0",
     "@iconify-json/lucide": "1.2.168",
     "@nuxt/ui": "^4.12.2",
@@ -329,9 +329,9 @@
 
     "@convex-dev/migrations": ["@convex-dev/migrations@0.3.8", "", { "peerDependencies": { "convex": "^1.42.0", "convex-helpers": "^0.1.115" } }, "sha512-+wI5pHQzvcLxBEMLl7yhClfaz6jXppI5RsP/+UOFl0fmCfnbYXMKNelr8u08KZAmCGPUkEjMb4teZsyYJH9sWQ=="],
 
-    "@convex-dev/workflow": ["@convex-dev/workflow@0.4.10", "", { "dependencies": { "async-channel": "^0.2.0" }, "peerDependencies": { "@convex-dev/workpool": "^0.4.4", "convex": "^1.46.0", "convex-helpers": "^0.1.127" } }, "sha512-BHEDZEJUhZQOuqtop4bZRgomoKFA+JNECat+c9/cAuQmCegn7F0xlAiFiCPtYNm2xyUh3Rv+fJuNhnqs4th1cw=="],
+    "@convex-dev/workflow": ["@convex-dev/workflow@0.5.1", "", { "dependencies": { "async-channel": "^0.2.0" }, "peerDependencies": { "@convex-dev/workpool": "^0.4.16 || ^0.5.0", "convex": "^1.46.0", "convex-helpers": "^0.1.127" } }, "sha512-kya2M5xsuXqwphnqQ//MlAvTr19fZ011+bVGnlRRfyp+aKLOfYaU5Z5voSsE4ku3VJ0Eoyq8Jx8Y84Lkuwg6oA=="],
 
-    "@convex-dev/workpool": ["@convex-dev/workpool@0.4.16", "", { "dependencies": { "@convex-dev/batch-worker": "^0.3.6" }, "peerDependencies": { "convex": "^1.43.0", "convex-helpers": "^0.1.94" } }, "sha512-QtR9lEidys0yGtjlbtJzhcC6RGxs4uICnewWZmiolDnUlX4Y8z5v4hGwDzON3TRDIzL3Pd/WPY/jXRKZnQW4Bg=="],
+    "@convex-dev/workpool": ["@convex-dev/workpool@0.5.1", "", { "dependencies": { "@convex-dev/batch-worker": "^0.3.6" }, "peerDependencies": { "convex": "^1.47.0", "convex-helpers": "^0.1.94" } }, "sha512-qpvLpBnbJBvxHWgcTrf39KLeaPgC5RiPO9JeNOpuTWjvxS2uZ0JFOtbZ7+75KqPYGkk0rLiVi15z1kA2ZPqi9g=="],
 
     "@csstools/css-tokenizer": ["@csstools/css-tokenizer@4.0.2", "", {}, "sha512-OoKoR0f76dCY666JlcbhmVTs2drYj1GUXZTYTcbUgJjh9Nv41aFfZ21bPQTERm5+L5cBDo466NltB2lplS5GBw=="],
 
@@ -339,7 +339,7 @@
 
     "@dev-marzahn/convex-release": ["@dev-marzahn/convex-release@100.2.1", "", { "dependencies": { "@clack/prompts": "^1.9.0", "@faker-js/faker": "^10.6.0", "commander": "^15.1.0" }, "peerDependencies": { "@convex-dev/migrations": "^0.3.8", "convex": "^1.50.0" }, "bin": { "convex-release": "dist/cli.mjs" } }, "sha512-XMTrS7B1YQfz05nKXKcePhECF0PaH6O0v/54/cVpQ9zICKdGXRCSg3LUCJuF2uELyYEpFQy/+RtHC4zMTBCw5w=="],
 
-    "@dev-marzahn/convex-workflow-migrations": ["@dev-marzahn/convex-workflow-migrations@100.0.0", "", { "dependencies": { "async-channel": "^0.2.0" }, "peerDependencies": { "@convex-dev/workflow": "0.4.10", "@convex-dev/workpool": "^0.4.4", "convex": "^1.46.0", "convex-helpers": "^0.1.127", "convex-test": ">=0.0.60" }, "optionalPeers": ["convex-test"], "bin": { "convex-workflow-migrations": "dist/cli.js" } }, "sha512-kCzB5vLAmYno7sQG+z0Xt5cwdMVyXCSVV+OZfBI8v5aht4fCjllWArVmkWECCsfRvtJ66PWrH793DuMnovEnwQ=="],
+    "@dev-marzahn/convex-workflow-migrations": ["@dev-marzahn/convex-workflow-migrations@101.0.0", "", { "dependencies": { "async-channel": "^0.2.0" }, "peerDependencies": { "@convex-dev/workflow": "0.5.1", "@convex-dev/workpool": "^0.5.1", "convex": "^1.47.0", "convex-helpers": "^0.1.127", "convex-test": ">=0.0.60" }, "optionalPeers": ["convex-test"], "bin": { "convex-workflow-migrations": "dist/cli.js" } }, "sha512-QdkDrazQQ8LIpa7xjMrtVrEBwjEdjc9gJsoIZw0y2WUR6xVw+GUbtPIcyJxpADOmFN3LqT87xqbaiQwg55mRTw=="],
 
     "@dxup/nuxt": ["@dxup/nuxt@0.5.11", "", { "dependencies": { "@dxup/unimport": "^0.1.2", "@nuxt/kit": "^4.6.4", "@vue/compiler-dom": "^3.5.45", "chokidar": "^6.0.0", "knitwork": "^1.3.0", "magic-string": "^1.4.5", "pathe": "^2.0.3", "tinyglobby": "^0.2.17", "unplugin": "^3.7.0" } }, "sha512-J3Hq8IO1U5RoQrCH4Av/oOBmXg+2CvHzNjo+12ALhUlHpR6omQf02AVHY+IhEvf2iPeLFiEScQSzikJX7fXO8w=="],
 
