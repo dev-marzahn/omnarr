@@ -269,6 +269,16 @@ Convex actions. Indexers defined by Prowlarr-format site definitions run in
 the worker's engine instead: the backend's relay (`indexers/relay.ts`)
 enqueues an `indexer` job per request and waits for its answer.
 
+The engine signs in to a private tracker before its first request and keeps
+the session in the worker's memory (`apps/worker/src/sites/session.ts`), so
+a restarted worker signs in again. The login itself is in the indexer's
+settings in Convex. A session's cookies go only to the tracker's own hosts,
+each to the host it belongs to, and never over plain HTTP once a request
+started on HTTPS. Those hosts are the ones the definition names in its links,
+its legacy links and the absolute addresses of its search and login paths
+(`definitionHosts` in `sites/definition.ts`). A host that only a page or a
+redirect names isn't one of them.
+
 ### The run
 
 Each Grab starts one durable workflow run, `pipelineRun` in
