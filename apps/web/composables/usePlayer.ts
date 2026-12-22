@@ -1,32 +1,46 @@
 import { api } from '@omnarr/backend/api';
 import type { Id } from '@omnarr/backend/dataModel';
 
+import { downloadsHere } from '~/lib/offline/here';
+import { copySession, type CopyServer } from '~/lib/playerCopy';
 import { browserSettledHeight, decodesHere } from '~/lib/playerDevice';
 import { fetchRemuxStart, switchesAudioInPlace } from '~/lib/playerRemux';
-import { playerSession } from '~/lib/playerSession';
+import { type PlayerLinks, playerSession } from '~/lib/playerSession';
 import { followedSessions, type PlayFrom } from '~/lib/playerSessions';
 import { streamFileUrl } from '~/lib/urls';
 
 export function usePlayer(from: Readonly<Ref<PlayFrom<Id<'units'>>>>, video: Readonly<Ref<HTMLVideoElement | null>>) {
   const play = useMutation(api.api.player.play);
   const savePosition = useMutation(api.api.player.savePosition);
+  const preferences = useQueryOnce(api.api.preferences.get);
+  const { $convex } = useNuxtApp();
   const { stream } = useUrls();
   const inPlace = switchesAudioInPlace();
+  const offline = downloadsHere() ? useOffline() : undefined;
+
+  const streamed = (unitId: Id<'units'>): PlayerLinks => ({
+    play: () => leaveOnSignOut(() => play({ unitId })),
+    savePosition: (seconds) => leaveOnSignOut(() => savePosition({ unitId, seconds })),
+    streamUrl: (url) => streamFileUrl(url, stream),
+    decodes: decodesHere,
+    settledHeight: browserSettledHeight,
+    remuxStart: fetchRemuxStart,
+    switchesAudioInPlace: inPlace,
+  });
+
+  function reachable(): boolean {
+    const { isWebSocketConnected, connectionRetries } = $convex.connectionState();
+    return isWebSocketConnected || connectionRetries === 0;
+  }
+
+  const copyServer = (unitId: Id<'units'>): CopyServer => ({
+    ...streamed(unitId),
+    reachable,
+    preferences: () => leaveOnSignOut(() => preferences({})),
+  });
 
   const current = followedSessions(from, ({ unitId, startAt }, playOn) =>
-    playerSession(
-      startAt,
-      {
-        play: () => leaveOnSignOut(() => play({ unitId })),
-        savePosition: (seconds) => leaveOnSignOut(() => savePosition({ unitId, seconds })),
-        streamUrl: (url) => streamFileUrl(url, stream),
-        decodes: decodesHere,
-        settledHeight: browserSettledHeight,
-        remuxStart: fetchRemuxStart,
-        switchesAudioInPlace: inPlace,
-      },
-      playOn,
-    ),
+    offline ? copySession(startAt, copyServer(unitId), () => offline.open(unitId), playOn) : playerSession(startAt, streamed(unitId), playOn),
   );
 
   watch([video, current], ([element, session], _previous, onCleanup) => {

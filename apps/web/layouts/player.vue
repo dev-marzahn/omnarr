@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { downloadsHere } from '~/lib/offline/here';
 import { PLAYER_HOME } from '~/lib/shells';
 import { VIEWER_LIBRARY } from '~/lib/viewerRoutes';
 
@@ -9,6 +10,7 @@ const nav = computed(() => [
 ]);
 const role = useRole();
 const admin = useShellSwitch('admin');
+if (downloadsHere()) useOffline();
 </script>
 
 <template>

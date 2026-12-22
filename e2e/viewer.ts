@@ -6,7 +6,7 @@ import { fileURLToPath } from 'node:url';
 import type { ScanStatus } from '@omnarr/contracts';
 import { StreamClaims } from '@omnarr/contracts/stream';
 import { makeFunctionReference } from 'convex/server';
-import type { Browser, Page, Response } from 'playwright';
+import type { Browser, BrowserContextOptions, Page, Response } from 'playwright';
 import { expect } from 'vite-plus/test';
 
 import { ADMIN, connectWorker, NEWZNAB_KEY, ports, waitFor, type Deployment } from './stack.ts';
@@ -80,8 +80,8 @@ export async function publishFirstEpisode(d: Deployment): Promise<Published> {
   return { workId, unitId: unit.unitId };
 }
 
-export async function signedInViewer(browser: Browser, d: Deployment, viewer: Viewer): Promise<Page> {
-  const page = await browser.newPage({ baseURL: d.webUrl });
+export async function signedInViewer(browser: Browser, d: Deployment, viewer: Viewer, device: BrowserContextOptions = {}): Promise<Page> {
+  const page = await browser.newPage({ ...device, baseURL: d.webUrl });
   page.setDefaultTimeout(PAGE_MS);
   await page.goto('/login?next=/watch');
   await page.getByLabel('Username').fill(viewer.username);

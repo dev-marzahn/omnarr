@@ -1,6 +1,8 @@
-import type { PlayAudio, PlaySource } from '@omnarr/contracts';
+import type { OfflineAudio, PlaySource } from '@omnarr/contracts';
 
 import { remuxUrlAt } from './playerRemux';
+
+export type PlayerAudio = OfflineAudio & ({ inPlainFile: true } | { remuxUrl: string } | { switchedInFile: true });
 
 export type PlayerStream = {
   url: string;
@@ -17,7 +19,7 @@ export type StreamLinks = {
   switchesAudioInPlace: boolean;
 };
 
-export type StreamRequest = { source: PlaySource; onPrimary: boolean; audio: readonly PlayAudio[]; picked: number | null; at: number };
+export type StreamRequest = { source: PlaySource; onPrimary: boolean; audio: readonly PlayerAudio[]; picked: number | null; at: number };
 export type RoutedStream = { stream: PlayerStream; picked: number | null };
 
 export const NOTHING_STREAMED: PlayerStream = { url: '', startsAt: 0, opensAt: 0, leadInEndsAt: 0, seek: 'inPlace', hears: null };
@@ -31,7 +33,7 @@ const wholeFile = (url: string, at: number, hears: number | null): PlayerStream 
   hears,
 });
 
-export function plainTrack(audio: readonly PlayAudio[]): number | null {
+export function plainTrack(audio: readonly PlayerAudio[]): number | null {
   const index = audio.findIndex((track) => track.inPlainFile);
   return index < 0 ? null : index;
 }
@@ -43,7 +45,7 @@ export async function streamFor({ source, onPrimary, audio, picked, at }: Stream
   const plain = links.streamUrl(source.url);
   const track = onPrimary && picked !== null ? audio[picked] : undefined;
   if (!track) return { stream: wholeFile(plain, at, null), picked };
-  if (links.switchesAudioInPlace) return { stream: wholeFile(plain, at, picked), picked };
+  if (links.switchesAudioInPlace || 'switchedInFile' in track) return { stream: wholeFile(plain, at, picked), picked };
   if (track.inPlainFile) return { stream: wholeFile(plain, at, null), picked };
   const url = remuxUrlAt(links.streamUrl(track.remuxUrl), at);
   const startsAt = await links.remuxStart(url, signal);

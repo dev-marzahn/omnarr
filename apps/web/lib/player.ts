@@ -1,4 +1,4 @@
-import type { PlayerUnitRow, PlayerWorkCard, UnitWatch, WorkKind } from '@omnarr/contracts';
+import type { PlayerUnitCard, PlayerUnitRow, PlayerWorkCard, UnitWatch, WorkKind } from '@omnarr/contracts';
 
 export const isMovie = (kind: WorkKind): boolean => kind === 'movie';
 
@@ -54,6 +54,17 @@ export const cardLine = (work: PlayerWorkCard): string => [work.year, lengthOf(w
 
 export const episodeCode = (unit: Pick<PlayerUnitRow, 'season' | 'episode'>): string => `S${unit.season ?? 0} · E${unit.episode ?? 0}`;
 
+type NamedUnit = Pick<PlayerUnitCard, 'season' | 'episode' | 'title' | 'work'>;
+export type PlayerNames = { title: string; workTitle: string; context: string };
+
+export function playerNames(inLibrary: NamedUnit | null | undefined, onPhone: NamedUnit | undefined): PlayerNames {
+  const unit = inLibrary ?? onPhone;
+  if (!unit) return { title: '', workTitle: '', context: '' };
+  const { work } = unit;
+  const context = isMovie(work.kind) ? (work.year?.toString() ?? '') : `${work.title} · ${episodeCode(unit)}`;
+  return { title: unit.title ?? work.title, workTitle: work.title, context };
+}
+
 export function timeLeft(watch: UnitWatch, durationSeconds: number | null): string | undefined {
   if (watch.resumeSeconds === null || durationSeconds === null) return undefined;
   return `${runtime(durationSeconds - watch.resumeSeconds)} left`;
@@ -87,7 +98,9 @@ export function neighbours(units: PlayerUnitRow[], unitId: string): { previous?:
   return { previous: units[index - 1], next: units[index + 1] };
 }
 
-export const playPath = (unitId: string, at: number): string => `/watch/play/${unitId}?at=${Math.floor(at)}`;
+const PLAY_PREFIX = '/watch/play/';
+export const playPath = (unitId: string, at: number): string => `${PLAY_PREFIX}${unitId}?at=${Math.floor(at)}`;
+export const isPlayPath = (path: string): boolean => path.startsWith(PLAY_PREFIX);
 
 export function startAt(query: Record<string, unknown>): number {
   const seconds = Number(one(query.at));
