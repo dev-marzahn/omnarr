@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { api } from '@omnarr/backend/api';
 
+import { downloadsHere } from '~/lib/offline/here';
 import { episodeCode, neighbours, runtime } from '~/lib/player';
 import { decodesHere } from '~/lib/playerDevice';
 import { routeId } from '~/lib/routeId';
@@ -33,6 +34,7 @@ const facts = computed(() =>
 );
 const block = computed(() => loaded.value && titleBlock(loaded.value.state, loaded.value.playable, decodesHere));
 const title = computed(() => loaded.value?.title ?? `Episode ${loaded.value?.episode ?? ''}`);
+const heading = useTemplateRef('heading');
 const shortLink = (episode?: number) => `Episode ${episode ?? ''}`;
 const longLink = (episode?: number, name?: string) => (name ? `E${episode ?? ''} · ${name}` : shortLink(episode));
 </script>
@@ -83,12 +85,13 @@ const longLink = (episode?: number, name?: string) => (name ? `E${episode ?? ''}
           />
           <div class="min-w-0 flex-1 space-y-2">
             <p class="text-sm text-muted">{{ kicker }}</p>
-            <h1 class="text-xl font-bold leading-tight text-highlighted sm:text-2xl">{{ title }}</h1>
+            <h1 ref="heading" tabindex="-1" class="text-xl font-bold leading-tight text-highlighted outline-none sm:text-2xl">{{ title }}</h1>
             <p v-if="facts.length > 0" class="text-sm text-muted tabular-nums">{{ facts.join(' · ') }}</p>
             <p v-if="unit.overview" class="max-w-2xl text-sm">{{ unit.overview }}</p>
             <PlayerPlayButtons v-if="block?.name === 'play'" :unit-id="unit.unitId" :watch="unit.watch" :duration-seconds="unit.durationSeconds" />
             <PlayerPreparingHere v-else-if="block?.name === 'preparingHere'" />
             <PlayerWaitBlock v-else :state="unit.state" :kind="unit.work.kind" />
+            <OfflineAction v-if="downloadsHere()" :title="unit" :playable="block?.name === 'play'" @emptied="heading?.focus()" />
             <PlayerWatchedToggle v-if="block?.name !== 'state'" :unit-id="unit.unitId" :watched="unit.watch.watched" />
           </div>
         </div>

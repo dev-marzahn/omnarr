@@ -2,7 +2,8 @@
 import { api } from '@omnarr/backend/api';
 import type { PlayerUnitRow } from '@omnarr/contracts';
 
-import { episodeCode, playPath, startAt } from '~/lib/player';
+import { downloadsHere } from '~/lib/offline/here';
+import { playerNames, playPath, startAt } from '~/lib/player';
 import { routeId } from '~/lib/routeId';
 
 definePageMeta({ layout: false, key: 'player' });
@@ -13,14 +14,8 @@ const unitId = computed(() => routeId<'units'>(route.params.unitId));
 const from = computed(() => startAt(route.query));
 const { data: unit } = useViewerQuery(api.api.player.unit, () => (unitId.value ? { unitId: unitId.value } : 'skip'));
 
-const title = computed(() => unit.value?.title ?? unit.value?.work.title ?? '');
-const workTitle = computed(() => unit.value?.work.title ?? '');
-const context = computed(() => {
-  const u = unit.value;
-  if (!u) return '';
-  if (u.work.kind === 'movie') return u.work.year === undefined ? '' : String(u.work.year);
-  return `${u.work.title} · ${episodeCode(u)}`;
-});
+const offline = downloadsHere() ? useOffline() : undefined;
+const names = computed(() => playerNames(unit.value, unitId.value && offline?.downloadOf(unitId.value)?.title));
 const leaveTo = computed(() => {
   const u = unit.value;
   if (!u) return '/watch';
@@ -40,9 +35,9 @@ const playNext = (next: PlayerUnitRow) => router.replace(playPath(next.unitId, n
     v-if="unitId"
     :unit-id="unitId"
     :start-at="from"
-    :title="title"
-    :context="context"
-    :work-title="workTitle"
+    :title="names.title"
+    :context="names.context"
+    :work-title="names.workTitle"
     @leave="leave"
     @play-next="playNext"
   />

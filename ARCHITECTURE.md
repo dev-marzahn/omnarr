@@ -122,6 +122,42 @@ sign-in code in `link.vue`, the Player in `watch/` and the TV screens in
 share lives in `lib/`, with its unit tests in `test/`. The web app reads
 only DTOs and calls only public functions.
 
+**Offline downloads.** On an Android phone or an iPhone, a Viewer can
+download an episode or a movie and play it from the phone. The feature is
+behind the `offlineDownloads` flag (see
+[Feature flags](CONTRIBUTING.md#feature-flags)). `downloadsHere()` in
+`lib/offline/here.ts` checks the flag and the device. Pages and the Player
+reach downloads through `composables/useOffline.ts`; the code behind it is
+in `lib/offline/`.
+
+- **Storage.** The video is a file in the browser's origin private file
+  system, in the directory `offline` (`files.ts`). The IndexedDB database
+  `omnarr-offline` (`records.ts`) holds a record per Viewer and Unit with
+  the number of bytes stored, and the title's subtitles and picture. Each
+  Viewer sees only their own downloads. Browsers allow the origin private
+  file system only in a secure context, so downloads need omnarr's HTTPS
+  address.
+- **Links.** The public mutation `api.player.offlineLinks` returns signed
+  stream-service URLs for the Unit's primary, its Rungs and its subtitles.
+  `pick.ts` chooses the video file. The links expire, so every attempt to
+  download or resume asks for fresh ones (`attempt.ts`).
+- **Download and resume.** `queue.ts` downloads one title at a time, in one
+  tab, while omnarr is on screen. A web worker (`offline.worker.ts`,
+  `transfer.ts`) fetches the video in byte ranges and records how much is
+  safely on the phone. After a lost connection or a return to omnarr, the
+  download continues from the last recorded byte. If the file's size on the
+  server changed, the download starts over. If the server no longer offers
+  the file, the download starts over with another one, or stops if there is
+  none the phone can play.
+- **Playback.** The Player (`lib/playerCopy.ts`) uses the download when it is
+  finished and its file is still complete on the phone, even if the server
+  no longer has the title or stops answering while omnarr is open. Opening
+  omnarr itself needs the server. Without a usable download the Player
+  streams. It also streams if the download fails to play, or if the phone's
+  storage is slow to open the file and the server answers first. A download
+  doesn't store the file's intro and credits, so the Player offers no skip
+  until it streams.
+
 ### TV app (`apps/android`)
 
 A Kotlin app for Android TV and Fire TV that asks for the server's address
@@ -255,7 +291,9 @@ pipelineRun(grabId)
 - **import** (`jobs/import.ts`) extracts archives into `staging/<jobId>`,
   picks the videos to import, stages each by hard link or, where linking
   isn't possible, by copying, and probes it with ffprobe. For a series, the
-  backend says which Units each file holds; for a movie, the worker takes
+  backend says which Units each file holds, unless you picked a release
+  whose title or episode numbers didn't match the Unit you searched for;
+  that one is imported as that Unit. For a movie, the worker takes
   the largest video. The download stays whole for seeding. The worker moves
   staged files into the library unless an upgrade needs preparation.
 
@@ -333,7 +371,7 @@ preparation waits under `staging/held/<jobId>/`.
 On promotion, `retireOldVersions` marks retained versions as `alternate`.
 
 **Cancel and delete.** omnarr stops a run only through `cancelGrab`
-(`pipeline/grabs.ts`), whether the user cancelled, unmonitored the Units or
+(`pipeline/grabs.ts`), whether the user cancelled, unmonitored all its Units or
 deleted the Work (`library/deleteWork.ts`). It ends the run wherever it waits
 and cleans up the client item and staging. A completed private torrent stays
 in the client until it reaches its seed goal. Deleting an active download in

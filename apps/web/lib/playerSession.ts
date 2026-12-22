@@ -1,9 +1,8 @@
 import {
   heightLabel,
   type Markers,
-  type PlayAudio,
   type PlayDto,
-  type PlayResult,
+  type PlayRefusal,
   type PlaySource,
   type PlaySourceFormat,
   type PlaySubtitle,
@@ -15,7 +14,7 @@ import { DROPPED_AFTER_MS, RENEW_BEFORE_EXPIRY_MS, SAVE_EVERY_MS } from './playe
 import { autoQuality, bufferedEndAt, READ_EVERY_MS, type SettledHeight } from './playerAuto';
 import { type Height, playableHeights, type QualityChoice, qualityLabel } from './playerHeights';
 import { BUSY_TRIES, BUSY_WAIT_MS } from './playerRemux';
-import { fileDuration, NOTHING_STREAMED, plainTrack, type PlayerStream, type StreamLinks, streamFor } from './playerStream';
+import { fileDuration, NOTHING_STREAMED, plainTrack, type PlayerAudio, type PlayerStream, type StreamLinks, streamFor } from './playerStream';
 import { type HeldLanguages, heldLanguage, startingPicks, type TrackPicks } from './playerTracks';
 
 export type PlayerScreen = 'loading' | 'playing' | 'dropped' | 'cantPlay' | 'notSetUp' | 'preparing' | 'ended';
@@ -26,7 +25,10 @@ export const isOverlay = (screen: PlayerScreen): screen is PlayerOverlay => OVER
 
 export type Playback = { url: string; subtitle?: PlaySubtitle; durationSeconds: number | null };
 
-export type PlayerTracks = { audio: PlayAudio[]; subtitles: PlaySubtitle[] };
+export type PlayerTracks = { audio: PlayerAudio[]; subtitles: PlaySubtitle[] };
+
+export type PlayerPlay = Omit<PlayDto, 'audio' | 'resumeSeconds' | 'watched'> & { audio: PlayerAudio[]; onPhone?: true };
+export type PlayerPlayResult = { play: PlayerPlay } | { error: PlayRefusal };
 
 export type PlayOn = { choice: QualityChoice; held: HeldLanguages; picture?: Playback };
 
@@ -61,7 +63,7 @@ export interface PlayerVideo {
 }
 
 export type PlayerLinks = StreamLinks & {
-  play: () => Promise<PlayResult | undefined>;
+  play: (failedFileIds: ReadonlySet<string>) => Promise<PlayerPlayResult | undefined>;
   savePosition: (seconds: number) => Promise<WatchResult | undefined>;
   decodes: (format: PlaySourceFormat | null) => boolean;
   settledHeight: SettledHeight;
@@ -83,7 +85,7 @@ function hear(element: PlayerVideo, stream: PlayerStream) {
   for (let index = 0; index < heard.length; index++) heard[index]!.enabled = index === stream.hears;
 }
 
-const failedPlay: PlayResult = { error: 'notPlayable' };
+const failedPlay: PlayerPlayResult = { error: 'notPlayable' };
 const NO_PICKS: TrackPicks = { audio: null, subtitle: null };
 const NO_TRACKS: PlayerTracks = { audio: [], subtitles: [] };
 export const FIRST_PLAY: PlayOn = { choice: 'auto', held: {} };
@@ -101,7 +103,8 @@ export function playerSession(startAt: number, links: PlayerLinks, playOn: PlayO
   const subtitleLine = ref('');
   const endedWatched = ref(false);
   const heights = shallowRef<Height[]>([]);
-  const choice = ref<QualityChoice>(playOn.choice);
+  const wanted = ref<QualityChoice>(playOn.choice);
+  const choice = computed<QualityChoice>(() => (heights.value.some(({ height }) => height === wanted.value) ? wanted.value : 'auto'));
   const playing = shallowRef<PlaySource>();
   const tracks = shallowRef<PlayerTracks>(NO_TRACKS);
   const markers = shallowRef<Markers>({});
@@ -122,12 +125,12 @@ export function playerSession(startAt: number, links: PlayerLinks, playOn: PlayO
   const onPrimary = computed(() => playing.value !== undefined && playing.value.fileId === primaryFileId.value);
   const audioChoices = computed(() => (onPrimary.value && tracks.value.audio.length > 1 ? tracks.value.audio : []));
 
-  const auto = autoQuality(links.settledHeight);
+  let auto = autoQuality(links.settledHeight);
   const failedSources = new Set<string>();
   const held: HeldLanguages = { ...playOn.held };
   let video: PlayerVideo | undefined;
   let detach: (() => void) | undefined;
-  let dto: PlayDto | undefined;
+  let dto: PlayerPlay | undefined;
   let resumeAt = startAt;
   let routing: AbortController | undefined;
   let remuxReopens = 0;
@@ -154,13 +157,13 @@ export function playerSession(startAt: number, links: PlayerLinks, playOn: PlayO
     return video ? mediaTime(video) : currentTime.value;
   }
 
-  const offeredHeights = (play: PlayDto): Height[] =>
+  const offeredHeights = (play: PlayerPlay): Height[] =>
     playableHeights(
       play.sources.filter((source) => !failedSources.has(source.fileId)),
       links.decodes,
     );
 
-  function untriedPrimary(play: PlayDto): PlaySource | undefined {
+  function untriedPrimary(play: PlayerPlay): PlaySource | undefined {
     const primary = play.sources[0];
     return !play.rungDue && primary && !failedSources.has(primary.fileId) ? primary : undefined;
   }
@@ -170,10 +173,10 @@ export function playerSession(startAt: number, links: PlayerLinks, playOn: PlayO
     currentTime: mediaTime(element),
   });
 
-  function pick(play: PlayDto, offered: Height[]): PlaySource | undefined {
-    const kept = offered.find((height) => height.height === choice.value);
+  function pick(play: PlayerPlay, offered: Height[]): PlaySource | undefined {
+    const kept = offered.find((height) => height.height === wanted.value);
     if (kept) return kept.source;
-    choice.value = 'auto';
+    if (!play.onPhone) wanted.value = 'auto';
     if (offered.length === 0) return untriedPrimary(play);
     return auto.pick(offered)?.source;
   }
@@ -279,21 +282,24 @@ export function playerSession(startAt: number, links: PlayerLinks, playOn: PlayO
     return true;
   }
 
-  function applyPlay(play: PlayDto): Promise<boolean> {
-    const firstLink = dto === undefined;
+  function applyPlay(play: PlayerPlay): Promise<boolean> {
+    const fromElsewhere = dto === undefined || dto.onPhone !== play.onPhone;
     dto = play;
     const primary = play.sources[0]?.fileId;
-    if (firstLink) markers.value = play.markers;
+    if (fromElsewhere) markers.value = play.markers;
     else if (primary !== primaryFileId.value) markers.value = {};
     primaryFileId.value = primary;
     tracks.value = { audio: play.audio, subtitles: play.subtitles };
-    if (firstLink) picks.value = startingPicks(play, held);
+    if (fromElsewhere) {
+      picks.value = startingPicks(play, held);
+      auto = autoQuality(links.settledHeight);
+    }
     renewLinkAt = Date.now() + play.linksExpireInMs - RENEW_BEFORE_EXPIRY_MS;
     return playFrom(resumeAt, true);
   }
 
   async function requestLink(): Promise<boolean> {
-    const result = await links.play().catch(() => failedPlay);
+    const result = await links.play(failedSources).catch(() => failedPlay);
     if (!result) return false;
     if ('error' in result) {
       unfinishedScreen.value = result.error === 'streamNotSetUp' ? 'notSetUp' : 'cantPlay';
@@ -354,7 +360,8 @@ export function playerSession(startAt: number, links: PlayerLinks, playOn: PlayO
     stopTimers();
     resumeAt = at;
     buffering.value = true;
-    if (!(await playFrom(at, false))) buffering.value = false;
+    const opens = dto?.onPhone ? requestLink() : playFrom(at, false);
+    if (!(await opens)) buffering.value = false;
   }
 
   function showSubtitleLine(element: PlayerVideo) {
@@ -515,7 +522,7 @@ export function playerSession(startAt: number, links: PlayerLinks, playOn: PlayO
     attach,
     save,
     start: requestLink,
-    playOn: (): PlayOn => ({ choice: choice.value, held: { ...held }, picture: playback.value }),
+    playOn: (): PlayOn => ({ choice: wanted.value, held: { ...held }, picture: playback.value }),
     stop() {
       stopTimers();
       routing?.abort();
@@ -538,7 +545,7 @@ export function playerSession(startAt: number, links: PlayerLinks, playOn: PlayO
     pickAudio,
     pickSubtitle,
     async choose(next: QualityChoice) {
-      choice.value = next;
+      wanted.value = next;
       if (next === 'auto') {
         if (playingHeight.value) auto.follow(playingHeight.value);
         return;

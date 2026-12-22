@@ -404,6 +404,13 @@ describe('a finished download', () => {
     expect(sameBytes(storedVideo(), VIDEO)).toBe(true);
   });
 
+  test('the phone deletes while omnarr is open says so once it is played', async () => {
+    const offline = await finished();
+    phone.videos.clear();
+    expect(await offline.open(PILOT)).toBeUndefined();
+    await reaches(offline, { name: 'cleared' });
+  });
+
   test("is another Viewer's neither to see nor to play nor to remove, only in the total size", async () => {
     await finished(ANA);
     closeOmnarr();
