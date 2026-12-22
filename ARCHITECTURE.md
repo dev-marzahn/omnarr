@@ -117,6 +117,40 @@ and the TV screens in `tv/`); the formatting and state logic the pages
 share lives in `lib/`, with its unit tests in `test/`. The web app reads
 only DTOs and calls only public functions.
 
+**Offline downloads.** On an Android phone or an iPhone, a Viewer can
+download an episode or a movie and play it from the phone. The feature is
+behind the `offlineDownloads` flag (see
+[Feature flags](CONTRIBUTING.md#feature-flags)). `downloadsHere()` in
+`lib/offline/here.ts` checks the flag and the device. Pages and the Player
+reach downloads through `composables/useOffline.ts`; the code behind it is
+in `lib/offline/`.
+
+- **Storage.** The video is a file in the browser's origin private file
+  system, in the directory `offline` (`files.ts`). The IndexedDB database
+  `omnarr-offline` (`records.ts`) holds a record per Viewer and Unit with
+  the number of bytes stored, and the title's subtitles and picture. Each
+  Viewer sees only their own downloads. Browsers allow the origin private
+  file system only in a secure context, so downloads need omnarr's HTTPS
+  address.
+- **Links.** The public mutation `api.player.offlineLinks` returns signed
+  stream-service URLs for the Unit's primary, its Rungs and its subtitles.
+  `pick.ts` chooses the video file. The links expire, so every attempt to
+  download or resume asks for fresh ones (`attempt.ts`).
+- **Download and resume.** `queue.ts` downloads one title at a time, in one
+  tab, while omnarr is on screen. A web worker (`offline.worker.ts`,
+  `transfer.ts`) fetches the video in byte ranges and records how much is
+  safely on the phone. After a lost connection or a return to omnarr, the
+  download continues from the last recorded byte. If the file's size on the
+  server changed, the download starts over. If the server no longer offers
+  the file, the download starts over with another one, or stops if there is
+  none the phone can play.
+- **Playback.** The Player (`lib/playerCopy.ts`) uses the download when it is
+  finished and its file is still complete on the phone, even if the server
+  no longer has the title or stops answering while omnarr is open. Opening
+  omnarr itself needs the server. Without a usable download the Player
+  streams. It also streams if the download fails to play, or if the phone's
+  storage is slow to open the file and the server answers first.
+
 ### TV app (`apps/android`)
 
 A Kotlin app for Android TV and Fire TV that asks for the server's address
@@ -178,16 +212,16 @@ the model:
   `alternate` (an earlier copy the library keeps on disk, including a
   missing file that came back beside the newer Primary that replaced it),
   or `rung` (a lower-resolution copy of a primary for the Player, under
-  `/data/ladder`, never linked through `fileUnits`). A file records
-  where it came from (`download`, `scan` or `prepared`) and whether it fits
-  the library's playback profile.
+  `/data/ladder`, never linked through `fileUnits`), and whether it fits the
+  library's playback profile. A file records where it came from
+  (`download`, `scan` or `prepared`).
 
 Around the core: `jobs` (the worker's queue) with `jobProgress` and
-`workerSessions`; `events`, an append-only log that every state change
-writes to and the timelines read; `issues`, the failures raised to the
-user with their fix actions; `blocklist`, per Work; `watchStates`, per
-Viewer and Unit; and the configuration tables for indexers, download
-clients, release and playback profiles, and metadata.
+`workerSessions`; `events`, a log that every state change appends to and
+the timelines read; `issues`, the failures raised to the user with their
+fix actions; `blocklist`, per Work; `watchStates`, per Viewer and Unit;
+and the configuration tables for indexers, download clients, release and
+playback profiles, and metadata.
 
 **State changes.** The state of a search attempt, Grab, download, import
 or rendition changes only through `transition()` (`lib/stateMachine.ts`),
@@ -218,8 +252,9 @@ and pick", and the weekly upgrade search. The code is in
    "Search and pick" stops here and lets the user choose.
 3. **RSS** (`rss.ts`, `rssAction.ts`) reads each indexer's feed on its
    interval and matches new items against monitored Units, with no
-   per-Unit search. **Backfill** (`backfill.ts`) searches up to 200 wanted
-   Units a day, those searched longest ago first.
+   per-Unit search. Once a day, **Backfill** (`backfill.ts`) reads the 200
+   Units searched longest ago and searches the wanted ones among them, as
+   far as the indexers' request limits allow.
 
 Indexers are adapters in `indexers/`: Newznab, Torznab and Nyaa run as
 Convex actions. Indexers defined by Prowlarr-format site definitions run in
@@ -245,11 +280,14 @@ pipelineRun(grabId)
   Grab's ID so a re-run finds it instead of submitting twice. The
   reconciler then reports the download's progress until it completes,
   fails or stalls.
-- **import** (`jobs/import.ts`) extracts archives into `staging/<jobId>`,
-  asks the backend which Units each file holds, probes each file with
-  ffprobe, and stages selected videos by hard link or, across devices,
-  by copying. The download stays whole for seeding. The worker moves
-  staged files into the library unless an upgrade needs preparation.
+- **import** (`jobs/import.ts`) extracts archives into `staging/<jobId>`
+  and selects the videos to import. For a series it asks the backend which
+  Units each file holds, unless you picked a release whose title or episode
+  numbers didn't match the Unit you searched for; that one is imported as
+  that Unit. It stages the selected videos by hard link or, across devices,
+  by copying, and probes them with ffprobe. The download stays whole for
+  seeding. The worker moves staged files into the library unless an upgrade
+  needs preparation.
 
 `pipeline/steps.ts` holds the step mutations, and `jobs/results.ts`
 applies each job's result to its entity. For an import, it records file
@@ -293,7 +331,7 @@ preparation waits under `staging/held/<jobId>/`.
 On promotion, `retireOldVersions` marks retained versions as `alternate`.
 
 **Cancel and delete.** `cancelGrab` (`pipeline/grabs.ts`) is the one way to stop a run,
-whether the user cancelled, unmonitored the Units or deleted the Work
+whether the user cancelled, unmonitored all its Units or deleted the Work
 (`library/deleteWork.ts`). It ends the run wherever it waits and cleans up
 the client item and staging.
 
