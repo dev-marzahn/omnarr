@@ -17,6 +17,7 @@ type WorkflowStep = {
   uses?: string;
   run?: string;
   with?: Record<string, unknown>;
+  env?: Record<string, unknown>;
 };
 
 type WorkflowJob = {
@@ -64,6 +65,7 @@ function parseStep(raw: unknown, label: string): WorkflowStep {
     uses: expectOptionalString(rec.uses, `${label}.uses`),
     run: expectOptionalString(rec.run, `${label}.run`),
     with: rec.with === undefined ? undefined : expectRecord(rec.with, `${label}.with`),
+    env: rec.env === undefined ? undefined : expectRecord(rec.env, `${label}.env`),
   };
 }
 
@@ -307,6 +309,22 @@ describe('workflow invariants', () => {
       const workflow = loadWorkflow(`${channel}.yml`);
       expect(expectJob(workflow, 'version').uses).toBe(`${shared}/prerelease-version.yml@${pin}`);
       expect(expectJob(workflow, 'publish').uses).toBe(`${shared}/publish-prerelease.yml@${pin}`);
+    }
+  });
+
+  it('the APK build gets the signing passwords, and no step after it does', () => {
+    const secretEnv = (names: string[]) => Object.fromEntries(names.map((name) => [name, `\${{ secrets.${name} }}`]));
+    const passwords = ['ANDROID_KEYSTORE_PASSWORD', 'ANDROID_KEY_ALIAS', 'ANDROID_KEY_PASSWORD'];
+    for (const fileName of ['canary.yml', 'nightly.yml', 'release.yml']) {
+      const steps = expectJobSteps(loadWorkflow(fileName), 'build-android');
+      const signedSteps = steps.filter((step) => JSON.stringify(step).includes('secrets.ANDROID_'));
+      expect(
+        signedSteps.map((step) => [step.uses?.split('@')[0], step.env]),
+        fileName,
+      ).toEqual([
+        ['dev-marzahn/conventions/.github/android-signing', secretEnv(['ANDROID_KEYSTORE_BASE64', ...passwords])],
+        ['./.github/actions/build-android-apk', secretEnv(passwords)],
+      ]);
     }
   });
 

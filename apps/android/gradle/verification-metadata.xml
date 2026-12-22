@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<verification-metadata xmlns="https://schema.gradle.org/dependency-verification"
+                       xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+                       xsi:schemaLocation="https://schema.gradle.org/dependency-verification https://schema.gradle.org/dependency-verification/dependency-verification-1.3.xsd">
+   <configuration>
+      <verify-metadata>true</verify-metadata>
+      <verify-signatures>true</verify-signatures>
+      <key-servers enabled="false"/>
+      <trusted-artifacts>
+         <trust group="^(?!com\.github\.dev-marzahn\.conventions$).*$" regex="true"
+                reason="Verify only dev-marzahn conventions"/>
+      </trusted-artifacts>
+      <trusted-keys>
+         <trusted-key id="BBC2A0C3AAE6A5C2D5B1A974F77E4B8C7C9EAF0E" group="com.github.dev-marzahn.conventions"/>
+      </trusted-keys>
+   </configuration>
+</verification-metadata>
