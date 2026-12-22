@@ -210,15 +210,34 @@ async function searchIndexer(
   }
 }
 
+async function searchIndexers(ctx: ActionCtx, attemptId: Id<'searchAttempts'>, context: SearchContext, answerBy: number): Promise<Id<'indexers'>[]> {
+  const brokenOff: Id<'indexers'>[] = [];
+  const searchOrBreakOff = async (indexer: IndexerForSearch) => {
+    try {
+      await searchIndexer(ctx, attemptId, context, indexer, answerBy);
+    } catch (error) {
+      console.error(`runSearch: attempt ${attemptId}, indexer ${indexer.id}`, error);
+      brokenOff.push(indexer.id);
+    }
+  };
+  await Promise.all(context.indexers.map(searchOrBreakOff));
+  return brokenOff;
+}
+
 export const runSearch = internalAction({
   args: zodToConvexFields({ attemptId: zid('searchAttempts') }),
   returns: zodToConvex(z.null()),
   handler: async (ctx, { attemptId }) => {
     const answerBy = Date.now() + CONVEX_ACTION_LIMIT_MS - MARGIN_TO_RECORD_AND_PICK_MS;
-    await ctx.runMutation(internal.pipeline.search.recordAnswerBy, { attemptId, answerBy });
-    const context = await ctx.runQuery(internal.pipeline.search.context, { attemptId });
-    if (context) await Promise.all(context.indexers.map((indexer) => searchIndexer(ctx, attemptId, context, indexer, answerBy)));
-    await ctx.runMutation(internal.pipeline.search.finishAttempt, { attemptId });
+    try {
+      await ctx.runMutation(internal.pipeline.search.recordAnswerBy, { attemptId, answerBy });
+      const context = await ctx.runQuery(internal.pipeline.search.context, { attemptId });
+      const brokenOffIndexerIds = context ? await searchIndexers(ctx, attemptId, context, answerBy) : [];
+      await ctx.runMutation(internal.pipeline.search.finishAttempt, { attemptId, brokenOffIndexerIds });
+    } catch (error) {
+      await ctx.runMutation(internal.pipeline.search.endBrokenOffAttempt, { attemptId });
+      throw error;
+    }
     return null;
   },
 });

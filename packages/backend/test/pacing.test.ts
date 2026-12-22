@@ -3,7 +3,7 @@ import * as fc from 'fast-check';
 import { afterEach, beforeEach, expect, test, vi } from 'vite-plus/test';
 
 import { api, internal } from '../convex/_generated/api';
-import { MAX_PACING_WAIT_MS } from '../convex/indexers/pacing';
+import { MAX_PACING_WAIT_MS, paced } from '../convex/indexers/pacing';
 import { asAdmin, seedIndexer, setup, type Backend } from './setup';
 
 let t: Backend;
@@ -49,6 +49,19 @@ test('reservations get slots one interval apart up to longestWaitMs, skip beyond
       ],
     },
   );
+});
+
+test('a reservation that keeps losing write conflicts gives up as a skip once its longest wait is over', async () => {
+  const indexerId = await seedIndexer(t, { kind: 'nyaa' });
+  const startedAt = Date.now();
+  const alwaysLosing = {
+    runMutation: async () => {
+      vi.advanceTimersByTime(60_000);
+      throw new Error('Documents read from or written to the "indexerPacing" table changed while this mutation was being run and on every subsequent retry.');
+    },
+  };
+  expect(await paced(alwaysLosing, indexerId, 5_000, MAX_PACING_WAIT_MS)).toBe('skip');
+  expect(Date.now() - startedAt).toBeLessThanOrEqual(MAX_PACING_WAIT_MS + 60_000);
 });
 
 test('removing an indexer deletes its pacing row', async () => {

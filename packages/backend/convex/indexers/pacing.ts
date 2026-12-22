@@ -75,10 +75,10 @@ export const reserve = internalMutation({
  * which is at most 5 minutes and one interval away.
  */
 export const reserveSite = internalMutation({
-  args: { site: v.literal('nyaa'), intervalMs: v.number() },
+  args: { site: v.literal('nyaa'), intervalMs: v.number(), longestWaitMs: v.number() },
   returns: reservation,
-  handler: async (ctx, { site, intervalMs }) =>
-    await takeSlot(ctx, await siteRow(ctx, site), intervalMs, MAX_PACING_WAIT_MS, (nextAt) => ctx.db.insert('indexerPacing', { site, nextAt })),
+  handler: async (ctx, { site, intervalMs, longestWaitMs }) =>
+    await takeSlot(ctx, await siteRow(ctx, site), intervalMs, longestWaitMs, (nextAt) => ctx.db.insert('indexerPacing', { site, nextAt })),
 });
 
 /**
@@ -100,6 +100,20 @@ export const adoptSite = internalMutation({
   },
 });
 
+const lostToAnotherWrite = (error: unknown) => error instanceof Error && /changed while (this mutation|it) was being run/.test(error.message);
+
+async function reserveDespiteConflicts(longestWaitMs: number, reserveWithin: (waitLeftMs: number) => Promise<Reservation>): Promise<Reservation> {
+  const giveUpAt = Date.now() + longestWaitMs;
+  for (let waitLeftMs = longestWaitMs; waitLeftMs >= 0; waitLeftMs = giveUpAt - Date.now()) {
+    try {
+      return await reserveWithin(waitLeftMs);
+    } catch (error) {
+      if (!lostToAnotherWrite(error)) throw error;
+    }
+  }
+  return { skip: true };
+}
+
 async function waitFor(slot: Reservation): Promise<'go' | 'skip'> {
   if ('skip' in slot) return 'skip';
   if (slot.waitMs > 0) await new Promise((resolve) => setTimeout(resolve, slot.waitMs));
@@ -108,12 +122,14 @@ async function waitFor(slot: Reservation): Promise<'go' | 'skip'> {
 
 /** For actions: takes a slot and waits for it. `skip` when the slot was refused. */
 export async function paced(ctx: Pick<ActionCtx, 'runMutation'>, indexerId: Id<'indexers'>, intervalMs: number, longestWaitMs: number): Promise<'go' | 'skip'> {
-  return await waitFor(await ctx.runMutation(internal.indexers.pacing.reserve, { indexerId, intervalMs, longestWaitMs }));
+  const reserveWithin = (waitLeftMs: number) => ctx.runMutation(internal.indexers.pacing.reserve, { indexerId, intervalMs, longestWaitMs: waitLeftMs });
+  return await waitFor(await reserveDespiteConflicts(longestWaitMs, reserveWithin));
 }
 
 /** `paced` for a site not yet saved. */
 export async function pacedSite(ctx: Pick<ActionCtx, 'runMutation'>, site: PacedSite, intervalMs: number): Promise<'go' | 'skip'> {
-  return await waitFor(await ctx.runMutation(internal.indexers.pacing.reserveSite, { site, intervalMs }));
+  const reserveWithin = (waitLeftMs: number) => ctx.runMutation(internal.indexers.pacing.reserveSite, { site, intervalMs, longestWaitMs: waitLeftMs });
+  return await waitFor(await reserveDespiteConflicts(MAX_PACING_WAIT_MS, reserveWithin));
 }
 
 /** With the indexer: its pacing row goes too. */

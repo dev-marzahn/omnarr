@@ -196,6 +196,9 @@ async function searchStopped(ctx: QueryCtx, attempt: Doc<'searchAttempts'>, now:
   }
 }
 
+const endUnfinished = (ctx: MutationCtx, attemptId: Id<'searchAttempts'>) =>
+  transition(ctx, 'searchAttempt', attemptId, 'failed', { kind: 'stageFailed', message: 'The search stopped before it finished.' });
+
 export const endStoppedSearches = internalMutation({
   args: {},
   returns: zodToConvex(z.null()),
@@ -205,9 +208,17 @@ export const endStoppedSearches = internalMutation({
       .query('searchAttempts')
       .withIndex('by_state_work', (q) => q.eq('state', 'running'))
       .collect();
-    for (const attempt of running)
-      if (await searchStopped(ctx, attempt, now))
-        await transition(ctx, 'searchAttempt', attempt._id, 'failed', { kind: 'stageFailed', message: 'The search stopped before it finished.' });
+    for (const attempt of running) if (await searchStopped(ctx, attempt, now)) await endUnfinished(ctx, attempt._id);
+    return null;
+  },
+});
+
+export const endBrokenOffAttempt = internalMutation({
+  args: zodToConvexFields({ attemptId: zid('searchAttempts') }),
+  returns: zodToConvex(z.null()),
+  handler: async (ctx, { attemptId }) => {
+    const attempt = await ctx.db.get(attemptId);
+    if (attempt?.state === 'running') await endUnfinished(ctx, attemptId);
     return null;
   },
 });
@@ -465,6 +476,24 @@ export async function insertCandidates(ctx: MutationCtx, attemptId: Id<'searchAt
   }
 }
 
+type IndexerResults = Doc<'searchAttempts'>['indexerResults'];
+
+function withPage(results: IndexerResults, indexerId: Id<'indexers'>, page: PageResult): IndexerResults {
+  const previous = results.find((entry) => entry.indexerId === indexerId);
+  const entry = {
+    indexerId,
+    status: page.skipped ? ('error' as const) : page.status,
+    count: (previous?.count ?? 0) + page.count,
+    pages: (previous?.pages ?? 0) + page.pages,
+    ...((page.truncated ?? previous?.truncated) ? { truncated: true } : {}),
+    ...(page.skipped ? { skipped: page.skipped } : {}),
+    ...(page.failureCode && !page.skipped ? { failureCode: page.failureCode } : {}),
+  };
+  return previous ? results.map((existing) => (existing === previous ? entry : existing)) : [...results, entry];
+}
+
+const BROKEN_OFF: PageResult = { pages: 0, count: 0, status: 'error', failureCode: 'indexerError' };
+
 /**
  * One results page: its candidates, the indexer's entry in
  * `indexerResults` (count and pages added up), and the page's calls in the
@@ -484,20 +513,7 @@ export const recordCandidatesPage = internalMutation({
     const attempt = await ctx.db.get(attemptId);
     if (!attempt || attempt.state !== 'running') return { total24h: recorded?.total24h ?? 0 };
     await insertCandidates(ctx, attemptId, indexerId, rows);
-    const previous = attempt.indexerResults.find((entry) => entry.indexerId === indexerId);
-    const entry = {
-      indexerId,
-      status: result.skipped ? ('error' as const) : result.status,
-      count: (previous?.count ?? 0) + result.count,
-      pages: (previous?.pages ?? 0) + result.pages,
-      ...((result.truncated ?? previous?.truncated) ? { truncated: true } : {}),
-      ...(result.skipped ? { skipped: result.skipped } : {}),
-      ...(result.failureCode && !result.skipped ? { failureCode: result.failureCode } : {}),
-    };
-    const indexerResults = previous
-      ? attempt.indexerResults.map((existing) => (existing.indexerId === indexerId ? entry : existing))
-      : [...attempt.indexerResults, entry];
-    await ctx.db.patch(attemptId, { indexerResults });
+    await ctx.db.patch(attemptId, { indexerResults: withPage(attempt.indexerResults, indexerId, result) });
     return { total24h: recorded?.total24h ?? 0 };
   },
 });
@@ -507,12 +523,14 @@ export const recordCandidatesPage = internalMutation({
  * or failed ends `failed` (`recordSearchFailed`); otherwise the pick runs.
  */
 export const finishAttempt = internalMutation({
-  args: zodToConvexFields({ attemptId: zid('searchAttempts') }),
+  args: zodToConvexFields({ attemptId: zid('searchAttempts'), brokenOffIndexerIds: z.array(zid('indexers')).optional() }),
   returns: zodToConvex(z.null()),
-  handler: async (ctx, { attemptId }) => {
+  handler: async (ctx, { attemptId, brokenOffIndexerIds = [] }) => {
     const attempt = await ctx.db.get(attemptId);
     if (attempt?.state !== 'running') return null;
-    const served = attempt.indexerResults.some((result) => result.status === 'ok' && result.skipped === undefined);
+    const indexerResults = brokenOffIndexerIds.reduce((results, indexerId) => withPage(results, indexerId, BROKEN_OFF), attempt.indexerResults);
+    await ctx.db.patch(attemptId, { indexerResults });
+    const served = indexerResults.some((result) => result.status === 'ok' && result.skipped === undefined);
     if (!served) {
       await transition(ctx, 'searchAttempt', attemptId, 'failed', { kind: 'stageFailed', message: 'No indexer could be searched.' });
       return null;
