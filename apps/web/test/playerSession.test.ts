@@ -15,46 +15,7 @@ import { DROPPED_AFTER_MS, RENEW_BEFORE_EXPIRY_MS, SAVE_EVERY_MS } from '../lib/
 import { READ_EVERY_MS } from '../lib/playerAuto';
 import { BUSY_TRIES, BUSY_WAIT_MS } from '../lib/playerRemux';
 import { FIRST_PLAY, frameToHold, isOverlay, playerSession, switchScreen, type PlayerLinks, type PlayerScreen, type PlayOn } from '../lib/playerSession';
-
-class FakeVideo extends EventTarget {
-  public currentTime = 0;
-  public duration = 3600;
-  public paused = true;
-  public textTracks: TextTrack[] = [];
-  public seeking = false;
-  public bufferedEnd = 0;
-  public loads = 0;
-  private source = '';
-
-  public set src(url: string) {
-    if (url === this.source) return;
-    this.source = url;
-    this.paused = true;
-  }
-
-  public load() {
-    this.loads++;
-  }
-
-  public get buffered(): TimeRanges {
-    return { length: 1, start: () => 0, end: () => this.bufferedEnd };
-  }
-
-  public play() {
-    this.paused = false;
-    return Promise.resolve();
-  }
-
-  public pause() {
-    if (this.paused) return;
-    this.paused = true;
-    this.fire('pause');
-  }
-
-  public fire(type: string) {
-    this.dispatchEvent(new Event(type));
-  }
-}
+import { FakeVideo } from './fakePlayer';
 
 const LINKS_EXPIRE_IN_MS = 6 * 60 * 60 * 1000;
 
