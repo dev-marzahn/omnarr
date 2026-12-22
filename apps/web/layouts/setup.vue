@@ -15,6 +15,7 @@ const index = computed(() =>
   ),
 );
 const current = computed(() => SETUP_STEPS[index.value]!);
+const position = computed(() => `Step ${index.value + 1} of ${SETUP_STEPS.length}`);
 const items = SETUP_STEPS.map((step) => ({ title: step.label, description: step.note, value: step.key }));
 </script>
 
@@ -25,8 +26,8 @@ const items = SETUP_STEPS.map((step) => ({ title: step.label, description: step.
         <AppMark class="mb-4 lg:mb-8" />
         <UStepper class="hidden lg:flex" orientation="vertical" size="sm" :items="items" :model-value="current.key" disabled />
         <div class="lg:hidden flex flex-col gap-2">
-          <p class="text-sm text-muted">Step {{ index + 1 }} of {{ SETUP_STEPS.length }} · {{ current.label }}{{ current.note ? ` · ${current.note}` : '' }}</p>
-          <UProgress :model-value="index + 1" :max="SETUP_STEPS.length" size="xs" />
+          <p class="text-sm text-muted">{{ position }} · {{ current.label }}{{ current.note ? ` · ${current.note}` : '' }}</p>
+          <UProgress :model-value="index + 1" :max="SETUP_STEPS.length" size="xs" :get-value-label="() => position" />
         </div>
       </aside>
       <main class="flex-1 min-w-0 max-w-2xl">

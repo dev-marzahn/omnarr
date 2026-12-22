@@ -9,6 +9,7 @@ import type { Id } from '@omnarr/backend/dataModel';
 
 import { entryHeader, entryTitle, type PreparationEntry } from '~/lib/preparation';
 import type { PreparingProgress } from '~/lib/preparingProgress';
+import { progressName } from '~/lib/progressName';
 
 const props = defineProps<{ entry: PreparationEntry; unitId: Id<'units'>; progress?: PreparingProgress }>();
 const toast = useToast();
@@ -52,7 +53,15 @@ async function cancel() {
         />
       </div>
     </template>
-    <DownloadProgress v-if="progress" variant="inline" :percent="progress.percent" :line="progress.text" color="secondary" class="mb-3" />
+    <DownloadProgress
+      v-if="progress"
+      variant="inline"
+      :name="progressName('Preparing', progress.text)"
+      :percent="progress.percent"
+      :line="progress.text"
+      color="secondary"
+      class="mb-3"
+    />
     <ul class="space-y-1">
       <TimelineStage v-for="(stage, i) in entry.events" :key="i" :stage="stage" />
     </ul>

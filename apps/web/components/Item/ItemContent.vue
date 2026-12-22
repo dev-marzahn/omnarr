@@ -22,6 +22,7 @@ import { issueExplanation, issueTitle } from '~/lib/issues';
 import { misreadRows } from '~/lib/misread';
 import { fileRows, preparationEntries } from '~/lib/preparation';
 import { preparingProgress } from '~/lib/preparingProgress';
+import { progressName } from '~/lib/progressName';
 import {
   pickedReleaseFailed,
   runHeader,
@@ -128,6 +129,7 @@ const summary = computed(() => {
 <template>
   <DownloadProgress
     v-if="active"
+    :name="progressName(active.stage, active.line)"
     :stage="active.stage"
     :context="active.context"
     :percent="active.percent"
@@ -138,6 +140,7 @@ const summary = computed(() => {
   </DownloadProgress>
   <DownloadProgress
     v-else-if="seeding"
+    :name="progressName(seeding.stage, seeding.line)"
     :stage="seeding.stage"
     context="Torrent · qBittorrent"
     :percent="seeding.percent"
@@ -145,7 +148,14 @@ const summary = computed(() => {
     :release="timeline.seeding?.releaseTitle"
     color="success"
   />
-  <DownloadProgress v-if="preparing" :stage="preparing.stage" :line="preparing.text" :percent="preparing.percent" color="secondary" />
+  <DownloadProgress
+    v-if="preparing"
+    :name="progressName('Preparing', preparing.text)"
+    :stage="preparing.stage"
+    :line="preparing.text"
+    :percent="preparing.percent"
+    color="secondary"
+  />
 
   <ResponsiveTabs v-model="tab" :items="tabs" class="-mt-2 sm:border-b sm:border-default" />
 
