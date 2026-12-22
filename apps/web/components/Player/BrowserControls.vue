@@ -2,9 +2,11 @@
 import type { UnwrapNestedRefs } from 'vue';
 
 import { clock, CONTROLS_HIDE_MS, SEEK_STEP_SECONDS } from '~/lib/player';
-import { heightMenu } from '~/lib/playerHeights';
 import type { PlayerSession } from '~/lib/playerSession';
 import type { PlayOn } from '~/lib/playOn';
+import { scrubMarks, skipping } from '~/lib/skip';
+
+const SEEK_KEYS: ReadonlySet<string> = new Set(['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'PageUp', 'PageDown', 'Home', 'End']);
 
 const props = defineProps<{
   player: UnwrapNestedRefs<PlayerSession>;
@@ -22,21 +24,55 @@ const props = defineProps<{
 
 const emit = defineEmits<{ leave: [] }>();
 
-const heightItems = computed(() => heightMenu(props.player.heights, props.player.choice, (next) => void props.player.choose(next)));
 const endScreen = computed(() => props.end.screen.value);
 
 const controlsShown = ref(true);
 const muted = ref(false);
 const dragging = ref<number>();
+const seekKeyHeld = ref(false);
+const heightsOpen = ref(false);
+const tracksOpen = ref(false);
 let hideTimer: ReturnType<typeof setTimeout> | undefined;
 
+const {
+  covered: skipCovered,
+  skip,
+  press: pressSkip,
+} = skipping(() => props.player, props.end, {
+  seeking: () => dragging.value !== undefined || seekKeyHeld.value,
+  inMenu: () => heightsOpen.value || tracksOpen.value,
+});
+const marks = computed(() => scrubMarks(props.player.markers, props.player.duration));
+
+const subtitlePlace = computed(() => [
+  controlsShown.value ? 'bottom-32 landscape:bottom-24' : 'bottom-12 landscape:bottom-6',
+  skip.value &&
+    'portrait:bottom-35 landscape:grid landscape:grid-cols-[minmax(0,1fr)_auto_minmax(9.5rem,1fr)] landscape:max-[800px]:text-base landscape:lg:grid-cols-[minmax(0,1fr)_auto_minmax(12rem,1fr)]',
+]);
+
+const seekLanding = computed(() => props.player.screen === 'playing' && (props.player.seekPending || props.player.buffering));
+let skipLandsUnseen = false;
+
 function reveal() {
+  skipLandsUnseen = false;
   controlsShown.value = true;
   clearTimeout(hideTimer);
   const { paused, buffering, heightSwitch } = props.player;
   if (!paused && !buffering && !heightSwitch) hideTimer = setTimeout(() => (controlsShown.value = false), CONTROLS_HIDE_MS);
 }
-watch(() => [props.player.paused, props.player.buffering, props.player.heightSwitch], reveal);
+watch(
+  [() => props.player.paused, () => props.player.buffering, () => props.player.heightSwitch, seekLanding],
+  ([paused, buffering, heightSwitch, landing], [wasPaused, wasBuffering, lastHeightSwitch]) => {
+    const playChanged = paused !== wasPaused || buffering !== wasBuffering || heightSwitch !== lastHeightSwitch;
+    if (playChanged && !skipLandsUnseen) reveal();
+    if (!landing) skipLandsUnseen = false;
+  },
+);
+
+function skipWithoutReveal() {
+  pressSkip();
+  skipLandsUnseen = seekLanding.value && !controlsShown.value;
+}
 
 function onPicture(event: PointerEvent) {
   if (event.pointerType === 'touch') {
@@ -53,8 +89,11 @@ const seekBy = (seconds: number) => {
   reveal();
 };
 
+const releaseSeekKey = () => (seekKeyHeld.value = false);
+
 function onKey(event: KeyboardEvent) {
   props.end.touched();
+  if (SEEK_KEYS.has(event.key)) seekKeyHeld.value = true;
   if (event.key === 'Escape' && props.end.counting.value) {
     props.end.cancel();
     return;
@@ -72,9 +111,15 @@ function onKey(event: KeyboardEvent) {
   reveal();
 }
 
-onMounted(() => window.addEventListener('keydown', onKey));
+onMounted(() => {
+  window.addEventListener('keydown', onKey);
+  window.addEventListener('keyup', releaseSeekKey);
+  window.addEventListener('blur', releaseSeekKey);
+});
 onBeforeUnmount(() => {
   window.removeEventListener('keydown', onKey);
+  window.removeEventListener('keyup', releaseSeekKey);
+  window.removeEventListener('blur', releaseSeekKey);
   clearTimeout(hideTimer);
 });
 
@@ -110,9 +155,9 @@ const roundButton = 'grid place-items-center rounded-full bg-black/45 text-white
     <p
       v-if="player.subtitleLine && !overlay"
       class="pointer-events-none absolute inset-x-4 whitespace-pre-line text-center text-lg font-medium [text-shadow:0_1px_3px_rgb(0_0_0/0.9),0_0_8px_rgb(0_0_0/0.6)] transition-[bottom] sm:text-2xl"
-      :class="controlsShown ? 'bottom-32 landscape:bottom-24' : 'bottom-12 landscape:bottom-6'"
+      :class="subtitlePlace"
     >
-      {{ player.subtitleLine }}
+      <span class="landscape:col-start-2">{{ player.subtitleLine }}</span>
     </p>
 
     <div
@@ -133,6 +178,8 @@ const roundButton = 'grid place-items-center rounded-full bg-black/45 text-white
       </p>
     </div>
     <p class="sr-only" role="status">{{ buffering ? 'Buffering…' : '' }}</p>
+
+    <PlayerSkipButton v-if="!skipCovered" :skip="skip" @press="skipWithoutReveal" />
 
     <PlayerEndScreen
       v-if="endScreen"
@@ -209,18 +256,20 @@ const roundButton = 'grid place-items-center rounded-full bg-black/45 text-white
           <div class="pointer-events-auto absolute inset-x-0 bottom-0 space-y-1 bg-gradient-to-t from-black/70 to-transparent px-4 pb-3 pt-10 sm:px-6">
             <div class="flex items-center gap-3 text-xs tabular-nums sm:text-sm">
               <span>{{ clock(sliderValue) }}</span>
-              <USlider
-                :model-value="sliderValue"
-                :max="player.duration || 1"
-                :step="1"
-                size="sm"
-                color="neutral"
-                aria-label="Seek"
-                class="flex-1"
-                :ui="{ track: 'bg-white/25', range: 'bg-white', thumb: 'bg-white ring-white' }"
-                @update:model-value="onSlide"
-                @change="commitSlide"
-              />
+              <div class="relative isolate flex-1">
+                <USlider
+                  :model-value="sliderValue"
+                  :max="player.duration || 1"
+                  :step="1"
+                  size="sm"
+                  color="neutral"
+                  aria-label="Seek"
+                  :ui="{ track: 'bg-white/25', range: 'bg-white', thumb: 'z-10 bg-white ring-white' }"
+                  @update:model-value="onSlide"
+                  @change="commitSlide"
+                />
+                <PlayerScrubMarks :marks="marks" class="absolute inset-0 [--mark-gap:2px] [--mark-min:8px]" />
+              </div>
               <span>−{{ clock(Math.max(0, player.duration - sliderValue)) }}</span>
             </div>
             <div class="flex items-center gap-1">
@@ -259,16 +308,18 @@ const roundButton = 'grid place-items-center rounded-full bg-black/45 text-white
                 />
               </div>
               <span class="flex-1" />
-              <UDropdownMenu
+              <PlayerHeightMenu
                 v-if="player.heights.length > 1"
-                :items="heightItems"
-                :content="{ side: 'top', align: 'end' }"
+                v-model:open="heightsOpen"
+                :heights="player.heights"
+                :choice="player.choice"
+                :quality="player.quality"
                 :portal="root ?? true"
-                :ui="{ content: 'dark', item: 'py-2 text-base' }"
-              >
-                <UButton :label="player.quality" trailing-icon="i-lucide-chevron-up" color="neutral" variant="link" class="text-white tabular-nums" />
-              </UDropdownMenu>
+                @choose="player.choose"
+              />
               <PlayerTrackMenu
+                v-if="player.audioChoices.length > 0 || player.tracks.subtitles.length > 0"
+                v-model:open="tracksOpen"
                 :audio="player.audioChoices"
                 :subtitles="player.tracks.subtitles"
                 :picks="player.picks"
