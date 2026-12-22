@@ -5,8 +5,9 @@
   is undefined before the client's first report.
 -->
 <script setup lang="ts">
-const props = withDefaults(
+withDefaults(
   defineProps<{
+    name: string;
     variant?: 'full' | 'inline';
     percent?: number;
     /** "Downloading", "Repair / unpack", "Queued". */
@@ -21,12 +22,11 @@ const props = withDefaults(
   }>(),
   { variant: 'full', percent: undefined, stage: undefined, context: undefined, line: undefined, release: undefined, color: 'info' },
 );
-const label = computed(() => [props.stage, props.line].filter(Boolean).join(' · ') || 'Progress');
 </script>
 
 <template>
   <div v-if="variant === 'inline'" class="flex items-center gap-2 text-xs text-muted">
-    <UProgress :model-value="percent ?? null" :color="color" size="xs" class="w-24 shrink-0" :aria-label="label" />
+    <UProgress :model-value="percent ?? null" :color="color" size="xs" class="w-24 shrink-0" :get-value-label="() => name" />
     <b v-if="percent !== undefined" class="tabular-nums text-highlighted">{{ percent }}%</b>
     <span v-if="line" class="truncate">{{ line }}</span>
   </div>
@@ -39,7 +39,7 @@ const label = computed(() => [props.stage, props.line].filter(Boolean).join(' ·
     </div>
     <div class="flex items-center gap-3">
       <span v-if="percent !== undefined" class="text-2xl font-bold tabular-nums text-highlighted w-16 shrink-0">{{ percent }}%</span>
-      <UProgress :model-value="percent ?? null" :color="color" size="md" class="flex-1" :aria-label="label" />
+      <UProgress :model-value="percent ?? null" :color="color" size="md" class="flex-1" :get-value-label="() => name" />
     </div>
     <div class="flex flex-wrap items-baseline gap-x-4 gap-y-1 text-sm text-muted">
       <span v-if="line" class="tabular-nums">{{ line }}</span>
