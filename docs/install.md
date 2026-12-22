@@ -78,7 +78,9 @@ Let `setup` finish before starting the other services. An exit code of zero mean
 
 For a deployment from the `release` branch, redeploy instead of steps 2 and 3.
 
-The web app is unreachable until the backend has applied the release; there is no maintenance page. Any 100.x release upgrades to the latest. The files' pins are the tested set: you may pin other versions, at your own risk. A downgrade is a restore of the backup taken before the upgrade.
+The web app is unreachable until the backend has applied the release, because Compose starts the web container only then. If the web container is up while the backend isn't, for example while the backend restarts, opening omnarr shows "Connecting to omnarr…" and, after 10 seconds, "Can't reach omnarr" with **Try again** (and **Change server** in the TV app). The page opens by itself once the backend answers.
+
+Any 100.x release upgrades to the latest. The files' pins are the tested set: you may pin other versions, at your own risk. A downgrade is a restore of the backup taken before the upgrade.
 
 ### Upgrading from a release that included Jellyfin
 
@@ -163,7 +165,7 @@ It asks for the new password twice and ends the admin's sessions without signing
 
 Download `omnarr-tv-<version>.apk` from the [latest release](https://github.com/dev-marzahn/omnarr/releases/latest). Follow your TV's instructions for installing an APK from outside its app store.
 
-**First launch:** enter your omnarr server address (for example `192.168.1.20:3000` on your LAN, or your HTTPS proxy URL). The app checks that the server answers as omnarr and remembers the address. If the server moves later, hold **Back** on the connection error screen to enter the new address.
+**First launch:** enter your omnarr server address (for example `192.168.1.20:3000` on your LAN, or your HTTPS proxy URL). The app checks that the server answers as omnarr and remembers the address. If the server moves later, choose **Change server** on the connection error screen, or hold **Back** if it has no such button, to enter the new address.
 
 ## Outside calls
 

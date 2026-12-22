@@ -83,6 +83,34 @@ export async function signedInAdmin(browser: Browser, d: Deployment, viewport?: 
   return page;
 }
 
+export type Outage = 'refused' | 'websocketClosed' | 'silent' | 'viewerCheckSilent';
+
+export type BackendSwitch = { fail(outage: Outage): void; recover(): void };
+
+export async function switchableBackend(page: Page, d: Deployment): Promise<BackendSwitch> {
+  let outage: Outage | undefined;
+  const backendPorts = [d.url, d.siteUrl].map((url) => new URL(url).port);
+  const isBackend = (url: URL) => backendPorts.includes(url.port);
+
+  await page.route(isBackend, async (route) => {
+    if (outage === 'refused') await route.abort('connectionrefused');
+    else if (outage !== 'silent') await route.continue();
+  });
+  await page.routeWebSocket(isBackend, (socket) => {
+    if (outage === 'silent') return;
+    if (outage === 'refused' || outage === 'websocketClosed') {
+      void socket.close();
+      return;
+    }
+    const server = socket.connectToServer();
+    socket.onMessage((message) => {
+      const asksForViewers = message.toString().includes('listViewers');
+      if (outage !== 'viewerCheckSilent' || !asksForViewers) server.send(message);
+    });
+  });
+  return { fail: (next) => void (outage = next), recover: () => void (outage = undefined) };
+}
+
 export const unitPage = ({ workId, unitId }: Published) => `/watch/${workId}/${unitId}`;
 
 const streamOrigin = () => `http://127.0.0.1:${ports.stream}`;
