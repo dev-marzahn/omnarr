@@ -474,9 +474,13 @@ test('a 10 GB file is asked for and written in pieces, never whole', async () =>
   vi.stubGlobal('fetch', (_url: string, { headers }: { headers: { Range: string } }) => {
     const [from, last] = headers.Range.replace('bytes=', '').split('-').map(Number) as [number, number];
     asked.push(last - from + 1);
-    return Promise.resolve(
-      new Response(slice.subarray(0, last - from + 1), { status: 206, headers: { 'Content-Range': `bytes ${from}-${last}/${totalBytes}` } }),
-    );
+    const uncopiedBody = new ReadableStream({
+      start(controller) {
+        controller.enqueue(slice.subarray(0, last - from + 1));
+        controller.close();
+      },
+    });
+    return Promise.resolve(new Response(uncopiedBody, { status: 206, headers: { 'Content-Range': `bytes ${from}-${last}/${totalBytes}` } }));
   });
   let record: OfflineRecord | undefined = {
     viewerId: ANA,
