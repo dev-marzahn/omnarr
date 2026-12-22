@@ -12,7 +12,7 @@ import { Role, type SetupState } from '@omnarr/contracts';
 export const sessionRole = (user: { role?: unknown } | null | undefined): Role | null => (user ? (Role.safeParse(user.role).data ?? null) : null);
 
 export type SessionSource = {
-  fetch(): Promise<Role | null>;
+  fetch(signal?: AbortSignal): Promise<Role | null>;
   onChange(listener: () => void): void;
 };
 
@@ -24,8 +24,9 @@ export type StateSource = {
 export type Inputs = { role: Role | null; state: SetupState };
 
 export type RouteInputs = {
-  read(options?: { fresh?: boolean }): Promise<Inputs>;
+  read(options?: { fresh?: boolean; signal?: AbortSignal }): Promise<Inputs>;
   recheck(): Promise<Inputs | undefined>;
+  resubscribe(): void;
 };
 
 export function createRouteInputs(
@@ -58,6 +59,12 @@ export function createRouteInputs(
       },
     );
   };
+  const resubscribe = () => {
+    unsubscribe();
+    state = undefined;
+    failure = undefined;
+    subscribe();
+  };
   subscribe();
   session.onChange(() => {
     kept = null;
@@ -79,9 +86,9 @@ export function createRouteInputs(
       waiting.add(check);
     });
 
-  async function check(): Promise<Role | null> {
+  async function check(signal?: AbortSignal): Promise<Role | null> {
     checkedAt = now();
-    kept = await session.fetch().catch(() => null);
+    kept = await session.fetch(signal);
     return kept;
   }
 
@@ -90,22 +97,17 @@ export function createRouteInputs(
   async function withState(role: Role | null, justSignedIn = false): Promise<Inputs> {
     // A failed setup.state is asked again on the next page change, as a one-shot query was: a
     // passing error (the server restarting) must not send every later page to sign-in.
-    if (failure !== undefined) {
-      unsubscribe();
-      state = undefined;
-      failure = undefined;
-      subscribe();
-    }
+    if (failure !== undefined) resubscribe();
     await until(() => state !== undefined || failure !== undefined);
     if (failure !== undefined) throw failure;
     if (justSignedIn) await until(() => !adminWithoutStep(role), settleMs);
     return { role, state: state! };
   }
 
-  async function read({ fresh = false } = {}): Promise<Inputs> {
+  async function read({ fresh = false, signal }: { fresh?: boolean; signal?: AbortSignal } = {}): Promise<Inputs> {
     if (kept && !fresh) return withState(kept);
     const wasKept = kept;
-    const role = await check();
+    const role = await check(signal);
     return withState(role, role !== null && !wasKept);
   }
 
@@ -126,5 +128,5 @@ export function createRouteInputs(
     return rechecking;
   }
 
-  return { read, recheck };
+  return { read, recheck, resubscribe };
 }

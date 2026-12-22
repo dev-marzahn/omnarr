@@ -10,6 +10,7 @@ import { api } from '@omnarr/backend/api';
 import type { Id } from '@omnarr/backend/dataModel';
 import { WORK_KIND_OF, type LibraryRef, type MetadataHit, type NumberingScheme, type WorkPreview } from '@omnarr/contracts';
 
+import { errorCode } from '~/lib/convexErrors';
 import { metadataErrorText, NUMBERING_REASON } from '~/lib/metadata';
 import { seasonLabel } from '~/lib/seasons';
 import { airedMonitored, defaultSeasons, preselectProfile, searchLine, seasonLine } from '~/lib/subscribe';

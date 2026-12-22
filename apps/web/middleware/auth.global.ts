@@ -2,31 +2,39 @@ import { api } from '@omnarr/backend/api';
 
 import { createRouteInputs, type RouteInputs, sessionRole } from '~/lib/routeInputs';
 import { routeFor } from '~/lib/routing';
-import { isTvPath } from '~/lib/shells';
-import { resolveTvLaunch, TV_CODE_PATH, tvSessionEndedTarget } from '~/lib/tvLaunch';
+import { isSetupPath, isTvPath, SIGN_IN_PATH } from '~/lib/shells';
+import { resolveTvLaunch, tvSessionEndedTarget } from '~/lib/tvLaunch';
 
 let inputs: RouteInputs | undefined;
 
 function routeInputs(): RouteInputs {
-  const { $auth, $convex } = useNuxtApp();
+  const { $auth, $convex, hooks } = useNuxtApp();
   return (inputs ??= createRouteInputs(
     {
-      fetch: async () => {
-        const { data, error } = await $auth.getSession();
-        if (error) throw new Error(error.message ?? 'getSession failed');
-        return sessionRole(data?.user);
-      },
+      fetch: async (signal) => sessionRole(await sessionUser(signal)),
       onChange: (listener) => {
         $auth.$store.listen('$sessionSignal', listener);
         // Better Auth's session store answers without a session: a sign-out in another tab (it
         // refetches on that tab's broadcast), or one the server ended.
-        $auth.$store.atoms.session!.listen((value: { data: unknown; error: unknown; isPending: boolean }) => {
+        const onSessionAnswer = (value: { data: unknown; error: unknown; isPending: boolean }) => {
           if (!value.isPending && !value.error && !value.data) listener();
-        });
+        };
+        hooks.hookOnce('app:suspense:resolve', () => void $auth.$store.atoms.session!.listen(onSessionAnswer));
       },
     },
     { subscribe: (onValue, onError) => $convex.onUpdate(api.api.setup.state, {}, onValue, onError) },
   ));
+}
+
+async function sessionUser(signal?: AbortSignal) {
+  const { data, error } = await useNuxtApp().$auth.getSession({ fetchOptions: { signal } });
+  if (error) throw new Error(error.message ?? 'getSession failed');
+  return data?.user;
+}
+
+function reconnect() {
+  useNuxtApp().$convex.reconnect();
+  routeInputs().resubscribe();
 }
 
 export default defineNuxtRouteMiddleware(async (to, from) => {
@@ -34,17 +42,31 @@ export default defineNuxtRouteMiddleware(async (to, from) => {
   const source = routeInputs();
   // Taken before the first await, while the Nuxt context is still set.
   const router = useRouter();
+  const { $convex, $serverStart } = useNuxtApp();
   const hasDeviceToken = tv && useDeviceStore().getToken() !== null;
-  let current;
-  try {
-    current = await source.read({
-      fresh: to.path === '/login' || to.path === '/setup' || to.path.startsWith('/setup/') || isTvPath(from.path),
+  const fresh = to.path === SIGN_IN_PATH || isSetupPath(to.path) || isTvPath(from.path);
+
+  const redirectTarget = async (signal?: AbortSignal): Promise<string | undefined> => {
+    const { state, role } = await source.read({ fresh, signal });
+    signal?.throwIfAborted();
+    const target = routeFor(state, role, to.path, to.fullPath, { tv, hasDeviceToken });
+    if (target && target !== to.path) return target;
+    if (!tv || !state.adminExists) return undefined;
+    return resolveTvLaunch(to.path, role, {
+      store: useDeviceStore(),
+      getActiveViewerId: async () => (await sessionUser(signal))?.id ?? null,
+      listViewers: (deviceToken) => $convex.query(api.devices.viewers.listViewers, { deviceToken }),
+      switchViewer: (deviceToken, viewerId) => $convex.mutation(api.devices.viewers.switchViewer, { deviceToken, viewerId }),
+      exchangeSession: (oneTimeToken) => exchangeDeviceSession(oneTimeToken, signal),
     });
-  } catch {
-    if (tv) return to.path === TV_CODE_PATH ? undefined : navigateTo(TV_CODE_PATH);
-    // The backend doesn't answer: only the sign-in page, which says so when signing in fails.
-    return to.path === '/login' ? undefined : navigateTo('/login');
-  }
+  };
+  const signInTarget = (error: unknown) => {
+    console.warn('Checking the session failed', error);
+    if (tv) return tvSessionEndedTarget(null, hasDeviceToken, to.path);
+    return to.path === SIGN_IN_PATH ? undefined : SIGN_IN_PATH;
+  };
+
+  const target = await ($serverStart.isOpen() ? redirectTarget().catch(signInTarget) : $serverStart.untilAnswered(redirectTarget, reconnect));
   // A session the server ended moves this page on once the check answers, without holding up this click.
   void source.recheck().then((next) => {
     if (!next) return;
@@ -64,17 +86,5 @@ export default defineNuxtRouteMiddleware(async (to, from) => {
     });
     if (target && target !== currentRoute.path) void router.replace(target);
   });
-  const target = routeFor(current.state, current.role, to.path, to.fullPath, { tv, hasDeviceToken });
-  if (target && target !== to.path) return navigateTo(target, { replace: true });
-  if (tv && current.state.adminExists) {
-    const { $auth, $convex } = useNuxtApp();
-    const tvTarget = await resolveTvLaunch(to.path, current.role, {
-      store: useDeviceStore(),
-      getActiveViewerId: async () => (await $auth.getSession()).data?.user?.id ?? null,
-      listViewers: (deviceToken) => $convex.query(api.devices.viewers.listViewers, { deviceToken }),
-      switchViewer: (deviceToken, viewerId) => $convex.mutation(api.devices.viewers.switchViewer, { deviceToken, viewerId }),
-      exchangeSession: exchangeDeviceSession,
-    });
-    if (tvTarget && tvTarget !== to.path) return navigateTo(tvTarget, { replace: true });
-  }
+  if (target) return navigateTo(target, { replace: true });
 });

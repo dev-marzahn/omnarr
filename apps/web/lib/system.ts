@@ -15,6 +15,7 @@ import {
 } from '@omnarr/contracts';
 
 import { forwarderName, portStateText, SWITCH_BACK_STEP, SWITCH_TO_VPN_STEP, vpnPeerPort, vpnStateText } from './downloads';
+import { DEVELOPMENT_VERSION } from './version';
 
 export type Banner = { color: 'error'; title: string; description: string };
 
@@ -66,8 +67,6 @@ export function videoEncoders(encoders: readonly string[]): VideoEncoders[] {
     hardware: sorted.filter((name) => name.startsWith(hardwarePrefix)),
   }));
 }
-
-const DEVELOPMENT_VERSION = '0.0.0-dev';
 
 export type UpdateCheckLine = { text: string; icon: string; tone: 'muted' | 'warning' | 'primary'; url?: string };
 

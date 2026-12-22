@@ -2,16 +2,15 @@ import { api } from '@omnarr/backend/api';
 import type { Id } from '@omnarr/backend/dataModel';
 import type { FunctionArgs, FunctionReference } from 'convex/server';
 
+import { isUnauthorized } from '~/lib/convexErrors';
 import { type CalendarDate, localDate } from '~/lib/viewerDates';
 import { HOME_BACK, type ViewerBack } from '~/lib/viewerRoutes';
-
-const signedOut = (error: unknown) => errorCode(error) === 'unauthorized';
 
 export async function leaveOnSignOut<T>(call: () => Promise<T>): Promise<T | undefined> {
   try {
     return await call();
   } catch (error) {
-    if (!signedOut(error)) throw error;
+    if (!isUnauthorized(error)) throw error;
     await navigateTo('/login');
     return undefined;
   }
@@ -20,7 +19,7 @@ export async function leaveOnSignOut<T>(call: () => Promise<T>): Promise<T | und
 export function useViewerQuery<Query extends FunctionReference<'query'>>(query: Query, args: MaybeRefOrGetter<FunctionArgs<Query> | 'skip'>) {
   const result = useQuery(query, args);
   watch(result.error, (error) => {
-    if (signedOut(error)) void navigateTo('/login');
+    if (isUnauthorized(error)) void navigateTo('/login');
   });
   return result;
 }

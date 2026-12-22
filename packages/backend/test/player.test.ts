@@ -447,6 +447,37 @@ describe('play', () => {
   });
 });
 
+describe('links for an offline copy', () => {
+  const everPlayed = () => t.run(async (ctx) => (await ctx.db.query('files').first())!.everPlayed);
+
+  test('asking for them leaves the file unplayed, so an upgrade may still delete it; playing marks it', async () => {
+    await t.run(async (ctx) => ctx.db.patch((await ctx.db.query('files').first())!._id, { everPlayed: false }));
+    expect(await mara.as.mutation(api.api.player.offlineLinks, { unitId: pilot })).toHaveProperty('links');
+    expect(await everPlayed()).toBe(false);
+    await mara.as.mutation(api.api.player.play, { unitId: pilot });
+    expect(await everPlayed()).toBe(true);
+  });
+
+  test('they name the same files and subtitles as playing does, with each size', async () => {
+    const [offline, played] = [
+      await mara.as.mutation(api.api.player.offlineLinks, { unitId: pilot }),
+      await mara.as.mutation(api.api.player.play, { unitId: pilot }),
+    ];
+    if (!('links' in offline) || !('play' in played)) throw new Error('refused');
+    const file = await t.run(async (ctx) => (await ctx.db.query('files').first())!);
+    const [source] = offline.links.sources;
+    expect(source).toMatchObject({ fileId: played.play.sources[0]!.fileId, format: played.play.sources[0]!.format, sizeBytes: file.sizeBytes, audio: [] });
+    expect(await verifyStreamToken(source!.url.split('/').pop()!, SECRET, Date.now())).toMatchObject({ viewerId: mara.id, path: WEBDL_PATH, kind: 'file' });
+    expect(offline.links.subtitles.map(({ label }) => label)).toEqual(played.play.subtitles.map(({ label }) => label));
+  });
+
+  test('a Unit without a Primary, and a caller that is not signed in, are refused', async () => {
+    const wanted = await seedUnit(t, workId, 2);
+    expect(await mara.as.mutation(api.api.player.offlineLinks, { unitId: wanted })).toEqual({ error: 'notPlayable' });
+    await expect(t.mutation(api.api.player.offlineLinks, { unitId: pilot })).rejects.toThrow(/unauthorized/);
+  });
+});
+
 describe('the heights a Unit plays at', () => {
   const UHD_PATH = `${SEASON_1}/Show - S01E02 - Second.mkv`;
   const ladderPath = (height: RungHeight) => `/data/ladder/series/Show/Season 01/Show - S01E02 - Second - ${height}p.mp4`;
