@@ -1,9 +1,3 @@
-// A grab through a definition: the `download` block's `before`
-// request, its `infohash` selectors (a magnet) or its `selectors` on the
-// details page (the first link that is a magnet or a .torrent), and then the
-// file. No request carries a session yet. The `siteUrl` itself must be on
-// one of the definition's hosts.
-//
 // Ported from Prowlarr's
 // src/NzbDrone.Core/Indexers/Definitions/Cardigann/CardigannRequestGenerator.cs
 // (DownloadRequest, HandleRequest, MatchSelector) at commit
@@ -12,7 +6,7 @@
 // Public License v3.0 (https://www.gnu.org/licenses/gpl-3.0.html).
 // Modified: ported to TypeScript for omnarr; a tested .torrent link's body is
 // used as the file instead of fetching it a second time.
-import { REFUSED_HOSTS } from '../release/fetch.ts';
+import { fetchableUrl } from '../release/fetch.ts';
 import type { Definition, SelectorField } from './definition.ts';
 import { urlEncode } from './encoding.ts';
 import { applyFilters } from './filters.ts';
@@ -23,20 +17,7 @@ import { applyTemplate, type Variables } from './template.ts';
 
 export type Downloaded = { kind: 'torrent'; bytes: Uint8Array } | { kind: 'magnet'; uri: string };
 
-export type DownloadOutcome = { ok: true; value: Downloaded } | { ok: false; failure: ReturnType<typeof siteFailure> };
-
-/** The hosts a `siteUrl` may name: the definition's links and legacy links. */
-export function definitionHosts(definition: Definition): Set<string> {
-  const hosts = new Set<string>();
-  for (const link of [...definition.links, ...(definition.legacylinks ?? [])]) {
-    try {
-      hosts.add(new URL(link).host);
-    } catch {
-      // a link that isn't a URL names no host
-    }
-  }
-  return hosts;
-}
+export type DownloadOutcome = { ok: true; value: Downloaded } | Extract<SiteResponse, { ok: false }>;
 
 /** AddTemplateVariablesFromUri with the `.DownloadUri` prefix. */
 function uriVariables(variables: Variables, link: URL): void {
@@ -75,8 +56,8 @@ export async function runDownload(
     return { ok: false, failure: siteFailure('httpError', url) };
   }
   if (link.protocol === 'magnet:') return { ok: true, value: { kind: 'magnet', uri: url } };
-  if (!definitionHosts(definition).has(link.host)) return { ok: false, failure: siteFailure('notAnIndexerApi', url) };
   const { http, now } = options;
+  if (!http.siteHosts.has(link.host)) return { ok: false, failure: siteFailure('notAnIndexerApi', url) };
   const variables: Variables = { ...options.variables };
   uriVariables(variables, link);
   const download = definition.download;
@@ -97,6 +78,7 @@ export async function runDownload(
       }
       const beforeMethod = String(before.method ?? '').toLowerCase() === 'post' ? 'POST' : 'GET';
       let target = resolve(applyTemplate(path ?? '', variables), definition.links[0]!);
+      if (!http.siteHosts.has(new URL(target).host)) return { ok: false, failure: siteFailure('unexpectedPage', link.href) };
       const pairs = Object.entries(before.inputs ?? {}).map(([key, value]) => [key, applyTemplate(String(value ?? ''), variables)] as [string, string]);
       if (beforeMethod === 'GET' && pairs.length)
         target += `${target.includes('?') ? '' : '?'}${pairs.map(([key, value]) => `${key}=${urlEncode(value, definition.encoding)}`).join(before.queryseparator ?? '&')}`;
@@ -132,9 +114,7 @@ export async function runDownload(
           if (!href) continue;
           const torrentLink = new URL(href, link);
           if (torrentLink.protocol === 'magnet:') return { ok: true, value: { kind: 'magnet', uri: torrentLink.href } };
-          // A page's link never reaches the stack's own services (`REFUSED_HOSTS`), nor anything but http(s).
-          if (!/^https?:$/.test(torrentLink.protocol) || REFUSED_HOSTS.has(torrentLink.hostname))
-            return { ok: false, failure: siteFailure('unexpectedPage', link.href) };
+          if (!fetchableUrl(torrentLink.href)) return { ok: false, failure: siteFailure('unexpectedPage', link.href) };
           if (definition.testlinktorrent !== false) {
             const tested = await get(torrentLink.href, true);
             if (!tested.ok || !isTorrent(tested.bytes)) continue;

@@ -288,6 +288,57 @@ download:
 
 const TORRENT = new Uint8Array([0x64, 0x34, 0x3a, 0x69, 0x6e, 0x66, 0x6f, 0x64, 0x65, 0x65]);
 
+describe('an API host outside the links that the definition itself names', () => {
+  const API = 'https://api.lantern.test';
+  const BEARER = 'Bearer k3y-of-the-user';
+  const withPath = (path: string) => {
+    const settings = `settings:
+  - {name: apikey, type: text, label: API key}
+  - {name: apiurl, type: text, label: API host, default: api.lantern.test}
+`;
+    const keyed = variant(
+      variant(LANTERN_YML, 'settings:\n', settings),
+      '  inputs:\n',
+      `  headers:\n    Authorization: ["Bearer {{ .Config.apikey }}"]\n  inputs:\n`,
+    );
+    return load(variant(keyed, '- path: "{{ if .Keywords }}search/{{ .Keywords }}{{ else }}latest{{ end }}"', `- path: "${path}"\n      followredirect: true`));
+  };
+  const authorizations = (calls: Call[]) => calls.map(({ url, init }) => [new URL(url).host, (init.headers as Record<string, string>).authorization]);
+
+  test.each([`${API}/search`, 'https://{{ .Config.apiurl }}/search'])('a search on %s sends the API key there, and not where it redirects', async (path) => {
+    const site = fakeSite((url) =>
+      url.startsWith(API) ? new Response(null, { status: 302, headers: { location: 'https://mirror.test/search' } }) : html(LANTERN_PAGE),
+    );
+    expect(await rss(indexer({ apikey: 'k3y-of-the-user' }), withPath(path), site.deps)).toMatchObject({ ok: true });
+    expect(authorizations(site.calls)).toEqual([
+      ['api.lantern.test', BEARER],
+      ['mirror.test', undefined],
+    ]);
+  });
+
+  test('a grab whose link is there is fetched with the API key, and one on another host is refused', async () => {
+    const site = fakeSite(() => new Response(TORRENT));
+    const definition = withPath(`${API}/search`);
+    const user = indexer({ apikey: 'k3y-of-the-user' });
+    expect(await download(user, definition, `${API}/get/1`, site.deps)).toEqual({ ok: true, value: { kind: 'torrent', bytes: TORRENT } });
+    expect(await download(user, definition, 'https://mirror.test/get/1', site.deps)).toMatchObject({ ok: false });
+    expect(authorizations(site.calls)).toEqual([['api.lantern.test', BEARER]]);
+  });
+
+  test("the login block's addresses count too", async () => {
+    const definition = load(`${LANTERN_YML}
+login:
+  path: https://forum.test/login
+  submitpath: https://auth.test/submit
+  test:
+    path: https://check.test/me
+`);
+    const site = fakeSite(() => new Response(TORRENT));
+    for (const host of ['forum.test', 'auth.test', 'check.test'])
+      expect(await download(indexer(), definition, `https://${host}/get/1`, site.deps)).toMatchObject({ ok: true });
+  });
+});
+
 describe('download', () => {
   test('the details page gives the .torrent, which is tested and returned', async () => {
     const site = fakeSite((url) => {

@@ -5,7 +5,7 @@
 import type { IndexerFailure, IndexerItem, IndexerPage, IndexerRequest, IndexerResult, IndexerTestResult, SiteSettings } from '@omnarr/contracts';
 
 import { buildCaps } from './caps.ts';
-import { type Definition, loadDefinition, siteLinkOf } from './definition.ts';
+import { type Definition, definitionHosts, loadDefinition, siteLinkOf } from './definition.ts';
 import { type Downloaded, runDownload } from './download.ts';
 import { CookieJar, PacedSkip, SITE_TIMEOUT_MS, type SiteFetch, siteFailure, siteRequest, TEST_TIMEOUT_MS } from './http.ts';
 import type { SitePace } from './pacing.ts';
@@ -45,19 +45,31 @@ const jarOf = (indexerId: string) => {
 };
 const legacyLogged = new Set<string>();
 
+const secretsOf = (definition: Definition, settings: SiteSettings): string[] =>
+  definition.settings
+    .filter(({ type }) => type === 'text' || type === 'password')
+    .map(({ name }) => settings[name])
+    .filter((value) => typeof value === 'string')
+    .filter((value) => value.trim() !== '');
+
 function context(indexer: EngineIndexer, definition: Definition, deps: EngineDeps, timeoutMs: number) {
   const siteLink = siteLinkOf(definition, indexer.baseUrl);
   if (siteLink !== indexer.baseUrl && !legacyLogged.has(indexer.indexerId)) {
     legacyLogged.add(indexer.indexerId);
     deps.onLegacyLink?.(indexer.indexerId, indexer.baseUrl, siteLink);
   }
+  const now = deps.now?.() ?? Date.now();
+  const variables = baseVariables(definition, siteLink, indexer.settings, now);
   return {
     siteLink,
-    now: deps.now?.() ?? Date.now(),
+    now,
+    variables,
     http: {
       fetch: deps.fetch,
       pace: deps.pace(indexer.indexerId, definition.requestDelay),
       jar: jarOf(indexer.indexerId),
+      siteHosts: definitionHosts(definition, variables),
+      secrets: secretsOf(definition, indexer.settings),
       encoding: definition.encoding,
       timeoutMs,
       ...(deps.signal ? { signal: deps.signal } : {}),
@@ -77,7 +89,7 @@ async function run(indexer: EngineIndexer, definition: Definition, deps: EngineD
     for (const { request: siteReq, path, variables } of planned) {
       lastUrl = siteReq.url;
       const response = await siteRequest(siteReq, http);
-      if (!response.ok) return response;
+      if (!response.ok) return { ok: false, failure: response.failure };
       const parsed = parseResponse(response.body, { definition, path, requestUrl: response.url, variables, now });
       if (!parsed.ok) return { ok: false, failure: siteFailure('unexpectedPage', siteReq.url) };
       releases.push(...parsed.releases);
@@ -150,9 +162,10 @@ export async function download(
   url: string,
   deps: EngineDeps,
 ): Promise<{ ok: true; value: Downloaded } | { ok: false; failure: IndexerFailure } | { ok: false; skipped: 'paced' }> {
-  const { siteLink, now, http } = context(indexer, definition, deps, SITE_TIMEOUT_MS);
+  const { http, now, variables } = context(indexer, definition, deps, SITE_TIMEOUT_MS);
   try {
-    return await runDownload(definition, url, { http, now, variables: baseVariables(definition, siteLink, indexer.settings, now) });
+    const outcome = await runDownload(definition, url, { http, now, variables });
+    return outcome.ok ? outcome : { ok: false, failure: outcome.failure };
   } catch (error) {
     if (error instanceof PacedSkip) return { ok: false, skipped: 'paced' };
     throw error;

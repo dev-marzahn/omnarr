@@ -6,6 +6,7 @@
 import { parse } from 'yaml';
 
 import type { Filter } from './filters.ts';
+import { applyTemplate, type Variables } from './template.ts';
 
 export type SelectorBlock = {
   selector?: string;
@@ -57,7 +58,7 @@ export type Definition = {
     allowtvsearchimdb?: boolean;
   };
   settings: SettingsField[];
-  login?: Record<string, unknown> & { method?: string; captcha?: unknown };
+  login?: Record<string, unknown> & { method?: string; path?: string; submitpath?: string; test?: { path?: string }; captcha?: unknown };
   ratio?: unknown;
   search: {
     paths: SearchPath[];
@@ -246,4 +247,10 @@ export function siteLinkOf(definition: Definition, baseUrl: string | undefined):
   if (!baseUrl) return definition.links[0]!;
   if (definition.legacylinks?.includes(baseUrl)) return definition.links[0]!;
   return baseUrl;
+}
+
+export function definitionHosts({ links, legacylinks = [], login, search }: Definition, settingVariables: Variables): Set<string> {
+  const paths = [...search.paths.map(({ path }) => path), login?.path, login?.submitpath, login?.test?.path];
+  const addresses = [...links, ...legacylinks, ...paths.map((path) => applyTemplate(path, settingVariables))];
+  return new Set(addresses.flatMap((address) => URL.parse(address)?.host || []));
 }
