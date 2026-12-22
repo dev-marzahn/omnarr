@@ -98,6 +98,7 @@ export function playerSession(startAt: number, links: PlayerLinks, playOn: PlayO
   const paused = ref(true);
   const buffering = ref(false);
   const seekPending = ref(false);
+  const seekLanding = computed(() => screen.value === 'playing' && (seekPending.value || buffering.value));
   const currentTime = ref(startAt);
   const mediaDuration = ref<number>();
   const subtitleLine = ref('');
@@ -216,7 +217,8 @@ export function playerSession(startAt: number, links: PlayerLinks, playOn: PlayO
 
   function take(next: PlayerStream, at: number): 'reloads' | 'inPlace' {
     const switches = switchingHeight();
-    if (next.url === streaming.value.stream.url) {
+    const sameUrl = next.url === streaming.value.stream.url;
+    if (sameUrl && next.seek === 'inPlace') {
       streaming.value = switches ? { phase: 'opening', stream: next, at, switchingHeight: true } : { phase: 'open', stream: next };
       if (video) hear(video, next);
       return 'inPlace';
@@ -224,16 +226,19 @@ export function playerSession(startAt: number, links: PlayerLinks, playOn: PlayO
     streaming.value = { phase: 'opening', stream: next, at, switchingHeight: switches };
     sourcePlayed = false;
     auto.loaded(next.startsAt + next.opensAt);
-    playback.value = playbackOf(next.url);
+    if (sameUrl) video?.load();
+    else playback.value = playbackOf(next.url);
     return 'reloads';
   }
 
   const openingHere = () => !routing && streaming.value.phase === 'opening';
+  const replacingRemux = () => routing !== undefined && streaming.value.stream.seek === 'reload';
 
   function frameShown() {
+    stopStallTimers();
+    if (replacingRemux()) return;
     if (openingHere()) streaming.value = { phase: 'open', stream: streaming.value.stream };
     buffering.value = false;
-    stopStallTimers();
   }
 
   function resumeOpeningAt(at: number) {
@@ -444,7 +449,7 @@ export function playerSession(startAt: number, links: PlayerLinks, playOn: PlayO
         showSubtitleLine(element);
       }),
       listen(element, 'seeked', () => {
-        seekPending.value = false;
+        seekPending.value = element.seeking || replacingRemux();
         if (element.paused && openingHere()) frameShown();
         void save();
       }),
@@ -505,7 +510,7 @@ export function playerSession(startAt: number, links: PlayerLinks, playOn: PlayO
     playback,
     paused,
     buffering,
-    seekPending,
+    seekLanding,
     currentTime,
     reachedTime,
     duration,

@@ -203,10 +203,11 @@ export function useFocusScope(options: FocusScopeOptions) {
     const tvKey = classifyTvKey(event.key);
     if (!tvKey) return;
 
-    options.onAnyKey?.(tvKey, $heldKeys.isHeld(event));
+    const held = $heldKeys.isHeld(event);
+    options.onAnyKey?.(tvKey, held);
 
     if (isDirectionKey(tvKey)) {
-      if (!repeatGate.allow(event.key, event.repeat)) {
+      if (!repeatGate.allow(event.key, held)) {
         event.preventDefault();
         return;
       }
@@ -230,7 +231,7 @@ export function useFocusScope(options: FocusScopeOptions) {
     if (tvKey === 'select') {
       if (editing) return;
       event.preventDefault();
-      if ($heldKeys.isHeld(event)) return;
+      if (held) return;
       if (focusedZoneId.value && focusedItemId.value) select({ zoneId: focusedZoneId.value, itemId: focusedItemId.value });
       return;
     }

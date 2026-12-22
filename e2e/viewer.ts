@@ -3,14 +3,17 @@ import { mkdirSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
+import type { ScanStatus } from '@omnarr/contracts';
 import { StreamClaims } from '@omnarr/contracts/stream';
 import { makeFunctionReference } from 'convex/server';
 import type { Browser, BrowserContextOptions, Page, Response } from 'playwright';
+import { expect } from 'vite-plus/test';
 
 import { ADMIN, connectWorker, NEWZNAB_KEY, ports, waitFor, type Deployment } from './stack.ts';
 
 type Args = Record<string, unknown>;
-type SeriesLibrary = { library: { libraryId: string; defaultReleaseProfileId: string } };
+type LibraryKind = 'series' | 'movies';
+type ListedLibrary = { library: { libraryId: string; defaultReleaseProfileId: string } };
 type DetailUnit = { unitId: string; tmdbSeason?: number; tmdbEpisode?: number; state: string };
 
 export type Viewer = { username: string; password: string };
@@ -18,6 +21,7 @@ export type Published = { workId: string; unitId: string };
 
 export const PAGE_MS = 30_000;
 export const PUBLISHED_MS = 1_200_000;
+const SCANNED_MS = 150_000;
 
 export const newViewer = (): Viewer => ({ username: 'e2e_viewer', password: `e2e-viewer-${randomBytes(8).toString('hex')}` });
 
@@ -27,8 +31,23 @@ export const adminCalls = (d: Deployment) => ({
   action: <T>(name: string, args: Args): Promise<T> => d.admin.action(makeFunctionReference<'action', Args, T>(name), args),
 });
 
-export async function seriesLibrary(d: Deployment): Promise<SeriesLibrary['library']> {
-  return (await adminCalls(d).query<SeriesLibrary>('api/library:list', { kind: 'series' })).library;
+const libraryOf = async (d: Deployment, kind: LibraryKind): Promise<ListedLibrary['library']> =>
+  (await adminCalls(d).query<ListedLibrary>('api/library:list', { kind })).library;
+
+export const seriesLibrary = (d: Deployment) => libraryOf(d, 'series');
+
+export async function importScannedFolder(d: Deployment, kind: LibraryKind, folder: string, files: number): Promise<void> {
+  const { query, mutation, action } = adminCalls(d);
+  const { scanRunId } = await mutation<{ scanRunId: string }>('api/scan:start', { trigger: 'manual' });
+  await waitFor('the scan to be ready', async () => ((await query<ScanStatus>('api/scan:status')).run?.state === 'ready' ? true : undefined), SCANNED_MS, 500);
+  const { libraryId, defaultReleaseProfileId } = await libraryOf(d, kind);
+  const imported = await action('api/scan:import', {
+    scanRunId,
+    folders: [{ libraryId, folder }],
+    releaseProfileId: defaultReleaseProfileId,
+    monitor: false,
+  });
+  expect(imported).toEqual({ imported: files, works: 1, failed: [] });
 }
 
 const HARBOUR_LIGHTS = '900001';
