@@ -66,6 +66,7 @@ function copyOnPhone(fields: Partial<OfflinePlayback> = {}) {
     audio: [ENGLISH],
     preferences: ENGLISH_SUBTITLES,
     durationSeconds: 3600,
+    markers: {},
     release: vi.fn(),
     ...fields,
   };
@@ -170,15 +171,20 @@ describe('a title on this phone', () => {
     expect(remuxStart).not.toHaveBeenCalled();
   });
 
-  test('has no intro or credits to skip, though the server knows them', async () => {
-    const { session, video, saved } = await playing(() => Promise.resolve(copyOnPhone()), { play: () => Promise.resolve(streamed({ markers: MARKERS })) });
-    for (const seconds of [MARKERS.intro.startSeconds, MARKERS.credits.startSeconds]) {
+  test.each([
+    ['of its own file', MARKERS, {}, ['Skip intro', 'Skip credits']],
+    ['of no file, though the server knows some', {}, MARKERS, [undefined, undefined]],
+  ])('skips the intro and credits %s', async (_case, ofCopy, ofServer, labels) => {
+    const { session, video } = await playing(() => Promise.resolve(copyOnPhone({ markers: ofCopy })), {
+      play: () => Promise.resolve(streamed({ markers: ofServer })),
+    });
+    const offered = [MARKERS.intro.startSeconds, MARKERS.credits.startSeconds].map((seconds) => {
       video.currentTime = seconds;
       video.fire('timeupdate');
-      expect(skipAt(session.markers.value, session.reachedTime.value)).toBeUndefined();
-    }
+      return skipAt(session.markers.value, session.reachedTime.value)?.label;
+    });
+    expect(offered).toEqual(labels);
     expect(session.screen.value).toBe('playing');
-    expect(saved).toEqual([]);
   });
 
   test('leaves the height that streaming starts at as it was', async () => {

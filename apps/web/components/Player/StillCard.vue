@@ -34,9 +34,7 @@ const menu = computed(() => [
       <span v-else class="absolute bottom-2 left-2 max-w-[calc(100%-1rem)]">
         <PlayerStateBadge :state="card.state" :kind="card.work.kind" on-image />
       </span>
-      <span v-if="progress !== null" class="absolute inset-x-0 bottom-0 h-1 overflow-hidden rounded-b-lg bg-black/40" aria-hidden="true">
-        <span class="block h-full bg-white" :style="{ width: `${progress * 100}%` }" />
-      </span>
+      <PlayerWatchProgress :progress="progress" />
     </NuxtLink>
     <div class="flex min-w-0 items-start gap-1">
       <NuxtLink :to="page" class="min-w-0 flex-1">

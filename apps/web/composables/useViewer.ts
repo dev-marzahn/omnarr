@@ -1,5 +1,6 @@
 import { api } from '@omnarr/backend/api';
 import type { Id } from '@omnarr/backend/dataModel';
+import type { PlayerUnitRow } from '@omnarr/contracts';
 import type { FunctionArgs, FunctionReference } from 'convex/server';
 
 import { isUnauthorized } from '~/lib/convexErrors';
@@ -40,4 +41,12 @@ export function useSetWatched() {
       toast.add({ title: "That couldn't be saved", description: 'Try again.', color: 'error', icon: 'i-lucide-triangle-alert' });
     }
   };
+}
+
+export function useWatchedItem() {
+  const setWatched = useSetWatched();
+  return ({ unitId, watch }: Pick<PlayerUnitRow, 'unitId' | 'watch'>) =>
+    watch.watched
+      ? { label: 'Mark as unwatched', icon: 'i-lucide-circle', onSelect: () => setWatched(unitId, false) }
+      : { label: 'Mark as watched', icon: 'i-lucide-circle-check', onSelect: () => setWatched(unitId, true) };
 }

@@ -5,6 +5,11 @@ export type ConvexConnection = Pick<ConvexClient, 'onUpdate' | 'query' | 'mutati
   reconnect(): void;
 };
 
+export function isReachable(convex: Pick<ConvexConnection, 'connectionState'>): boolean {
+  const { isWebSocketConnected, connectionRetries } = convex.connectionState();
+  return isWebSocketConnected || connectionRetries === 0;
+}
+
 export function createConvexConnection(connect: () => ConvexClient): ConvexConnection {
   let client = connect();
   let tokenFetcher: AuthTokenFetcher | undefined;

@@ -17,6 +17,8 @@ const STOPPED_AS: Record<StopReason, DownloadState> = {
 
 export type Leaving = 'cancel' | 'remove' | 'clear';
 
+export const LEAVE_WORDS: Record<Leaving, string> = { cancel: 'Cancel', remove: 'Remove', clear: 'OK' };
+
 type Look = {
   icon: string;
   words: string;
@@ -49,12 +51,18 @@ export type DownloadView = Look & {
   percent?: number;
   bar?: { percent: number; dimmed: boolean };
   line: string;
+  listLine: string;
   needs: string;
 };
 
 const stateOf = ({ status }: OfflineDownload): DownloadState => (status.name === 'stopped' ? STOPPED_AS[status.reason] : status.name);
 
 const heightAndSize = (heightClass: number, bytes: number): string => (bytes > 0 ? `${heightLabel(heightClass)} · ${sizeOf(bytes)}` : heightLabel(heightClass));
+
+const factsOf = ({ heightClass, totalBytes }: OfflineDownload): string => heightAndSize(heightClass, totalBytes);
+
+const storedLineOf = ({ heightClass, storedBytes, totalBytes }: OfflineDownload): string =>
+  totalBytes > 0 ? `${doneOf(storedBytes, totalBytes)} · ${heightLabel(heightClass)}` : heightLabel(heightClass);
 
 const percentOf = ({ storedBytes, totalBytes }: OfflineDownload): number | undefined =>
   totalBytes > 0 ? Math.min(99, Math.floor((storedBytes / totalBytes) * 100)) : undefined;
@@ -67,15 +75,14 @@ export const othersUse = ({ othersBytes }: OfflineUsage): string[] =>
 export const ASK_THE_ADMIN = "Ask the admin to finish setting up omnarr's Player.";
 
 function lineOf(state: DownloadState, download: OfflineDownload, usage: OfflineUsage): string {
-  const { heightClass, totalBytes, storedBytes, startedOver } = download;
+  const { totalBytes, storedBytes, startedOver } = download;
   const percent = percentOf(download);
-  const facts = heightAndSize(heightClass, totalBytes);
+  const facts = factsOf(download);
   const kept = storedBytes > 0 && percent !== undefined ? `${percent}% is on this phone.` : undefined;
   const outOfSpace = (what: string) => [what, `${needsOf(totalBytes)}.`, ...othersUse(usage)].join(' ');
   switch (state) {
     case 'downloading':
-      if (startedOver) return 'The file changed on the server, so this download started over.';
-      return totalBytes > 0 ? `${doneOf(storedBytes, totalBytes)} · ${heightLabel(heightClass)}` : facts;
+      return startedOver ? 'The file changed on the server, so this download started over.' : storedLineOf(download);
     case 'waiting':
       return 'Starts when the download before it is done.';
     case 'noConnection':
@@ -98,6 +105,18 @@ function lineOf(state: DownloadState, download: OfflineDownload, usage: OfflineU
   }
 }
 
+function listLineOf(state: DownloadState, download: OfflineDownload, usage: OfflineUsage): string {
+  switch (state) {
+    case 'waiting':
+      return factsOf(download);
+    case 'noConnection':
+    case 'interrupted':
+      return download.storedBytes > 0 ? storedLineOf(download) : factsOf(download);
+    default:
+      return lineOf(state, download, usage);
+  }
+}
+
 const CUT_OFF: ReadonlySet<DownloadState> = new Set(['noConnection', 'interrupted', 'notSetUp']);
 
 function barOf(state: DownloadState, download: OfflineDownload): DownloadView['bar'] {
@@ -115,6 +134,7 @@ export function viewOf(download: OfflineDownload, usage: OfflineUsage): Download
     percent: state === 'downloading' ? percentOf(download) : undefined,
     bar: barOf(state, download),
     line: lineOf(state, download, usage),
+    listLine: listLineOf(state, download, usage),
     needs: needsOf(download.totalBytes),
   };
 }
@@ -142,9 +162,9 @@ function downloadInRow({ canPlay, size, otherAudio }: OfferView, isStarting: boo
   return { ...download, description: size && otherAudio ? `${size} · ${otherAudio} audio` : size, disabled: isStarting };
 }
 
-export type RowLine = { icon: string; words: string; percent?: number; tone: 'muted' | 'error'; spins: boolean };
+export type RowLine = { icon: string; words: string; percent?: number; tone: 'default' | 'muted' | 'error'; spins: boolean };
 
-const STARTING: RowLine = { icon: 'i-lucide-loader-circle', words: 'Starting…', tone: 'muted', spins: true };
+export const STARTING: RowLine = { icon: 'i-lucide-loader-circle', words: 'Starting…', tone: 'muted', spins: true };
 
 export function rowLine(view: DownloadView | undefined, isStarting: boolean): RowLine | undefined {
   if (isStarting) return STARTING;
@@ -152,6 +172,14 @@ export function rowLine(view: DownloadView | undefined, isStarting: boolean): Ro
   const { icon, words, percent, failed, state } = view;
   return { icon, words, percent, tone: failed && state !== 'cleared' ? 'error' : 'muted', spins: false };
 }
+
+export const listState = ({ icon, words, percent, failed }: DownloadView): RowLine => ({
+  icon,
+  words,
+  percent,
+  tone: failed ? 'error' : 'default',
+  spins: false,
+});
 
 export function rowActions(view: DownloadView | undefined, offer: OfferView, isStarting: boolean): RowAction[] {
   if (!view || view.state === 'cleared') return [downloadInRow(offer, isStarting)];

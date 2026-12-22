@@ -7,7 +7,7 @@ import { offlineActions, type OfflineScreen } from '../lib/offlineActions';
 import type { StartFailure } from '../lib/offlineDialogs';
 import { viewOf } from '../lib/offlineLooks';
 import { steadyDownloads } from '../lib/offlineProgress';
-import { deviceOf, MIB, Phone, Server, title, unitId, videoBytes } from './offlineFakes';
+import { deviceOf, downloadOf, MIB, Phone, Server, title, unitId, videoBytes } from './offlineFakes';
 
 const PILOT = unitId('pilot');
 const SECOND = unitId('second');
@@ -50,6 +50,7 @@ function openOmnarr({ viewerId = 'ana', support = 'supported', checksSupport = f
   const failures: StartFailure[] = [];
   const shown = { hints: 0, hintIsOpen: false };
   const isPlayerOpen = ref(false);
+  const isListOpen = ref(false);
   const screen: OfflineScreen = {
     isPlayerOpen: () => isPlayerOpen.value,
     viewerId: () => viewerId,
@@ -64,10 +65,12 @@ function openOmnarr({ viewerId = 'ana', support = 'supported', checksSupport = f
     },
     sayNotStarted: (failure) => void failures.push(failure),
     isIphoneTab: () => iphoneTab,
+    showsList: () => isListOpen.value,
+    openList: () => Promise.resolve((isListOpen.value = true)),
   };
   const actions = offlineActions({ ...offline, support: device.support }, screen);
   const statusOf = (unit = PILOT) => offline.downloads.value.find((download) => download.title.unitId === unit)?.status;
-  return { offline, actions, asked, failures, shown, isPlayerOpen, statusOf, learnsSupport: () => (knownSupport.value = support) };
+  return { offline, actions, asked, failures, shown, isPlayerOpen, isListOpen, statusOf, learnsSupport: () => (knownSupport.value = support) };
 }
 
 async function until(assertion: () => void): Promise<void> {
@@ -217,7 +220,7 @@ describe('a tap on Download', () => {
 
 describe('a phone without the space', () => {
   test('refuses at the tap with what is needed and used, and leaves the title as it was', async () => {
-    const { offline, actions, asked, statusOf } = openOmnarr();
+    const { offline, actions, asked, isListOpen, statusOf } = openOmnarr({ answers: [true] });
     await finished(actions.download(title('pilot')));
     await until(() => expect(statusOf()).toEqual({ name: 'finished' }));
 
@@ -227,10 +230,65 @@ describe('a phone without the space', () => {
       {
         title: 'Not enough space on this phone',
         text: 'This download needs 20 MB. Yours already use 20 MB.',
-        buttons: ['Close'],
+        buttons: ["See what's on this phone", 'Close'],
       },
     ]);
+    expect(isListOpen.value).toBe(true);
     await until(() => expect(offline.downloads.value.map((download) => download.title.unitId)).toEqual([PILOT]));
+  });
+
+  test('offers no way to the list when the list is already open', async () => {
+    const { actions, asked, isListOpen, statusOf } = openOmnarr();
+    await finished(actions.download(title('pilot')));
+    await until(() => expect(statusOf()).toEqual({ name: 'finished' }));
+
+    isListOpen.value = true;
+    phone.quotaBytes = 5 * MIB;
+    await finished(actions.download(title('second')));
+    expect(asked.map(({ buttons }) => buttons)).toEqual([['Close']]);
+  });
+
+  test('keeps a copy the phone deleted in the list when it cannot be downloaded again, and downloads it once there is space', async () => {
+    await finished(openOmnarr().actions.download(title('pilot')));
+    await until(() => expect([...phone.records.values()].map(({ finishedAt }) => typeof finishedAt)).toEqual(['number']));
+    for (const offline of opened) offline.stop();
+    phone.videos.clear();
+
+    phone.quotaBytes = 5 * MIB;
+    const { offline, actions, asked, statusOf } = openOmnarr();
+    await until(() => expect(statusOf()).toEqual({ name: 'cleared' }));
+    const listed: number[] = [];
+    const stopWatching = watch(offline.downloads, (downloads) => listed.push(downloads.length), { flush: 'sync' });
+    await finished(actions.download(title('pilot')));
+    expect(asked.map((dialog) => dialog.text)).toEqual(['This download needs 20 MB.']);
+    expect(statusOf()).toEqual({ name: 'cleared' });
+
+    phone.quotaBytes = Infinity;
+    await finished(actions.download(title('pilot')));
+    await until(() => expect(statusOf()).toEqual({ name: 'finished' }));
+    stopWatching();
+    expect(new Set(listed)).toEqual(new Set([1]));
+  });
+
+  test('never brings back a deleted copy that an earlier download already replaced', async () => {
+    await finished(openOmnarr().actions.download(title('pilot')));
+    await until(() => expect([...phone.records.values()].map(({ finishedAt }) => typeof finishedAt)).toEqual(['number']));
+    for (const offline of opened) offline.stop();
+    phone.videos.clear();
+    const { offline, actions, statusOf } = openOmnarr();
+    await until(() => expect(statusOf()).toEqual({ name: 'cleared' }));
+    await finished(actions.download(title('pilot')));
+    await until(() => expect(statusOf()).toEqual({ name: 'finished' }));
+    await offline.remove(PILOT);
+
+    phone.quotaBytes = 5 * MIB;
+    const otherTab = openOmnarr();
+    await otherTab.offline.start(title('pilot'));
+    await until(() => expect(otherTab.statusOf()).toEqual({ name: 'stopped', reason: 'noSpaceToStart' }));
+    otherTab.offline.stop();
+
+    await finished(actions.download(title('pilot')));
+    expect(phone.records.size).toBe(0);
   });
 
   test('says "Starting" until the refused download is gone again', async () => {
@@ -292,16 +350,6 @@ test('Cancel asks only once something is stored, and "Keep downloading" keeps it
   expect(phone.records.size).toBe(1);
   await finished(actions.leave(PILOT));
   await until(() => expect(phone.records.size).toBe(0));
-});
-
-const downloadOf = (id: string, status: OfflineStatus, storedBytes: number, totalBytes = 1_100_000_000): OfflineDownload => ({
-  title: title(id),
-  durationSeconds: 2700,
-  heightClass: 720,
-  storedBytes,
-  totalBytes,
-  startedOver: false,
-  status,
 });
 
 const DOWNLOADING: OfflineStatus = { name: 'downloading' };

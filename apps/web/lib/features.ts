@@ -9,6 +9,6 @@ export function featuresOf(version: string | undefined) {
   };
 }
 
-const builtVersion = import.meta.env.DEV ? DEVELOPMENT_VERSION : import.meta.env.VITE_OMNARR_VERSION;
+export const featuresOfBuild = (isDevelopment: boolean) => featuresOf(isDevelopment ? DEVELOPMENT_VERSION : import.meta.env.VITE_OMNARR_VERSION);
 
-export const features = featuresOf(builtVersion);
+export const features = featuresOfBuild(import.meta.env.DEV);

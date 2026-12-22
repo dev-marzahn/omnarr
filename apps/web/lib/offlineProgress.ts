@@ -6,7 +6,7 @@ const PROGRESS_EVERY_MS = 1_000;
 
 type Downloads = readonly OfflineDownload[];
 
-const isRunning = ({ status }: OfflineDownload): boolean => status.name === 'downloading' || status.name === 'noConnection';
+export const isRunning = ({ status }: OfflineDownload): boolean => status.name === 'downloading' || status.name === 'noConnection';
 
 export const isUnfinished = (download: OfflineDownload): boolean => download.status.name === 'waiting' || isRunning(download);
 

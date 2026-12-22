@@ -1,9 +1,9 @@
-import { noPreferences, type OfflineLinks, type OfflineLinksResult, type OfflineSource, type PlaySourceFormat } from '@omnarr/contracts';
+import { type Markers, noPreferences, type OfflineLinks, type OfflineLinksResult, type OfflineSource, type PlaySourceFormat } from '@omnarr/contracts';
 import { ref } from 'vue';
 
-import type { OfflineDevice } from '../lib/offline/downloads';
+import type { OfflineDevice, OfflineDownload, OfflineStatus } from '../lib/offline/downloads';
 import type { OfflineFiles, WritableFile } from '../lib/offline/files';
-import type { OfflineExtras, OfflineKey, OfflineRecord, OfflineTitle, UnitId } from '../lib/offline/record';
+import { type OfflineExtras, type OfflineKey, type OfflineRecord, type OfflineTitle, type UnitId, withExtrasStored } from '../lib/offline/record';
 import type { OfflineRecords } from '../lib/offline/records';
 import { transfer } from '../lib/offline/transfer';
 
@@ -20,6 +20,17 @@ export const title = (id: string): OfflineTitle => ({
   title: 'The Long Night',
   stillUrl: `http://images/${id}`,
   work: { workId: 'show' as OfflineTitle['work']['workId'], kind: 'series', title: 'Harbour' },
+});
+
+export const downloadOf = (id: string, status: OfflineStatus, storedBytes: number, totalBytes = 1_100_000_000): OfflineDownload => ({
+  title: title(id),
+  durationSeconds: 2700,
+  heightClass: 720,
+  storedBytes,
+  totalBytes,
+  startedOver: false,
+  finishedAt: 0,
+  status,
 });
 
 export const h264 = (heightClass: number): PlaySourceFormat => ({
@@ -164,7 +175,7 @@ function phoneRecords(phone: Phone): OfflineRecords {
         if (record?.file.fileId !== fileId) return;
         if (!phone.storesExtras) throw quotaExceeded();
         phone.extras.set(idOf(key), extras);
-        phone.records.set(idOf(key), { ...record, extrasStored: true });
+        phone.records.set(idOf(key), withExtrasStored(record));
       }),
     onChange(listener) {
       listeners.add(listener);
@@ -207,10 +218,11 @@ function untilAborted(signal: AbortSignal | null | undefined): Promise<never> {
   });
 }
 
-export type ServedVideo = { fileId: string; bytes: Uint8Array<ArrayBuffer>; heightClass?: number };
+export type ServedVideo = { fileId: string; bytes: Uint8Array<ArrayBuffer>; listedBytes?: number; heightClass?: number };
 
 export class Server {
   public videos: ServedVideo[] = [];
+  public markers: Markers = {};
   public subtitles: string[] = [];
   public readonly requests: { url: string; range: string | undefined }[] = [];
   public linksAsked = 0;
@@ -237,11 +249,11 @@ export class Server {
     this.linksAsked += 1;
     if (!this.reachable) await new Promise<void>((answer) => this.#unanswered.push(answer));
     if (this.linksRefused) return this.linksRefused;
-    const sources = this.videos.map(({ fileId, bytes, heightClass = 720 }): OfflineSource => ({
+    const sources = this.videos.map(({ fileId, bytes, listedBytes = bytes.length, heightClass = 720 }): OfflineSource => ({
       fileId,
       url: `http://stream/video/${fileId}/${this.#linkAge}`,
       format: h264(heightClass),
-      sizeBytes: bytes.length,
+      sizeBytes: listedBytes,
       audio: [],
     }));
     const links: OfflineLinks = {
@@ -255,6 +267,7 @@ export class Server {
       })),
       preferences: noPreferences(),
       durationSeconds: 2700,
+      markers: this.markers,
     };
     return { links };
   };

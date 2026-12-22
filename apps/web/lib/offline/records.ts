@@ -1,4 +1,4 @@
-import type { OfflineExtras, OfflineKey, OfflineRecord } from './record';
+import { type OfflineExtras, type OfflineKey, type OfflineRecord, withExtrasStored } from './record';
 
 export interface OfflineRecords {
   all(): Promise<OfflineRecord[]>;
@@ -114,7 +114,7 @@ export function browserRecords(): OfflineRecords {
       changing(async (stores) => {
         const record = await recordIn(stores, key);
         if (record?.file.fileId !== fileId) return;
-        await Promise.all([answerOf(stores.extras.put(extras, idOf(key))), answerOf(stores.downloads.put({ ...record, extrasStored: true }))]);
+        await Promise.all([answerOf(stores.extras.put(extras, idOf(key))), answerOf(stores.downloads.put(withExtrasStored(record)))]);
       }),
     onChange(listener) {
       otherContexts();
