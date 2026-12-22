@@ -1,9 +1,9 @@
 import { noPreferences, type OfflineLinks, type OfflineLinksResult, type OfflineSource, type PlaySourceFormat } from '@omnarr/contracts';
 import { ref } from 'vue';
 
-import type { OfflineDevice } from '../lib/offline/downloads';
+import type { OfflineDevice, OfflineDownload, OfflineStatus } from '../lib/offline/downloads';
 import type { OfflineFiles, WritableFile } from '../lib/offline/files';
-import type { OfflineExtras, OfflineKey, OfflineRecord, OfflineTitle, UnitId } from '../lib/offline/record';
+import { type OfflineExtras, type OfflineKey, type OfflineRecord, type OfflineTitle, type UnitId, withExtrasStored } from '../lib/offline/record';
 import type { OfflineRecords } from '../lib/offline/records';
 import { transfer } from '../lib/offline/transfer';
 
@@ -20,6 +20,17 @@ export const title = (id: string): OfflineTitle => ({
   title: 'The Long Night',
   stillUrl: `http://images/${id}`,
   work: { workId: 'show' as OfflineTitle['work']['workId'], kind: 'series', title: 'Harbour' },
+});
+
+export const downloadOf = (id: string, status: OfflineStatus, storedBytes: number, totalBytes = 1_100_000_000): OfflineDownload => ({
+  title: title(id),
+  durationSeconds: 2700,
+  heightClass: 720,
+  storedBytes,
+  totalBytes,
+  startedOver: false,
+  finishedAt: 0,
+  status,
 });
 
 export const h264 = (heightClass: number): PlaySourceFormat => ({
@@ -164,7 +175,7 @@ function phoneRecords(phone: Phone): OfflineRecords {
         if (record?.file.fileId !== fileId) return;
         if (!phone.storesExtras) throw quotaExceeded();
         phone.extras.set(idOf(key), extras);
-        phone.records.set(idOf(key), { ...record, extrasStored: true });
+        phone.records.set(idOf(key), withExtrasStored(record));
       }),
     onChange(listener) {
       listeners.add(listener);

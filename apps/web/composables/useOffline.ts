@@ -69,6 +69,7 @@ function createOffline() {
     viewerId,
     support: device.support,
     downloads,
+    isRead: computed(() => mine.value?.isRead.value ?? false),
     downloadOf: (unitId: UnitId) => byUnit.value.get(unitId),
     usage: computed(() => mine.value?.usage.value ?? { ownBytes: 0, othersBytes: 0 }),
     keepsFiles: computed(() => mine.value?.keepsFiles.value ?? false),

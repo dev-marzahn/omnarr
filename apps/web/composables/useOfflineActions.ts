@@ -6,19 +6,20 @@ import { WHY_NOT_STARTED } from '~/lib/offlineDialogs';
 import { viewOf } from '~/lib/offlineLooks';
 import { steadyDownloads } from '~/lib/offlineProgress';
 import { isPlayPath } from '~/lib/player';
+import { ON_THIS_PHONE } from '~/lib/viewerRoutes';
 
 function createOfflineActions() {
   const offline = useOffline();
   const overlay = useOverlay();
   const toast = useToast();
-  const { currentRoute } = useRouter();
+  const router = useRouter();
   const downloads = steadyDownloads(offline.downloads);
   const views = computed(() => new Map(downloads.value.map((download) => [download.title.unitId, viewOf(download, offline.usage.value)])));
 
   const actions = offlineActions(offline, {
     viewerId: () => offline.viewerId.value,
     ask: async (dialog) => (await overlay.create(OfflineDialog, { destroyOnClose: true, props: { dialog } }).open()) === true,
-    isPlayerOpen: () => isPlayPath(currentRoute.value.path),
+    isPlayerOpen: () => isPlayPath(router.currentRoute.value.path),
     sayKeepOpen: () => {
       const { id } = toast.add({
         title: 'Keep omnarr open while it downloads',
@@ -34,6 +35,8 @@ function createOfflineActions() {
     sayNotStarted: (failure) =>
       toast.add({ title: "The download couldn't start", description: WHY_NOT_STARTED[failure], color: 'error', icon: 'i-lucide-triangle-alert' }),
     isIphoneTab: inIphoneTab,
+    showsList: () => router.currentRoute.value.path === ON_THIS_PHONE,
+    openList: () => router.push(ON_THIS_PHONE),
   });
 
   return { ...actions, downloads, viewFor: (unitId: UnitId) => views.value.get(unitId), offer: offline.offer };

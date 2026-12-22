@@ -6,9 +6,10 @@ import { browserSupport } from '../lib/offline/browser';
 import { offlineDownloads, type OfflineDownloads } from '../lib/offline/downloads';
 import { storesVideos } from '../lib/offline/files';
 import { offerOf, offlineSource } from '../lib/offline/pick';
-import { fileNameOf, type OfflineRecord } from '../lib/offline/record';
+import { fileNameOf, isComplete, type OfflineRecord, type OfflineTitle } from '../lib/offline/record';
 import { type OfflineSupport, supportFrom } from '../lib/offline/support';
 import { RANGE_BYTES, transfer } from '../lib/offline/transfer';
+import { reached } from '../lib/reached';
 import { deviceOf, h264, MIB, Phone, PrivateFolder, sameBytes, Server, title, unitId, videoBytes } from './offlineFakes';
 
 const ANA = 'ana';
@@ -227,6 +228,21 @@ describe('a cut-off download', () => {
     expect(videoRanges()[0]).toMatch(`bytes=${10 * MIB}-`);
     expect(sameBytes(storedVideo(), VIDEO)).toBe(true);
   });
+
+  test('tried again after the next one is done counts as the later to finish', async () => {
+    server.videoStatus = 404;
+    const { offline } = openOmnarr();
+    await offline.start(title('pilot'));
+    await reaches(offline, { name: 'stopped', reason: 'failed' });
+    server.videoStatus = undefined;
+    const second = unitId('second');
+    await offline.start(title('second'));
+    await reaches(offline, { name: 'finished' }, second);
+    await offline.retry(PILOT);
+    await reaches(offline, { name: 'finished' });
+    const finishedAt = (unit = PILOT) => offline.downloads.value.find((download) => download.title.unitId === unit)!.finishedAt;
+    await until(() => expect(finishedAt()).toBeGreaterThan(finishedAt(second)));
+  });
 });
 
 describe('a subtitle the server takes minutes to convert', () => {
@@ -276,6 +292,7 @@ describe('a phone killed at any moment', () => {
   test('never yields a finished file with missing bytes, also while space is reserved', async () => {
     let step = 1;
     while (await killedAt(step)) {
+      for (const record of phone.records.values()) expect(isComplete(record), `killed at step ${step}`).toBe(record.finishedAt !== undefined);
       phone.restart();
       const { offline } = openOmnarr();
       await offline.start(title('pilot'));
@@ -391,6 +408,33 @@ describe('a finished download', () => {
     expect(server.linksAsked).toBe(0);
   });
 
+  test('is in the list from the moment the phone was read, and not missing before', async () => {
+    await finished();
+    closeOmnarr();
+    const { offline } = openOmnarr();
+    expect([offline.isRead.value, offline.downloads.value.length]).toEqual([false, 0]);
+    await reached(offline.isRead, (isRead): isRead is true => isRead);
+    expect(offline.downloads.value).toHaveLength(1);
+  });
+
+  test("of a movie keeps the movie's backdrop, and its poster only without one", async () => {
+    const posterUrl = 'http://images/poster';
+    const movie = (id: string, backdropUrl?: string): OfflineTitle => ({
+      ...title(id),
+      kind: 'movie',
+      stillUrl: undefined,
+      work: { ...title(id).work, kind: 'movie', posterUrl, backdropUrl },
+    });
+    const { offline } = openOmnarr();
+    const imagesAsked = () => server.requests.map(({ url }) => url).filter((url) => url.startsWith('http://images/'));
+    await offline.start(movie('pilot', 'http://images/backdrop'));
+    await reaches(offline, { name: 'finished' });
+    expect(imagesAsked()).toEqual(['http://images/backdrop']);
+    await offline.start(movie('second'));
+    await reaches(offline, { name: 'finished' }, unitId('second'));
+    expect(imagesAsked()).toEqual(['http://images/backdrop', posterUrl]);
+  });
+
   test('the phone deleted says so, does not play, and downloads again', async () => {
     await finished();
     closeOmnarr();
@@ -399,7 +443,7 @@ describe('a finished download', () => {
     await reaches(offline, { name: 'cleared' });
     expect(offline.usage.value).toEqual({ ownBytes: 0, othersBytes: 0 });
     expect(await offline.open(PILOT)).toBeUndefined();
-    expect(await offline.start(title('pilot'))).toBe('started');
+    expect(await offline.start(title('pilot'))).not.toHaveProperty('refused');
     await reaches(offline, { name: 'finished' });
     expect(sameBytes(storedVideo(), VIDEO)).toBe(true);
   });

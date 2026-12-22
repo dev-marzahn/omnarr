@@ -15,6 +15,7 @@ import {
   type OfflineKey,
   type OfflineRecord,
   type OfflineTitle,
+  pictureOf,
   type StopReason,
   type UnitId,
 } from './record';
@@ -36,11 +37,13 @@ export type OfflineDownload = {
   storedBytes: number;
   totalBytes: number;
   startedOver: boolean;
+  finishedAt: number;
   status: OfflineStatus;
 };
 
 export type OfflineRefusal = Exclude<OfflineSupport, 'supported'> | LinksRefusal | 'noConnection' | 'noSpace';
-export type StartResult = 'started' | { refused: OfflineRefusal };
+export type UndoStart = () => Promise<void>;
+export type StartResult = { undo: UndoStart } | { refused: OfflineRefusal };
 export type OfferResult = { offer: OfflineOffer } | { refused: OfflineRefusal };
 
 export type OfflinePlayback = Pick<PlayDto, 'subtitles' | 'preferences' | 'durationSeconds'> & {
@@ -60,6 +63,7 @@ export type OfflineDevice = QueueDevice & {
 
 export type OfflineDownloads = {
   downloads: Readonly<Ref<readonly OfflineDownload[]>>;
+  isRead: Readonly<Ref<boolean>>;
   usage: Readonly<Ref<OfflineUsage>>;
   keepsFiles: Readonly<Ref<boolean>>;
   offer: (unitId: UnitId) => Promise<OfferResult>;
@@ -94,6 +98,7 @@ function usageOf(records: readonly OfflineRecord[], viewerId: string): OfflineUs
 export function offlineDownloads(viewerId: string, device: OfflineDevice): OfflineDownloads {
   const { records, files } = device;
   const downloads = shallowRef<readonly OfflineDownload[]>([]);
+  const isRead = ref(false);
   const usage = shallowRef<OfflineUsage>({ ownBytes: 0, othersBytes: 0 });
   const keepsFiles = ref(false);
   const imageUrls = new Map<UnitId, string>();
@@ -104,7 +109,7 @@ export function offlineDownloads(viewerId: string, device: OfflineDevice): Offli
   let latestRead = 0;
 
   const keyOf = (unitId: UnitId): OfflineKey => ({ viewerId, unitId });
-  const isCleared = (record: OfflineRecord): boolean => clearedFiles.has(fileNameOf(record));
+  const isCleared = (record: OfflineRecord): boolean => isComplete(record) && clearedFiles.has(fileNameOf(record));
 
   function statusOf(record: OfflineRecord): OfflineStatus {
     if (isCleared(record)) return { name: 'cleared' };
@@ -130,12 +135,13 @@ export function offlineDownloads(viewerId: string, device: OfflineDevice): Offli
 
   const downloadOf = (record: OfflineRecord): OfflineDownload => ({
     title: record.title,
-    imageUrl: imageUrls.get(record.unitId) ?? record.title.stillUrl ?? record.title.work.posterUrl,
+    imageUrl: imageUrls.get(record.unitId) ?? pictureOf(record.title),
     durationSeconds: record.durationSeconds,
     heightClass: record.file.format.heightClass,
     storedBytes: record.file.committedBytes,
     totalBytes: record.file.totalBytes,
     startedOver: record.startedOver,
+    finishedAt: record.finishedAt ?? record.addedAt,
     status: statusOf(record),
   });
 
@@ -152,6 +158,7 @@ export function offlineDownloads(viewerId: string, device: OfflineDevice): Offli
       all.filter((record) => !isCleared(record)),
       viewerId,
     );
+    isRead.value = true;
   }
 
   const refreshed = () => void refresh().catch(() => undefined);
@@ -189,6 +196,18 @@ export function offlineDownloads(viewerId: string, device: OfflineDevice): Offli
     await files.remove(fileNameOf(record)).catch(() => undefined);
   }
 
+  async function restoreCleared(cleared: OfflineRecord): Promise<void> {
+    clearedFiles.add(fileNameOf(cleared));
+    await records.update(cleared, () => cleared);
+  }
+
+  async function addOrReplace(cleared: OfflineRecord | undefined, record: OfflineRecord): Promise<UndoStart> {
+    const kept = await records.update(record, (current) => (isCleared(current) ? record : current));
+    if (!kept) await records.add(record);
+    clearedFiles.delete(fileNameOf(record));
+    return cleared && kept === record ? () => restoreCleared(cleared) : () => remove(record.unitId);
+  }
+
   async function retry(unitId: UnitId): Promise<void> {
     await records.update(keyOf(unitId), ({ stopped: _stopped, ...record }) => record);
   }
@@ -216,6 +235,7 @@ export function offlineDownloads(viewerId: string, device: OfflineDevice): Offli
 
   return {
     downloads,
+    isRead,
     usage,
     keepsFiles,
     async offer(unitId) {
@@ -226,20 +246,26 @@ export function offlineDownloads(viewerId: string, device: OfflineDevice): Offli
       const existing = (await knownSupport()) === 'supported' ? await records.get(keyOf(title.unitId)) : undefined;
       if (existing && !isCleared(existing)) {
         await retry(title.unitId);
-        return 'started';
+        return { undo: () => remove(title.unitId) };
       }
       const answer = await offered(title.unitId);
       if ('refused' in answer) return answer;
-      if (existing) await remove(title.unitId);
       keepsFiles.value = await device.keepsFiles.ask();
       const copy = copyOf(answer.links, answer.source);
       try {
-        await records.add({ ...keyOf(title.unitId), ...copy, addedAt: Date.now(), title: titleOf(title), extrasStored: false, startedOver: false });
+        const undo = await addOrReplace(existing, {
+          ...keyOf(title.unitId),
+          ...copy,
+          addedAt: Date.now(),
+          title: titleOf(title),
+          extrasStored: false,
+          startedOver: false,
+        });
+        return { undo };
       } catch (error) {
         if (isNoSpace(error)) return { refused: 'noSpace' };
         throw error;
       }
-      return 'started';
     },
     retry,
     remove,

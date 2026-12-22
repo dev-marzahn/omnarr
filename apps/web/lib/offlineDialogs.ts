@@ -52,15 +52,16 @@ export const HOME_SCREEN: OfflineDialog = {
   buttons: [dismisses('Not now'), confirms('Download here anyway')],
 };
 
-export function noSpaceDialog(needsBytes: number | undefined, usage: OfflineUsage): OfflineDialog {
+export function noSpaceDialog(needsBytes: number | undefined, usage: OfflineUsage, inList: boolean): OfflineDialog {
+  const hasOwn = usage.ownBytes > 0;
   return {
     title: 'Not enough space on this phone',
     text: [
       ...(needsBytes ? [`This download needs ${sizeOf(needsBytes)}.`] : []),
-      ...(usage.ownBytes > 0 ? [`Yours already use ${sizeOf(usage.ownBytes)}.`] : []),
+      ...(hasOwn ? [`Yours already use ${sizeOf(usage.ownBytes)}.`] : []),
       ...othersUse(usage),
     ].join(' '),
-    buttons: [dismisses('Close')],
+    buttons: [...(hasOwn && !inList ? [confirms("See what's on this phone")] : []), dismisses('Close')],
   };
 }
 

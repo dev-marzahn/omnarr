@@ -150,7 +150,7 @@ test(
 
     await limitDownload(network, UNLIMITED);
     startStreamService();
-    await phone.getByText('On this phone', { exact: true }).waitFor({ timeout: 90_000 });
+    await phone.getByRole('main').getByText('On this phone', { exact: true }).waitFor({ timeout: 90_000 });
     const resumed = served[servedBeforeCut]!;
     expect(served[0]!.start).toBe(0);
     expect(Math.floor((resumed.start / resumed.totalBytes) * 100)).toBe(keptPercent);
@@ -189,12 +189,12 @@ test(
     await playsAndSeeksFromPhone(phone);
 
     await phone.goto(moviePage());
-    await phone.getByText('On this phone', { exact: true }).waitFor();
+    await phone.getByRole('main').getByText('On this phone', { exact: true }).waitFor();
     expect(await phone.getByRole('link', { name: /^(Play|Resume)/ }).count()).toBe(0);
     const usedBefore = await usedStorage(phone);
     await phone.getByRole('button', { name: 'Remove', exact: true }).click();
     await phone.getByRole('dialog', { name: 'Remove from this phone?' }).getByRole('button', { name: 'Remove', exact: true }).click();
-    await phone.getByText('On this phone', { exact: true }).waitFor({ state: 'detached' });
+    await phone.getByRole('main').getByText('On this phone', { exact: true }).waitFor({ state: 'detached' });
     await expect.poll(async () => usedBefore - (await usedStorage(phone)), { timeout: PAGE_MS }).toBeGreaterThanOrEqual(movieBytes);
   },
   TEST_MS,

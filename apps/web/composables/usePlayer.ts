@@ -1,6 +1,7 @@
 import { api } from '@omnarr/backend/api';
 import type { Id } from '@omnarr/backend/dataModel';
 
+import { isReachable } from '~/lib/convexConnection';
 import { downloadsHere } from '~/lib/offline/here';
 import { copySession, type CopyServer } from '~/lib/playerCopy';
 import { browserSettledHeight, decodesHere } from '~/lib/playerDevice';
@@ -28,14 +29,9 @@ export function usePlayer(from: Readonly<Ref<PlayFrom<Id<'units'>>>>, video: Rea
     switchesAudioInPlace: inPlace,
   });
 
-  function reachable(): boolean {
-    const { isWebSocketConnected, connectionRetries } = $convex.connectionState();
-    return isWebSocketConnected || connectionRetries === 0;
-  }
-
   const copyServer = (unitId: Id<'units'>): CopyServer => ({
     ...streamed(unitId),
-    reachable,
+    reachable: () => isReachable($convex),
     preferences: () => leaveOnSignOut(() => preferences({})),
   });
 
