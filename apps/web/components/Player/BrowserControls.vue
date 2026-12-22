@@ -256,7 +256,7 @@ const roundButton = 'grid place-items-center rounded-full bg-black/45 text-white
           <div class="pointer-events-auto absolute inset-x-0 bottom-0 space-y-1 bg-gradient-to-t from-black/70 to-transparent px-4 pb-3 pt-10 sm:px-6">
             <div class="flex items-center gap-3 text-xs tabular-nums sm:text-sm">
               <span>{{ clock(sliderValue) }}</span>
-              <div class="relative isolate flex-1">
+              <div class="relative isolate flex-1 [--thumb-size:--spacing(3.5)]">
                 <USlider
                   :model-value="sliderValue"
                   :max="player.duration || 1"
@@ -264,11 +264,11 @@ const roundButton = 'grid place-items-center rounded-full bg-black/45 text-white
                   size="sm"
                   color="neutral"
                   aria-label="Seek"
-                  :ui="{ track: 'bg-white/25', range: 'bg-white', thumb: 'z-10 bg-white ring-white' }"
+                  :ui="{ track: 'bg-white/25', range: 'bg-white', thumb: 'z-10 size-(--thumb-size) bg-white ring-white' }"
                   @update:model-value="onSlide"
                   @change="commitSlide"
                 />
-                <PlayerScrubMarks :marks="marks" class="absolute inset-0 [--mark-gap:2px] [--mark-min:8px]" />
+                <PlayerScrubMarks :marks="marks" class="absolute inset-0 [--mark-gap:2px] [--mark-inset:calc(var(--thumb-size)/2)] [--mark-min:8px]" />
               </div>
               <span>−{{ clock(Math.max(0, player.duration - sliderValue)) }}</span>
             </div>

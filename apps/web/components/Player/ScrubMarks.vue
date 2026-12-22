@@ -3,9 +3,12 @@ import type { ScrubMark } from '~/lib/skip';
 
 defineProps<{ marks: ScrubMark[] }>();
 
+const insetFromEdge = (share: number) => `var(--mark-inset, 0px) + ${share} * (100% - 2 * var(--mark-inset, 0px))`;
+
 const styleOf = (mark: ScrubMark) => ({
-  left: `min(${mark.from * 100}%, 100% - var(--mark-min))`,
-  width: `max(${(mark.to - mark.from) * 100}%, var(--mark-min))`,
+  left: mark.opensLine ? '0' : `min(${insetFromEdge(mark.from)}, 100% - var(--mark-min))`,
+  right: mark.closesLine ? '0' : `calc(${insetFromEdge(1 - mark.to)})`,
+  minWidth: 'var(--mark-min)',
   borderLeftWidth: mark.opensLine ? '0' : 'var(--mark-gap)',
   borderRightWidth: mark.closesLine ? '0' : 'var(--mark-gap)',
 });
