@@ -52,7 +52,7 @@
     "@dev-marzahn/convex-release": "100.2.1",
     "@dev-marzahn/convex-workflow-migrations": "^101.0.0",
     "@edge-runtime/vm": "5.0.0",
-    "@iconify-json/lucide": "1.2.168",
+    "@iconify-json/lucide": "1.2.169",
     "@nuxt/ui": "^4.12.2",
     "@types/node": "^26.6.6",
     "@vitest/coverage-v8": "5.1.2",
