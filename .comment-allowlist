@@ -1,2 +1,9 @@
 apps/android/gradlew	*
 apps/android/gradlew.bat	*
+apps/worker/src/sites/dates.ts	// Ported from Prowlarr's src/NzbDrone.Core/Parser/DateTimeUtil.cs and
+apps/worker/src/sites/dates.ts	// DateTimeRoutines.cs beside it (by Sergey Stoyan, public domain) at commit
+apps/worker/src/sites/dates.ts	// re-implemented for the specifiers below; the fuzzy reader applies a
+apps/worker/src/sites/dates.ts	// written offset or zone, reads only the years 1900 to 2099, puts two-digit
+apps/worker/src/sites/dates.ts	// years up to 49 in the 2000s, and reads more forms when the date starts the
+apps/worker/src/sites/dates.ts	// text: year first with dots or slashes, day first with dots, and month first
+apps/worker/src/sites/dates.ts	// with dashes.
