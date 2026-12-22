@@ -18,6 +18,7 @@ import { parseRelease } from '@omnarr/parser';
 import { api } from '../convex/_generated/api';
 import type { Doc, Id } from '../convex/_generated/dataModel';
 import { recomputeUnits } from '../convex/lib/derivedState';
+import { linkUnits } from '../convex/library/fileUnits';
 import { capabilities, skipDefinitionSync, storageSpace, worker, type Backend, type Libraries } from './setup';
 
 const base = { default: false, forced: false, hearingImpaired: false } as const;
@@ -149,8 +150,8 @@ export function seedFile(t: Backend, file: SeedFile): Promise<{ fileId: Id<'file
       ...(file.sidecars ? { sidecars: file.sidecars } : {}),
     });
     const versionIds: Id<'fileVersions'>[] = [];
-    for (const [part, unitId] of file.unitIds.entries()) {
-      await ctx.db.insert('fileUnits', { fileId, unitId, ...(file.unitIds.length > 1 ? { part: part + 1 } : {}) });
+    await linkUnits(ctx, fileId, file.unitIds);
+    for (const unitId of file.unitIds) {
       const fileVersionId = await ctx.db.insert('fileVersions', {
         unitId,
         fileId,

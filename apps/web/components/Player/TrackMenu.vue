@@ -5,6 +5,8 @@ import { audioLabel, subtitleLabel, type TrackLabel, type TrackPicks } from '~/l
 
 const props = defineProps<{ audio: PlayAudio[]; subtitles: PlaySubtitle[]; picks: TrackPicks; portal: HTMLElement | true }>();
 const emit = defineEmits<{ pickAudio: [index: number]; pickSubtitle: [index: number | null] }>();
+const open = defineModel<boolean>('open', { required: true });
+onBeforeUnmount(() => (open.value = false));
 
 type Entry = { key: string; label: TrackLabel; checked: boolean; pick: () => void };
 
@@ -34,7 +36,7 @@ const sections = computed(() => [
 </script>
 
 <template>
-  <UPopover v-if="sections.length > 0" :content="{ side: 'top', align: 'end' }" :portal="portal" :ui="{ content: 'dark' }">
+  <UPopover v-model:open="open" :content="{ side: 'top', align: 'end' }" :portal="portal" :ui="{ content: 'dark' }">
     <UButton icon="i-lucide-message-square-text" aria-label="Audio and subtitles" color="neutral" variant="link" class="text-white" />
     <template #content>
       <div

@@ -29,6 +29,7 @@ import { raiseIssue, type OrphanRows } from '../lib/issues';
 import { PAGE_OF_ROWS } from '../lib/limits';
 import { pendingRenditionsOf } from '../lib/renditions';
 import { cancelGrab } from '../pipeline/grabs';
+import { cancelMarkersJobs } from '../pipeline/markers';
 import { cancelForUnit, originalsTwin } from '../pipeline/preparation';
 import { deleteEndedJob, deleteJobRow, ended, jobsByKey } from '../pipeline/retention';
 import { workflow } from '../pipeline/workflow';
@@ -73,6 +74,7 @@ export async function start(ctx: MutationCtx, workId: Id<'works'>, deleteFiles: 
   for (const unit of units) if (unit.monitored) await ctx.db.patch(unit._id, { monitored: false });
   for (const grabId of new Set(units.map((unit) => unit.activeGrabId).filter((id) => id !== undefined))) await cancelGrab(ctx, grabId);
   for (const unit of units) await cancelForUnit(ctx, unit._id);
+  await cancelMarkersJobs(ctx, workId);
   await ctx.scheduler.runAfter(0, internal.library.deleteWork.purge, { workId, deleteFiles, started: false });
 }
 
@@ -164,6 +166,7 @@ export async function purgePage(ctx: MutationCtx, workId: Id<'works'>, started: 
 
   const left = noLeftovers();
   const budget = newBudget(purgeBudget.rows);
+  for (const jobId of await cancelMarkersJobs(ctx, workId)) await deleteJob(ctx, left, jobId, budget);
   for (;;) {
     const unit = await ctx.db
       .query('units')

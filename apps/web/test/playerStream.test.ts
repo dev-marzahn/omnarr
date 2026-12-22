@@ -32,7 +32,7 @@ const route = (picked: number | null, fields: Partial<StreamRequest> = {}, inPla
 
 describe('the stream a play opens', () => {
   test('the plain file, opened at the second, for its own audio or none picked', async () => {
-    const plain = { url: 'http://stream/v1/file/plain', startsAt: 0, opensAt: 754, seek: 'inPlace', hears: null };
+    const plain = { url: 'http://stream/v1/file/plain', startsAt: 0, opensAt: 754, leadInEndsAt: 0, seek: 'inPlace', hears: null };
     expect(await route(0)).toEqual({ stream: plain, picked: 0 });
     expect(await route(null)).toEqual({ stream: plain, picked: null });
   });
@@ -48,7 +48,7 @@ describe('the stream a play opens', () => {
 
   test('other audio is a remux from the second, whose clock starts at its first keyframe and which reloads to seek', async () => {
     expect(await route(1)).toEqual({
-      stream: { url: 'http://stream/v1/file/ja?t=754.000', startsAt: 750, opensAt: 0, seek: 'reload', hears: null },
+      stream: { url: 'http://stream/v1/file/ja?t=754.000', startsAt: 750, opensAt: 0, leadInEndsAt: 754, seek: 'reload', hears: null },
       picked: 1,
     });
   });
@@ -58,7 +58,7 @@ describe('the stream a play opens', () => {
   });
 
   test("the file's duration is the element's for a whole file, and unknown for a remux", () => {
-    const whole = { url: '', startsAt: 0, opensAt: 0, seek: 'inPlace', hears: null } as const;
+    const whole = { url: '', startsAt: 0, opensAt: 0, leadInEndsAt: 0, seek: 'inPlace', hears: null } as const;
     expect(fileDuration(whole, 3600)).toBe(3600);
     expect(fileDuration(whole, Infinity)).toBeUndefined();
     expect(fileDuration({ ...whole, seek: 'reload', startsAt: 750 }, 60)).toBeUndefined();

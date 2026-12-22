@@ -122,6 +122,7 @@ describe('a fresh install', () => {
       'ladder',
       'ladder/series',
       'ladder/movies',
+      'fingerprints',
       'library',
       'library/series',
       'library/movies',

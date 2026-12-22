@@ -48,6 +48,7 @@ export const DATA_FOLDERS = [
   'ladder',
   'ladder/series',
   'ladder/movies',
+  'fingerprints',
   'library',
   'library/series',
   'library/movies',

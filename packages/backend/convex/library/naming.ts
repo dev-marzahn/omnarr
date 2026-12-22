@@ -10,6 +10,7 @@ import { enqueueJob } from '../jobs/queue';
 import { recomputeUnits } from '../lib/derivedState';
 import { pendingPreparationsOf } from '../lib/renditions';
 import { syncRungs } from '../pipeline/ladder';
+import { followMovedFile } from '../pipeline/markers';
 
 /** The folder of a path, without its trailing slash. */
 export const folderOf = (path: string): string => path.slice(0, path.lastIndexOf('/'));
@@ -203,8 +204,9 @@ export async function moveToLibraryNaming(ctx: MutationCtx, fileId: Id<'files'>)
   return true;
 }
 
-async function syncAndRecompute(ctx: MutationCtx, fileId: Id<'files'>): Promise<void> {
+async function followNewPath(ctx: MutationCtx, fileId: Id<'files'>, path: string): Promise<void> {
   await syncRungs(ctx, fileId, 'retry');
+  await followMovedFile(ctx, fileId, path);
   await recomputeUnits(
     ctx,
     (await activeUnitsOfFile(ctx, fileId)).map((unit) => unit._id),
@@ -225,7 +227,7 @@ export async function renamed(
     path: result.path,
     ...(file.sidecars ? { sidecars: file.sidecars.map((sidecar) => ({ ...sidecar, path: to.get(sidecar.path) ?? sidecar.path })) } : {}),
   });
-  await syncAndRecompute(ctx, fileId);
+  await followNewPath(ctx, fileId, result.path);
 }
 
 export async function moved(ctx: MutationCtx, job: Doc<'jobs'>, result: Extract<JobResult, { class: 'maintenance'; action: 'moveLibraryFile' }>) {
@@ -233,5 +235,5 @@ export async function moved(ctx: MutationCtx, job: Doc<'jobs'>, result: Extract<
   const { fileId } = job.payload;
   if (!(await ctx.db.get(fileId))) return;
   await ctx.db.patch(fileId, { path: result.path, keepsName: undefined, ...(result.sidecars?.length ? { sidecars: result.sidecars } : {}) });
-  await syncAndRecompute(ctx, fileId);
+  await followNewPath(ctx, fileId, result.path);
 }
