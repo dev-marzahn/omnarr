@@ -128,6 +128,7 @@ import type * as migrations_0016_clear_playback_reports from "../migrations/0016
 import type * as migrations_0017_cancel_jellyfin_jobs from "../migrations/0017_cancel_jellyfin_jobs.js";
 import type * as migrations_0018_resolve_jellyfin_issues from "../migrations/0018_resolve_jellyfin_issues.js";
 import type * as migrations_0019_file_unit_part_count from "../migrations/0019_file_unit_part_count.js";
+import type * as migrations_0020_record_unchecked_seasons from "../migrations/0020_record_unchecked_seasons.js";
 import type * as migrations__generated from "../migrations/_generated.js";
 import type * as pipeline_backfill from "../pipeline/backfill.js";
 import type * as pipeline_blocklist from "../pipeline/blocklist.js";
@@ -309,6 +310,7 @@ declare const fullApi: ApiFromModules<{
   "migrations/0017_cancel_jellyfin_jobs": typeof migrations_0017_cancel_jellyfin_jobs;
   "migrations/0018_resolve_jellyfin_issues": typeof migrations_0018_resolve_jellyfin_issues;
   "migrations/0019_file_unit_part_count": typeof migrations_0019_file_unit_part_count;
+  "migrations/0020_record_unchecked_seasons": typeof migrations_0020_record_unchecked_seasons;
   "migrations/_generated": typeof migrations__generated;
   "pipeline/backfill": typeof pipeline_backfill;
   "pipeline/blocklist": typeof pipeline_blocklist;

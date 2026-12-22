@@ -1,4 +1,4 @@
-import { languageName, type PlayAudio, type PlayDto, type PlaySubtitle, type PreferredLanguage, type ViewerPreferences } from '@omnarr/contracts';
+import { languageName, type OfflineAudio, type PlayDto, type PlaySubtitle, type PreferredLanguage, type ViewerPreferences } from '@omnarr/contracts';
 
 import { pickTracks } from './tracks';
 
@@ -9,9 +9,9 @@ const CHANNEL_NAMES: Readonly<Record<number, string>> = { 1: 'Mono', 2: 'Stereo'
 
 const channelName = (channels: number): string => CHANNEL_NAMES[channels] ?? `${channels} channels`;
 
-const nameOf = (language: PlayAudio['language']): string => (language ? languageName(language) : 'Unknown');
+const nameOf = (language: OfflineAudio['language']): string => (language ? languageName(language) : 'Unknown');
 
-export const audioLabel = ({ language, channels, title }: PlayAudio): TrackLabel => ({
+export const audioLabel = ({ language, channels, title }: OfflineAudio): TrackLabel => ({
   name: nameOf(language),
   details: [channelName(channels), ...(title ? [title] : [])],
 });
@@ -23,14 +23,14 @@ export function subtitleLabel({ language, forced, hearingImpaired }: PlaySubtitl
 
 export type HeldLanguages = { audio?: PreferredLanguage; subtitle?: PreferredLanguage | 'off' };
 
-type PlayTracks = Pick<PlayDto, 'audio' | 'subtitles' | 'preferences'>;
+type PlayTracks = Pick<PlayDto, 'subtitles' | 'preferences'> & { audio: OfflineAudio[] };
 
 const indexOf = <T>(tracks: readonly T[], picked: T | null): number | null => (picked === null ? null : tracks.indexOf(picked));
 
-export const heldLanguage = (language: PlayAudio['language']): PreferredLanguage | undefined =>
+export const heldLanguage = (language: OfflineAudio['language']): PreferredLanguage | undefined =>
   language === undefined || language === 'multi' ? undefined : language;
 
-const inTracks = (language: PreferredLanguage | 'off' | undefined, tracks: readonly { language?: PlayAudio['language'] }[]): PreferredLanguage | undefined =>
+const inTracks = (language: PreferredLanguage | 'off' | undefined, tracks: readonly { language?: OfflineAudio['language'] }[]): PreferredLanguage | undefined =>
   language !== undefined && language !== 'off' && tracks.some((track) => track.language === language) ? language : undefined;
 
 const firstOf = (language: PreferredLanguage | undefined, languages: readonly PreferredLanguage[]): PreferredLanguage[] =>

@@ -19,19 +19,13 @@ import type {
 } from '@omnarr/contracts';
 import { usagePeriod } from '@omnarr/contracts';
 
+import { doneOf, sizeOf } from './sizes';
 import { failureText } from './timeline';
 
 // ---- Download progress ----
 
 const CLIENT_OF = { usenet: 'NZBGet', torrent: 'qBittorrent' } as const;
 const STAGE_OF = { queued: 'Queued', downloading: 'Downloading', postProcessing: 'Repair / unpack' } as const;
-
-/** "0.9 of 2.1 GB", in the total's unit: GB with one decimal from 1 GB, whole MB from 1 MB, whole KB below. */
-function sizeOf(done: number | undefined, total: number): string {
-  const [divisor, name, digits] = total >= 1e9 ? [1e9, 'GB', 1] : total >= 1e6 ? [1e6, 'MB', 0] : [1e3, 'KB', 0];
-  const unit = (bytes: number) => (bytes / divisor).toFixed(digits);
-  return done === undefined ? `${unit(total)} ${name}` : `${unit(done)} of ${unit(total)} ${name}`;
-}
 
 /** "18.2 MB/s", "850 KB/s". */
 export const speedOf = (bytesPerSec: number): string =>
@@ -57,10 +51,10 @@ export function downloadLine(download: UnitDownload): { stage: string; percent?:
   if (download.fraction === undefined) return { stage, line: `Waiting for ${client}…` };
   const percent = Math.round(download.fraction * 100);
   const { doneBytes, totalBytes, bytesPerSec } = download;
-  if (download.stage === 'queued') return { stage, percent, line: [`Queued in ${client}`, ...(totalBytes ? [sizeOf(undefined, totalBytes)] : [])].join(' · ') };
+  if (download.stage === 'queued') return { stage, percent, line: [`Queued in ${client}`, ...(totalBytes ? [sizeOf(totalBytes)] : [])].join(' · ') };
   const parts = [
     ...(download.protocol === 'torrent' ? ['Torrent'] : []),
-    ...(doneBytes !== undefined && totalBytes ? [sizeOf(doneBytes, totalBytes)] : []),
+    ...(doneBytes !== undefined && totalBytes ? [doneOf(doneBytes, totalBytes)] : []),
     ...(bytesPerSec !== undefined ? [speedOf(bytesPerSec)] : []),
     ...(bytesPerSec && doneBytes !== undefined && totalBytes ? [timeLeft(Math.max(0, totalBytes - doneBytes) / bytesPerSec)] : []),
   ];
@@ -93,7 +87,7 @@ export function seedingLine(seeding: SeedingProgress): { stage: string; percent?
   const parts = [
     ...(ratio !== undefined ? [goal?.ratio !== undefined ? `ratio ${ratio.toFixed(1)} of ${goal.ratio.toFixed(1)}` : `ratio ${ratio.toFixed(1)}`] : []),
     ...(seedTimeMs !== undefined ? [seedTimeOf(seedTimeMs, goal?.seedTimeMs)] : []),
-    ...(uploadedBytes !== undefined ? [`${sizeOf(undefined, uploadedBytes)} uploaded`] : []),
+    ...(uploadedBytes !== undefined ? [`${sizeOf(uploadedBytes)} uploaded`] : []),
   ];
   return { stage: 'Seeding', ...(fraction !== undefined ? { percent: Math.round(fraction * 100) } : {}), line: parts.join(' · ') };
 }
@@ -116,7 +110,7 @@ export function seedingMarker(seeding: WorkSummary['seeding']): { label: string;
 /** The Torrents card: "Seeding 3 torrents · 4.2 GB uploaded"; nothing while none seeds. */
 export function seedingSummary(seeding: Torrents['seeding']): string | undefined {
   if (!seeding?.count) return undefined;
-  return `Seeding ${seeding.count} ${seeding.count === 1 ? 'torrent' : 'torrents'} · ${sizeOf(undefined, seeding.uploadedBytes)} uploaded`;
+  return `Seeding ${seeding.count} ${seeding.count === 1 ? 'torrent' : 'torrents'} · ${sizeOf(seeding.uploadedBytes)} uploaded`;
 }
 
 /** A Work's running Downloads on its poster, list row and hero: "2 downloading · 43% · 31.0 MB/s", badge "2 · 43%". */

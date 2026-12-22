@@ -10,6 +10,7 @@ import {
   libraryTypeOf,
   neighbours,
   playActions,
+  playerNames,
   playPath,
   progressOf,
   runtime,
@@ -128,6 +129,21 @@ describe('lines', () => {
 
   test('an episode code', () => {
     expect(episodeCode({ season: 1, episode: 3 })).toBe('S1 · E3');
+  });
+});
+
+describe('what the Player names', () => {
+  const work = { workId: 'w' as Id<'works'>, title: 'Harbour Lights', year: 2024 };
+  const pilot = { ...episode(1, 1, { title: 'Pilot' }), work: { ...work, kind: 'series' as const } };
+  const movie = { title: undefined, work: { ...work, kind: 'movie' as const } };
+
+  test('an episode or movie that left the library is named by its download', () => {
+    expect(playerNames(null, pilot)).toEqual({ title: 'Pilot', workTitle: 'Harbour Lights', context: 'Harbour Lights · S1 · E1' });
+    expect(playerNames(null, movie)).toEqual({ title: 'Harbour Lights', workTitle: 'Harbour Lights', context: '2024' });
+  });
+
+  test("the library's name wins over the one stored with the download", () => {
+    expect(playerNames({ ...pilot, title: 'The Pilot' }, pilot).title).toBe('The Pilot');
   });
 });
 

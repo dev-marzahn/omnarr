@@ -1,4 +1,4 @@
-import { DEFAULT_LIMITS, type FileCheckPageResponse, type LeasedJob, type LibraryRootState } from '@omnarr/contracts';
+import { DEFAULT_LIMITS, type LeasedJob, type LibraryRootState } from '@omnarr/contracts';
 import { parseRelease } from '@omnarr/parser';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vite-plus/test';
 
@@ -12,6 +12,7 @@ import { checkSeasonsOf } from '../convex/pipeline/markers';
 import { retireOldVersions, start } from '../convex/pipeline/preparation';
 import { playablePrimary } from '../convex/pipeline/upgrades';
 import { PREPARED_PROBE as FITTING_PROBE, prepareWorker, SERIES_ROOT, seedFile, seedShow, seedUnit, WEBDL_PATH, WEBDL_RELEASE } from './fakePrepare';
+import { fileCheckWorker } from './fileCheckWorker';
 import { markersWorker, waitingMarkersPayloads } from './markersJobs';
 import { seedIndexer, seedLibraries, settleSearches, setup, worker, type Backend, type Libraries } from './setup';
 
@@ -20,6 +21,7 @@ let libraries: Libraries;
 let workId: Id<'works'>;
 let unitId: Id<'units'>;
 let sessionId: Id<'workerSessions'>;
+let runCheckAsTheWorker: ReturnType<typeof fileCheckWorker>;
 
 beforeEach(async () => {
   t = setup();
@@ -27,6 +29,7 @@ beforeEach(async () => {
   workId = await seedShow(t, libraries);
   unitId = await seedUnit(t, workId, 2, 'Pilot');
   sessionId = (await prepareWorker(t)).sessionId;
+  runCheckAsTheWorker = fileCheckWorker(t, sessionId, libraries);
 });
 
 const unit = () => t.run((ctx) => ctx.db.get(unitId));
@@ -41,56 +44,11 @@ async function publishedFittingPrimary(path = WEBDL_PATH): Promise<Id<'files'>> 
   return fileId;
 }
 
-const SERIES_LADDER = '/data/ladder/series';
-
 const moveFirstMissAnHourBack = (fileId: Id<'files'>) =>
   t.run(async (ctx) => {
     const row = (await ctx.db.get(fileId))!;
     await ctx.db.patch(fileId, { missingSeenAt: row.missingSeenAt! - DEFAULT_LIMITS.fileMissingConfirmMs });
   });
-
-async function runCheckAsTheWorker(
-  options: {
-    missing?: string[];
-    roots?: Partial<Record<'series' | 'movies', LibraryRootState>>;
-    goneFolders?: string[];
-    seriesLadder?: { state: LibraryRootState; goneFolders?: string[] };
-    whileChecking?: () => Promise<unknown>;
-  } = {},
-): Promise<void> {
-  await t.run((ctx) => enqueueFileCheck(ctx));
-  const claimed: LeasedJob[] = await t.mutation(api.jobs.queue.claim, { ...worker, sessionId, class: 'maintenance', max: 5 });
-  const job = claimed.find((leased) => leased.payload.class === 'maintenance' && leased.payload.action === 'checkLibraryFiles')!;
-  if (job.payload.class !== 'maintenance' || job.payload.action !== 'checkLibraryFiles') throw new Error('no check job');
-  const lease = { jobId: job.jobId, leaseEpoch: job.leaseEpoch };
-  const states = [];
-  for (const root of job.payload.roots) {
-    const seriesLadder = root.path === SERIES_LADDER ? options.seriesLadder : undefined;
-    const state = seriesLadder?.state ?? options.roots?.[root.libraryId === libraries.series ? 'series' : 'movies'] ?? 'available';
-    const gone = seriesLadder ? seriesLadder.goneFolders : root.libraryId === libraries.series ? options.goneFolders : undefined;
-    states.push({
-      libraryId: root.libraryId,
-      state,
-      ...(state === 'mostMissing' ? { checkedWhenMostMissing: 4, missingWhenMostMissing: 3 } : {}),
-      ...(state === 'available' && gone ? { goneFolders: gone } : {}),
-    });
-    if (state !== 'available') continue;
-    let cursor: string | null = null;
-    for (;;) {
-      const page: FileCheckPageResponse = await t.mutation(api.library.missingFiles.page, { ...worker, ...lease, root: root.path, cursor });
-      const verdicts = page.files.map((row) => ({ ...row, verdict: options.missing?.includes(row.path) ? ('missing' as const) : ('present' as const) }));
-      if (verdicts.length) await t.mutation(api.library.missingFiles.report, { ...worker, ...lease, verdicts });
-      if (page.done) break;
-      cursor = page.cursor;
-    }
-  }
-  await options.whileChecking?.();
-  await t.mutation(api.jobs.queue.complete, {
-    ...worker,
-    ...lease,
-    result: { class: 'maintenance', action: 'checkLibraryFiles', checked: 0, missing: 0, roots: states },
-  });
-}
 
 describe('a tracked file that is gone', () => {
   test('one miss changes nothing, nor does a second within the hour; one an hour later stops it playing, raises fileMissing with a search, deletes nothing and shows on the Files tab', async () => {
