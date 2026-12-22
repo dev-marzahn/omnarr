@@ -10,6 +10,7 @@ import type { IssueRow } from '@omnarr/contracts';
 
 import { downloadLine } from '~/lib/downloads';
 import { CLASS_LOOK, issueContext, issueExplanation, issueItemLink, issueTitle } from '~/lib/issues';
+import { progressName } from '~/lib/progressName';
 
 const props = defineProps<{ issue: IssueRow }>();
 const clock = new Intl.DateTimeFormat(undefined, { hour: '2-digit', minute: '2-digit' });
@@ -46,7 +47,13 @@ const progress = computed(() => (props.issue.inProgress?.download ? downloadLine
         <!-- A long detail (ffmpeg's last lines) is cut to three lines here; the item page's Issue shows it whole. -->
         <p v-if="issueExplanation(issue)" class="text-sm text-muted whitespace-pre-line break-words line-clamp-3">{{ issueExplanation(issue) }}</p>
         <template v-if="issue.inProgress">
-          <DownloadProgress v-if="progress" variant="inline" :percent="progress.percent" :line="`${STAGES[issue.inProgress.stage]} · ${progress.line}`" />
+          <DownloadProgress
+            v-if="progress"
+            variant="inline"
+            :name="progressName(STAGES[issue.inProgress.stage], progress.line)"
+            :percent="progress.percent"
+            :line="`${STAGES[issue.inProgress.stage]} · ${progress.line}`"
+          />
           <p v-else class="flex items-center gap-1.5 text-xs text-info">
             <UIcon name="i-lucide-loader-circle" class="animate-spin" />{{ STAGES[issue.inProgress.stage] }}
           </p>

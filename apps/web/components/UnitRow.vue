@@ -9,6 +9,7 @@ import type { UnitRow } from '@omnarr/contracts';
 
 import { downloadLine } from '~/lib/downloads';
 import { unitPreparingLine } from '~/lib/preparingProgress';
+import { progressName } from '~/lib/progressName';
 import { formatAirDate, type RowActionKind, unitDetail, unitRowAction, upgradingTag } from '~/lib/unitStates';
 
 const props = defineProps<{ unit: UnitRow; busy?: boolean }>();
@@ -18,6 +19,7 @@ const action = computed(() => unitRowAction(props.unit));
 const upgrading = computed(() => upgradingTag(props.unit));
 const title = computed(() => props.unit.title ?? `Episode ${props.unit.tmdbEpisode}`);
 const prep = computed(() => (props.unit.preparation ? unitPreparingLine(props.unit.preparation) : undefined));
+const prepName = computed(() => (prep.value ? progressName('Preparing', prep.value.text) : undefined));
 // The running download's one-line progress, while the Unit is grabbed or downloading.
 const dl = computed(() => (props.unit.download && !props.unit.cancelRequested ? downloadLine(props.unit.download) : undefined));
 const aired = computed(() =>
@@ -51,12 +53,18 @@ const look = computed(() => {
       </div>
       <div v-if="prep" class="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-muted">
         <template v-if="prep.percent !== undefined">
-          <UProgress :model-value="prep.percent" color="secondary" size="xs" class="w-24 shrink-0" :aria-label="prep.text" />
+          <UProgress :model-value="prep.percent" color="secondary" size="xs" class="w-24 shrink-0" :get-value-label="() => prepName" />
           <b class="tabular-nums text-highlighted">{{ prep.percent }}%</b>
         </template>
         <span class="min-w-0">{{ prep.text }}</span>
       </div>
-      <DownloadProgress v-else-if="dl && unit.download?.stage !== 'postProcessing'" variant="inline" :percent="dl.percent" :line="dl.line" />
+      <DownloadProgress
+        v-else-if="dl && unit.download?.stage !== 'postProcessing'"
+        variant="inline"
+        :name="progressName(dl.stage, dl.line)"
+        :percent="dl.percent"
+        :line="dl.line"
+      />
       <p v-else-if="dl" class="text-xs text-muted">{{ dl.line }}</p>
       <p v-else-if="unitDetail(unit)" class="text-xs text-muted">{{ unitDetail(unit) }}</p>
     </div>

@@ -111,7 +111,7 @@ function onViewerCreated(viewer: ViewerDto) {
         </div>
         <span v-if="progressText" class="text-sm text-muted tabular-nums">{{ progressText }}</span>
       </div>
-      <UProgress :model-value="progressValue" :aria-label="WATCH_IMPORT_COPY.running.title" />
+      <UProgress :model-value="progressValue" :get-value-label="() => WATCH_IMPORT_COPY.running.title" />
       <p class="text-sm text-muted">{{ WATCH_IMPORT_COPY.running.description }}</p>
     </div>
   </UCard>

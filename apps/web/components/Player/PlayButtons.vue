@@ -32,7 +32,7 @@ const left = computed(() => [props.code, timeLeft(props.watch, props.durationSec
       />
     </div>
     <div v-if="progress !== null" class="flex items-center gap-3 text-sm text-muted">
-      <UProgress :model-value="progress * 100" size="xs" color="neutral" class="flex-1" :aria-label="left" />
+      <UProgress :model-value="progress * 100" size="xs" color="neutral" class="flex-1" :get-value-label="() => left" />
       <span class="shrink-0 tabular-nums">{{ left }}</span>
     </div>
   </div>
