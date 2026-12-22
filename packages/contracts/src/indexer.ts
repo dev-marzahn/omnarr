@@ -4,7 +4,7 @@ import { zid } from 'convex-helpers/server/zod4';
 import { z } from 'zod';
 
 import { IndexerHealth } from './dto/system.ts';
-import { IndexerFailureKind, SiteChallenge } from './failures.ts';
+import { IndexerFailureDetail } from './failures.ts';
 import { CandidateTorrent } from './release.ts';
 import { SiteSettings } from './sites.ts';
 
@@ -57,26 +57,13 @@ export const IndexerPage = z.object({
 });
 export type IndexerPage = z.infer<typeof IndexerPage>;
 
-/**
- * A failed call: the host and endpoint path, never the URL with its key, and
- * never the indexer's own description text. `retryAfter` is the raw header;
- * the backend computes the time from it.
- */
-export const IndexerFailure = z
-  .object({
-    kind: IndexerFailureKind,
-    code: z.enum(['indexerTimeout', 'indexerError', 'indexerRateLimited']),
-    httpStatus: z.number().optional(),
-    errorCode: z.number().optional(),
-    challenge: SiteChallenge.optional(),
-    /** A site search answered with a redirect: the host it points to, so the message says where the site moved. */
-    redirectHost: z.string().optional(),
-    retryAfter: z.string().optional(),
-    apiLimits: ApiLimits.optional(),
-    host: z.string(),
-    path: z.string(),
-  })
-  .strict();
+const LocatedIndexerFailure = IndexerFailureDetail.extend({ host: z.string(), path: z.string() }).strict();
+
+export const IndexerFailure = LocatedIndexerFailure.extend({
+  code: z.enum(['indexerTimeout', 'indexerError', 'indexerRateLimited']),
+  retryAfter: z.string().optional(),
+  apiLimits: ApiLimits.optional(),
+});
 export type IndexerFailure = z.infer<typeof IndexerFailure>;
 
 /** A response read: the value, or the failure. What the feed, caps and site readers return. */
@@ -182,18 +169,7 @@ export const IndexerTestResult = z
     categories: z.array(IndexerCategory),
     apiLimit: ApiLimit.optional(),
     latencyMs: z.number(),
-    failure: z
-      .object({
-        kind: IndexerFailureKind,
-        httpStatus: z.number().optional(),
-        errorCode: z.number().optional(),
-        challenge: SiteChallenge.optional(),
-        redirectHost: z.string().optional(),
-        host: z.string(),
-        path: z.string(),
-      })
-      .strict()
-      .optional(),
+    failure: LocatedIndexerFailure.optional(),
     /** A site indexer's pacing slot was refused, so no request was sent: "Busy". */
     skipped: z.literal('paced').optional(),
   })

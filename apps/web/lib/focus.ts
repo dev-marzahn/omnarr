@@ -35,7 +35,7 @@ export function shouldHandleTvKeyDown(event: { defaultPrevented: boolean; key: s
 }
 
 export type RepeatGate = {
-  allow: (key: string, repeat: boolean, now?: number) => boolean;
+  allow: (key: string, held: boolean, now?: number) => boolean;
   reset: (key?: string) => void;
 };
 
@@ -44,8 +44,8 @@ export function createRepeatGate(initialDelayMs = REPEAT_INITIAL_DELAY_MS, inter
   const lastAllowedAt = new Map<string, number>();
 
   return {
-    allow(key, repeat, now = Date.now()) {
-      if (!repeat) {
+    allow(key, held, now = Date.now()) {
+      if (!held) {
         pressedAt.set(key, now);
         lastAllowedAt.set(key, now);
         return true;

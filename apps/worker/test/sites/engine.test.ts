@@ -262,6 +262,77 @@ describe('a JSON site', () => {
   });
 });
 
+const feedYml = (type: 'xml' | 'html') => `---
+id: feedsite
+name: Feed Site
+description: "A made-up feed for tests"
+language: en-US
+type: public
+encoding: UTF-8
+links:
+  - https://feed.test/
+caps:
+  categorymappings:
+    - {id: anime, cat: TV/Anime, desc: "Anime"}
+  modes:
+    search: [q]
+search:
+  paths:
+    - path: feed
+      response:
+        type: ${type}
+  rows:
+    selector: item:has(size)
+  fields:
+    title:
+      selector: raw_title
+    category:
+      selector: type
+      optional: true
+    download:
+      selector: enclosure
+      attribute: url
+    size:
+      selector: item > size
+    seeders:
+      selector: "[name=seeders]"
+      attribute: value
+    leechers:
+      text: 0
+`;
+
+const FEED = `<rss xmlns:tv="https://feed.test/tv"><channel>
+<item><tv:raw_title>Prefixed</tv:raw_title><raw_title>Second</raw_title><tv:type>anime</tv:type><tv:size>1 GiB</tv:size>
+<tv:attr name="seeders" value="5"/><enclosure url="https://feed.test/1.torrent"></enclosure></item>
+<item><raw_title>Unprefixed</raw_title><tv:raw_title>Second</tv:raw_title><size>2 GiB</size><tv:size>3 GiB</tv:size>
+<attr name="seeders" value="6"/><enclosure url="https://feed.test/2.torrent"></enclosure></item>
+</channel></rss>`;
+
+describe('elements with a namespace prefix', () => {
+  const releasesOf = async (type: 'xml' | 'html') => {
+    const site = fakeSite(() => html(FEED));
+    const result = await search(
+      indexer({}, 'https://feed.test/'),
+      load(feedYml(type)),
+      { fn: 'search', q: 'x', categories: [], limit: 100, offset: 0 },
+      site.deps,
+    );
+    if (!result.ok) throw new Error('the search failed');
+    return result.value.items.map(({ title, sizeBytes, categories, torrent }) => ({ title, sizeBytes, categories, seeders: torrent?.seeders }));
+  };
+
+  test('are found by their local name in an XML answer, the first in the document winning', async () => {
+    expect(await releasesOf('xml')).toEqual([
+      { title: 'Prefixed', sizeBytes: 1_073_741_824, categories: [5070, 5000], seeders: 5 },
+      { title: 'Unprefixed', sizeBytes: 2_147_483_648, categories: [], seeders: 6 },
+    ]);
+  });
+
+  test('are not found by their local name in an HTML answer', async () => {
+    expect(await releasesOf('html')).toEqual([{ title: 'Unprefixed', sizeBytes: 2_147_483_648, categories: [], seeders: 6 }]);
+  });
+});
+
 describe('test', () => {
   test('passes when the RSS search finds rows, with the caps built from the definition', async () => {
     const site = fakeSite(() => html(LANTERN_PAGE));
@@ -287,6 +358,57 @@ download:
 `;
 
 const TORRENT = new Uint8Array([0x64, 0x34, 0x3a, 0x69, 0x6e, 0x66, 0x6f, 0x64, 0x65, 0x65]);
+
+describe('an API host outside the links that the definition itself names', () => {
+  const API = 'https://api.lantern.test';
+  const BEARER = 'Bearer k3y-of-the-user';
+  const withPath = (path: string) => {
+    const settings = `settings:
+  - {name: apikey, type: text, label: API key}
+  - {name: apiurl, type: text, label: API host, default: api.lantern.test}
+`;
+    const keyed = variant(
+      variant(LANTERN_YML, 'settings:\n', settings),
+      '  inputs:\n',
+      `  headers:\n    Authorization: ["Bearer {{ .Config.apikey }}"]\n  inputs:\n`,
+    );
+    return load(variant(keyed, '- path: "{{ if .Keywords }}search/{{ .Keywords }}{{ else }}latest{{ end }}"', `- path: "${path}"\n      followredirect: true`));
+  };
+  const authorizations = (calls: Call[]) => calls.map(({ url, init }) => [new URL(url).host, (init.headers as Record<string, string>).authorization]);
+
+  test.each([`${API}/search`, 'https://{{ .Config.apiurl }}/search'])('a search on %s sends the API key there, and not where it redirects', async (path) => {
+    const site = fakeSite((url) =>
+      url.startsWith(API) ? new Response(null, { status: 302, headers: { location: 'https://mirror.test/search' } }) : html(LANTERN_PAGE),
+    );
+    expect(await rss(indexer({ apikey: 'k3y-of-the-user' }), withPath(path), site.deps)).toMatchObject({ ok: true });
+    expect(authorizations(site.calls)).toEqual([
+      ['api.lantern.test', BEARER],
+      ['mirror.test', undefined],
+    ]);
+  });
+
+  test('a grab whose link is there is fetched with the API key, and one on another host is refused', async () => {
+    const site = fakeSite(() => new Response(TORRENT));
+    const definition = withPath(`${API}/search`);
+    const user = indexer({ apikey: 'k3y-of-the-user' });
+    expect(await download(user, definition, `${API}/get/1`, site.deps)).toEqual({ ok: true, value: { kind: 'torrent', bytes: TORRENT } });
+    expect(await download(user, definition, 'https://mirror.test/get/1', site.deps)).toMatchObject({ ok: false });
+    expect(authorizations(site.calls)).toEqual([['api.lantern.test', BEARER]]);
+  });
+
+  test("the login block's addresses count too", async () => {
+    const definition = load(`${LANTERN_YML}
+login:
+  path: https://forum.test/login
+  submitpath: https://auth.test/submit
+  test:
+    path: https://check.test/me
+`);
+    const site = fakeSite(() => new Response(TORRENT));
+    for (const host of ['forum.test', 'auth.test', 'check.test'])
+      expect(await download(indexer(), definition, `https://${host}/get/1`, site.deps)).toMatchObject({ ok: true });
+  });
+});
 
 describe('download', () => {
   test('the details page gives the .torrent, which is tested and returned', async () => {

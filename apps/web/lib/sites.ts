@@ -1,7 +1,7 @@
 // Site definitions in the web app: the picker's reasons
 // and filter, a definition's settings as form fields, and the System page's
 // definitions card. Kept here, not in .vue files, so `vp check` type-checks it.
-import type { DefinitionMeta, DefinitionSupport, DefinitionSyncStatus, DefinitionType, SiteDefinitionRow, SiteSettings } from '@omnarr/contracts';
+import type { DefinitionMeta, DefinitionSyncStatus, DefinitionType, SiteDefinitionRow, SiteSettings, StoredDefinitionSupport } from '@omnarr/contracts';
 
 import type { InfoRow } from './indexers';
 
@@ -21,7 +21,7 @@ const REGEX: Record<string, string> = {
 const head = (detail: string | undefined) => detail?.split(' ')[0] ?? '';
 
 /** Why a definition can't be added, as the picker says it; undefined when it is supported. */
-export function supportText(support: DefinitionSupport): string | undefined {
+export function supportText(support: StoredDefinitionSupport): string | undefined {
   if (support.ok) return undefined;
   const { detail } = support;
   switch (support.reason) {

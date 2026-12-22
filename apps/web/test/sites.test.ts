@@ -1,7 +1,7 @@
 // Wording and helpers for site definitions: the picker's
 // reasons, its search and type filter, the settings form's fields, and the
 // System page's definitions card.
-import type { DefinitionMeta, DefinitionSupportReason, DefinitionSyncStatus, SiteDefinitionRow } from '@omnarr/contracts';
+import type { DefinitionMeta, DefinitionSyncStatus, SiteDefinitionRow, StoredDefinitionSupport } from '@omnarr/contracts';
 import { describe, expect, test } from 'vite-plus/test';
 
 import { filterCatalogue, initialSettings, settingFields, supportText, syncCardRows, typeLabel } from '../lib/sites';
@@ -36,7 +36,7 @@ describe('supportText: every reason the picker shows', () => {
     [{ ok: false, reason: 'builtIn' }, 'Built in: add Nyaa from the Site list'],
     [{ ok: false, reason: 'replacedUpstream' }, 'Prowlarr runs this site with its own code, which omnarr does not have'],
   ] as const)('%o', (support, text) => {
-    expect(supportText(support as { ok: true } | { ok: false; reason: DefinitionSupportReason; detail?: string })).toBe(text);
+    expect(supportText(support satisfies StoredDefinitionSupport)).toBe(text);
   });
 });
 

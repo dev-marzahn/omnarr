@@ -50,7 +50,6 @@ const subtitlePlace = computed(() => [
     'portrait:bottom-35 landscape:grid landscape:grid-cols-[minmax(0,1fr)_auto_minmax(9.5rem,1fr)] landscape:max-[800px]:text-base landscape:lg:grid-cols-[minmax(0,1fr)_auto_minmax(12rem,1fr)]',
 ]);
 
-const seekLanding = computed(() => props.player.screen === 'playing' && (props.player.seekPending || props.player.buffering));
 let skipLandsUnseen = false;
 
 function reveal() {
@@ -61,7 +60,7 @@ function reveal() {
   if (!paused && !buffering && !heightSwitch) hideTimer = setTimeout(() => (controlsShown.value = false), CONTROLS_HIDE_MS);
 }
 watch(
-  [() => props.player.paused, () => props.player.buffering, () => props.player.heightSwitch, seekLanding],
+  [() => props.player.paused, () => props.player.buffering, () => props.player.heightSwitch, () => props.player.seekLanding],
   ([paused, buffering, heightSwitch, landing], [wasPaused, wasBuffering, lastHeightSwitch]) => {
     const playChanged = paused !== wasPaused || buffering !== wasBuffering || heightSwitch !== lastHeightSwitch;
     if (playChanged && !skipLandsUnseen) reveal();
@@ -71,7 +70,7 @@ watch(
 
 function skipWithoutReveal() {
   pressSkip();
-  skipLandsUnseen = seekLanding.value && !controlsShown.value;
+  skipLandsUnseen = props.player.seekLanding && !controlsShown.value;
 }
 
 function onPicture(event: PointerEvent) {

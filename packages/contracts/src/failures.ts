@@ -77,6 +77,18 @@ export type IndexerFailureKind = z.infer<typeof IndexerFailureKind>;
 export const SiteChallenge = z.enum(['ddosGuard', 'cloudflare']);
 export type SiteChallenge = z.infer<typeof SiteChallenge>;
 
+export const SITE_MESSAGE_MAX_LENGTH = 200;
+
+export const IndexerFailureDetail = z.object({
+  kind: IndexerFailureKind,
+  httpStatus: z.number().optional(),
+  errorCode: z.number().optional(),
+  challenge: SiteChallenge.optional(),
+  redirectHost: z.string().optional(),
+  siteMessage: z.string().max(SITE_MESSAGE_MAX_LENGTH).optional(),
+});
+export type IndexerFailureDetail = z.infer<typeof IndexerFailureDetail>;
+
 export type IndexerFailureCode = Extract<FailureCode, 'indexerTimeout' | 'indexerError' | 'indexerRateLimited'>;
 
 /** An indexer call's FailureCode: timeouts and rate limits (a challenge too) keep their own code, every other kind is `indexerError`. */

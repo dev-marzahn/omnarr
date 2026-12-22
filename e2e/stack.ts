@@ -788,7 +788,6 @@ export function nyaaFake<T = void>(path: string, method: 'GET' | 'POST' = 'GET')
   return (out ? JSON.parse(out) : undefined) as T;
 }
 
-/** One call to the fake definitions server and Star Site's control routes, from inside its container (fakes/sites/server.ts). */
 export function sitesFake<T = void>(path: string, method: 'GET' | 'POST' = 'GET'): T {
   const script = `fetch('http://127.0.0.1:4160${path}', { method: '${method}' }).then(async (r) => process.stdout.write(r.status === 200 ? await r.text() : ''))`;
   const out = compose(['exec', '-T', 'sites', 'node', '-e', script]);

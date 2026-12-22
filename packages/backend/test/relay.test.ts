@@ -4,12 +4,13 @@
 // the job is cancelled. Also the API's definition rules, `sites.config` and
 // `worker.reservePacing`.
 import type { DefinitionMeta, IndexerTestResult, JobResult, LeasedJob } from '@omnarr/contracts';
+import { createNewznabHandler } from '@omnarr/e2e/fakes/newznab';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vite-plus/test';
 
 import { api, internal } from '../convex/_generated/api';
 import type { Id } from '../convex/_generated/dataModel';
 import { createRelayAdapter, type RelayCtx } from '../convex/indexers/relay';
-import { asAdmin, capabilities, seedLibraries, settleSearches, setup, useFetchFakes, worker, type Backend } from './setup';
+import { asAdmin, capabilities, INDEXER_KEY, seedIndexer, seedLibraries, settleSearches, setup, useFetchFakes, worker, type Backend } from './setup';
 
 let t: Backend;
 let sessionId: Id<'workerSessions'>;
@@ -320,6 +321,128 @@ describe('the relay', () => {
     const attempts = await t.run((ctx) => ctx.db.query('searchAttempts').collect());
     const pages = attempts.flatMap((attempt) => attempt.indexerResults).reduce((sum, result) => sum + result.pages, 0);
     expect(pages).toBe(searches.length);
+  });
+});
+
+describe('a login the site rejects', () => {
+  const PASSWORD = 'planted-password-58';
+  const PASSKEY = 'planted-passkey-41';
+  const siteMessage = 'Your account is parked.';
+  const failure = { kind: 'authRejected' as const, siteMessage, host: 'lantern.test', path: '/login' };
+  const rejectedPage: JobResult = { class: 'indexer', outcome: { ok: false, failure: { ...failure, code: 'indexerError' } } };
+  const rejectedTest: JobResult = { class: 'indexer', test: { ...PASSED, ok: false, failure } };
+  const passedTest: JobResult = { class: 'indexer', test: PASSED };
+
+  async function privateIndexer(): Promise<Id<'indexers'>> {
+    await seedDefinition();
+    const settings = { username: 'viewer', password: PASSWORD, passkey: PASSKEY };
+    await t.run(async (ctx) => {
+      const definition = (await ctx.db.query('siteDefinitions').first())!;
+      const login = [
+        { name: 'username', type: 'text' },
+        { name: 'password', type: 'password' },
+      ];
+      await ctx.db.patch(definition._id, { meta: { ...LANTERN_META, type: 'private', settings: [...LANTERN_META.settings, ...login] } });
+    });
+    const created = await withWorker(
+      admin.action(api.api.indexers.createSite, { kind: 'definition', definitionId: 'lanternsite', settings }),
+      () => passedTest,
+    );
+    return created.result.id;
+  }
+  const healthOf = async (id: Id<'indexers'>) => (await admin.query(api.api.indexers.get, { id }))!.health;
+  const issues = () => t.run((ctx) => ctx.db.query('issues').collect());
+
+  test("a search keeps the site's message on the indexer's health and raises no Issue, and the other indexer still serves", async () => {
+    const id = await privateIndexer();
+    await t.run((ctx) => ctx.db.patch(id, { categories: { series: [5000], movies: [] } }));
+    const other = createNewznabHandler({
+      apiKey: INDEXER_KEY,
+      items: [
+        {
+          guid: 'pack1',
+          title: 'Harbour.Lights.S01.1080p.WEB-DL.DDP5.1.H.264-GRPA',
+          categories: [5000, 5040],
+          sizeBytes: 9_000_000_000,
+          publishedAt: '2026-11-10T18:30:00Z',
+          ids: { tvdbid: '7700001' },
+        },
+      ],
+    });
+    useFetchFakes({ indexers: { 'indexer.fake': other.handle } });
+    const otherId = await seedIndexer(t);
+    const libraries = await seedLibraries(t);
+    await withWorker(
+      (async () => {
+        await admin.action(api.api.library.subscribe, {
+          tmdbId: '900001',
+          kind: 'series',
+          libraryId: libraries.series,
+          releaseProfileId: libraries.releaseProfileId,
+          seasons: [1],
+        });
+        await settleSearches(t);
+      })(),
+      () => rejectedPage,
+    );
+    const [attempt] = await t.run((ctx) => ctx.db.query('searchAttempts').collect());
+    expect(attempt!.indexerResults).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ indexerId: id, status: 'error', failureCode: 'indexerError' }),
+        expect.objectContaining({ indexerId: otherId, status: 'ok', count: 1 }),
+      ]),
+    );
+    expect(await healthOf(id)).toMatchObject({ status: 'error', detail: { kind: 'authRejected', siteMessage } });
+    expect(await issues()).toEqual([]);
+  });
+
+  test("an RSS run and Test connection keep the site's message, with no setting's value in any DTO; the next good request clears it", async () => {
+    const id = await privateIndexer();
+    await withWorker(t.action(internal.pipeline.rssAction.fetch, { indexerId: id }), () => rejectedPage);
+    expect(await healthOf(id)).toMatchObject({ detail: { kind: 'authRejected', siteMessage } });
+
+    await withWorker(t.action(internal.pipeline.rssAction.fetch, { indexerId: id }), () => ({
+      class: 'indexer',
+      outcome: { ok: true, value: { items: [], offset: 0 } },
+    }));
+    const cleared = await healthOf(id);
+    expect(cleared.status).toBe('ok');
+    expect(cleared.detail).toBeUndefined();
+
+    const tested = await withWorker(admin.action(api.api.indexers.test, { input: { indexerId: id } }), () => rejectedTest);
+    expect(tested.result.failure).toEqual(failure);
+    expect(await healthOf(id)).toMatchObject({ detail: { kind: 'authRejected', siteMessage } });
+    expect(await issues()).toEqual([]);
+
+    await admin.mutation(api.api.system.buildSupportBundle, {});
+    const claimed = await t.mutation(api.jobs.queue.claim, { ...worker, sessionId, class: 'maintenance', max: 5 });
+    const bundleJob = claimed.find((job) => job.payload.class === 'maintenance' && job.payload.action === 'buildSupportBundle')!;
+    const detail = await admin.query(api.api.indexers.get, { id });
+    expect(detail!.site!.secretsSet.toSorted()).toEqual(['passkey', 'password', 'username']);
+    const shown = JSON.stringify([
+      detail,
+      await admin.query(api.api.indexers.list, {}),
+      await t.query(api.jobs.worker.bundleData, { ...worker, jobId: bundleJob.jobId, leaseEpoch: bundleJob.leaseEpoch }),
+    ]);
+    expect(shown).toContain(siteMessage);
+    for (const secret of [PASSWORD, PASSKEY]) expect(shown).not.toContain(secret);
+  });
+
+  test("a Save whose test fails says why without the typed password, and keeps the stored login and the indexer's health", async () => {
+    const id = await privateIndexer();
+    const before = await t.run((ctx) => ctx.db.get(id));
+    const typed = 'planted-mistyped-password-7';
+    const save = admin.action(api.api.indexers.update, { id, patch: { settings: { password: typed } } });
+    const { result: error } = await withWorker(
+      save.then(
+        () => undefined,
+        (reason: unknown) => String(reason),
+      ),
+      () => rejectedTest,
+    );
+    expect(error).toContain(siteMessage);
+    expect(error).not.toContain(typed);
+    expect(await t.run((ctx) => ctx.db.get(id))).toEqual(before);
   });
 });
 

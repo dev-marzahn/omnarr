@@ -32,6 +32,7 @@ import { issueListOf } from '../issues/rows';
 import { workerError, workerMutation, workerQuery } from '../lib/functions';
 import { raiseIssue, resolveSystemIssue } from '../lib/issues';
 import { limits } from '../lib/limits';
+import { appliedRelease } from '../lib/release';
 import { leaseForIndexer } from '../sites/lease';
 import { leasedJob } from './imports';
 import { fenced } from './queue';
@@ -114,11 +115,18 @@ export const connect = workerMutation({
     const capabilities = parsed.data;
     // Every accepted connect is a new session: leases the previous process
     // held aren't renewed by this one, so they expire and are reclaimed.
-    const sessionId = await ctx.db.insert('workerSessions', { workerId, protocolVersion, capabilities, connectedAt: now, lastSeenAt: now, accepted: true });
+    const sessionId = await ctx.db.insert('workerSessions', {
+      workerId,
+      protocolVersion,
+      backendRelease: appliedRelease(),
+      capabilities,
+      connectedAt: now,
+      lastSeenAt: now,
+      accepted: true,
+    });
     await resolveSystemIssue(ctx, 'protocolMismatch');
     await resolveSystemIssue(ctx, 'workerOffline');
     await checkStorage(ctx, capabilities.storage);
-    // The site-definitions sync, when the last one is older than 24 hours; scheduled, so the connect itself stays small.
     await ctx.scheduler.runAfter(0, internal.sites.definitions.syncIfStale, {});
     return { accepted: true as const, sessionId };
   },
