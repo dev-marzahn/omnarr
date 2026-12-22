@@ -17,7 +17,14 @@ const LEAVE: Record<Leaving, string> = { cancel: 'Cancel', remove: 'Remove', cle
       </p>
       <UButton :label="LEAVE[view.leaving]" color="neutral" variant="ghost" @click="emit('leave')" />
     </div>
-    <UProgress v-if="view.bar" :model-value="view.bar.percent" size="xs" color="neutral" :aria-label="view.words" :class="view.bar.dimmed && 'opacity-50'" />
+    <UProgress
+      v-if="view.bar"
+      :model-value="view.bar.percent"
+      size="xs"
+      color="neutral"
+      :get-value-label="() => view.words"
+      :class="view.bar.dimmed && 'opacity-50'"
+    />
     <p class="text-sm text-muted tabular-nums">{{ view.line }}</p>
     <div v-if="view.canRetry" class="flex">
       <UButton label="Try again" color="neutral" @click="emit('retry')" />

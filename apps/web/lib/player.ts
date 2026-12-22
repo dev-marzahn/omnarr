@@ -98,7 +98,9 @@ export function neighbours(units: PlayerUnitRow[], unitId: string): { previous?:
   return { previous: units[index - 1], next: units[index + 1] };
 }
 
-export const playPath = (unitId: string, at: number): string => `/watch/play/${unitId}?at=${Math.floor(at)}`;
+const PLAY_PREFIX = '/watch/play/';
+export const playPath = (unitId: string, at: number): string => `${PLAY_PREFIX}${unitId}?at=${Math.floor(at)}`;
+export const isPlayPath = (path: string): boolean => path.startsWith(PLAY_PREFIX);
 
 export function startAt(query: Record<string, unknown>): number {
   const seconds = Number(one(query.at));

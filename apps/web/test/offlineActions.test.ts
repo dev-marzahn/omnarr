@@ -48,20 +48,26 @@ function openOmnarr({ viewerId = 'ana', support = 'supported', checksSupport = f
   opened.push(offline);
   const asked: { title: string; text: string; buttons: string[] }[] = [];
   const failures: StartFailure[] = [];
-  const shown = { hints: 0 };
+  const shown = { hints: 0, hintIsOpen: false };
+  const isPlayerOpen = ref(false);
   const screen: OfflineScreen = {
+    isPlayerOpen: () => isPlayerOpen.value,
     viewerId: () => viewerId,
     ask: (dialog) => {
       asked.push({ title: dialog.title, text: dialog.text, buttons: dialog.buttons.map(({ label }) => label) });
       return Promise.resolve(answers.shift() ?? false);
     },
-    sayKeepOpen: () => void (shown.hints += 1),
+    sayKeepOpen: () => {
+      shown.hints += 1;
+      shown.hintIsOpen = true;
+      return () => (shown.hintIsOpen = false);
+    },
     sayNotStarted: (failure) => void failures.push(failure),
     isIphoneTab: () => iphoneTab,
   };
   const actions = offlineActions({ ...offline, support: device.support }, screen);
   const statusOf = (unit = PILOT) => offline.downloads.value.find((download) => download.title.unitId === unit)?.status;
-  return { offline, actions, asked, failures, shown, statusOf, learnsSupport: () => (knownSupport.value = support) };
+  return { offline, actions, asked, failures, shown, isPlayerOpen, statusOf, learnsSupport: () => (knownSupport.value = support) };
 }
 
 async function until(assertion: () => void): Promise<void> {
@@ -136,6 +142,50 @@ describe('a tap on Download', () => {
     server.streamAnswers = true;
     await finished(actions.download(title('second')));
     expect(shown.hints).toBe(1);
+  });
+
+  test.each([
+    ['is finished', () => (server.stallsAfterBytes = Infinity), { name: 'finished' }],
+    ['is cancelled', (offline) => offline.remove(SECOND), undefined],
+    ['is stopped by an error', () => (server.linksRefused = { error: 'notPlayable' }), { name: 'stopped', reason: 'gone' }],
+  ] satisfies [string, (offline: OfflineDownloads) => unknown, OfflineStatus | undefined][])(
+    'the hint outlasts the first of two downloads and goes once the last %s',
+    async (_how, endLast, endsAs) => {
+      server.stallsAfterBytes = 10 * MIB;
+      const { offline, actions, shown, statusOf } = openOmnarr();
+      await finished(actions.download(title('pilot')));
+      await finished(actions.download(title('second')));
+      await offline.remove(PILOT);
+      await until(() => expect(offline.downloads.value.map(({ storedBytes }) => storedBytes > 0)).toEqual([true]));
+      expect(shown.hintIsOpen).toBe(true);
+
+      await endLast(offline);
+      await until(() => expect(shown.hintIsOpen).toBe(false));
+      expect(statusOf(SECOND)).toEqual(endsAs);
+    },
+  );
+
+  test('the hint goes when the Player opens and does not come back', async () => {
+    server.stallsAfterBytes = 10 * MIB;
+    const { actions, shown, isPlayerOpen } = openOmnarr();
+    await finished(actions.download(title('pilot')));
+    expect(shown.hintIsOpen).toBe(true);
+    isPlayerOpen.value = true;
+    await until(() => expect(shown.hintIsOpen).toBe(false));
+    isPlayerOpen.value = false;
+    await finished(actions.download(title('second')));
+    expect(shown).toEqual({ hints: 1, hintIsOpen: false });
+  });
+
+  test('keeps the hint for the next download when this one starts with the Player open', async () => {
+    server.stallsAfterBytes = 10 * MIB;
+    const { actions, shown, isPlayerOpen } = openOmnarr();
+    isPlayerOpen.value = true;
+    await finished(actions.download(title('pilot')));
+    expect(shown.hints).toBe(0);
+    isPlayerOpen.value = false;
+    await finished(actions.download(title('second')));
+    expect(shown).toEqual({ hints: 1, hintIsOpen: true });
   });
 
   test('takes no second tap while the phone still checks its storage', async () => {

@@ -5,19 +5,22 @@ import { offlineActions } from '~/lib/offlineActions';
 import { WHY_NOT_STARTED } from '~/lib/offlineDialogs';
 import { viewOf } from '~/lib/offlineLooks';
 import { steadyDownloads } from '~/lib/offlineProgress';
+import { isPlayPath } from '~/lib/player';
 
 function createOfflineActions() {
   const offline = useOffline();
   const overlay = useOverlay();
   const toast = useToast();
+  const { currentRoute } = useRouter();
   const downloads = steadyDownloads(offline.downloads);
   const views = computed(() => new Map(downloads.value.map((download) => [download.title.unitId, viewOf(download, offline.usage.value)])));
 
   const actions = offlineActions(offline, {
     viewerId: () => offline.viewerId.value,
     ask: async (dialog) => (await overlay.create(OfflineDialog, { destroyOnClose: true, props: { dialog } }).open()) === true,
-    sayKeepOpen: () =>
-      toast.add({
+    isPlayerOpen: () => isPlayPath(currentRoute.value.path),
+    sayKeepOpen: () => {
+      const { id } = toast.add({
         title: 'Keep omnarr open while it downloads',
         description: 'If you leave, it carries on when you come back.',
         icon: 'i-lucide-smartphone',
@@ -25,7 +28,9 @@ function createOfflineActions() {
         duration: 0,
         close: false,
         actions: [{ label: 'Got it', color: 'neutral', variant: 'outline' }],
-      }),
+      });
+      return () => toast.remove(id);
+    },
     sayNotStarted: (failure) =>
       toast.add({ title: "The download couldn't start", description: WHY_NOT_STARTED[failure], color: 'error', icon: 'i-lucide-triangle-alert' }),
     isIphoneTab: inIphoneTab,

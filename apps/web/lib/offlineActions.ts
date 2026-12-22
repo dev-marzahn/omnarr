@@ -13,10 +13,13 @@ export type OfflineEngine = Pick<OfflineDownloads, 'downloads' | 'usage' | 'offe
   support: Readonly<Ref<OfflineSupport | undefined>>;
 };
 
+type CloseHint = () => void;
+
 export type OfflineScreen = {
   viewerId: () => string | undefined;
   ask: (dialog: OfflineDialog) => Promise<boolean>;
-  sayKeepOpen: () => void;
+  isPlayerOpen: () => boolean;
+  sayKeepOpen: () => CloseHint;
   sayNotStarted: (failure: StartFailure) => void;
   isIphoneTab: () => boolean;
 };
@@ -122,10 +125,13 @@ export function offlineActions(offline: OfflineEngine, screen: OfflineScreen): O
     }
   }
 
-  function hintToKeepOpen(viewerId: string): void {
-    if (keepOpenHint.isDone(viewerId)) return;
+  async function hintToKeepOpen(viewerId: string): Promise<void> {
+    const hintApplies = computed(() => !screen.isPlayerOpen() && offline.downloads.value.some(isUnfinished));
+    if (keepOpenHint.isDone(viewerId) || !hintApplies.value) return;
     keepOpenHint.markDone(viewerId);
-    screen.sayKeepOpen();
+    const closeHint = screen.sayKeepOpen();
+    await reached(hintApplies, (applies): applies is false => !applies);
+    closeHint();
   }
 
   return {
@@ -135,7 +141,7 @@ export function offlineActions(offline: OfflineEngine, screen: OfflineScreen): O
       const viewerId = screen.viewerId();
       if (viewerId === undefined || starting.has(unitId)) return;
       const outcome = await whileStarting(unitId, () => outcomeOfTap(title, viewerId));
-      if (outcome === 'started') hintToKeepOpen(viewerId);
+      if (outcome === 'started') void hintToKeepOpen(viewerId);
       else if (outcome !== 'dropped') await sayRefused(outcome);
     },
     async tryAgain(unitId) {
