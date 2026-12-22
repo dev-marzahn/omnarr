@@ -3,13 +3,13 @@
 // setup container generated. Behaviour was checked against NZBGet 26.3
 // (test/fixtures/nzbget/README.md); failures.ts holds the history table.
 import { limitReached, usagePeriod } from '@omnarr/contracts';
-import type { ClientStatus, DesiredClientConfig, UsenetServerUsage } from '@omnarr/contracts';
+import type { ClientStatus, UsenetServerUsage } from '@omnarr/contracts';
 
 import { errorFailureCode, nzbgetHistoryState } from '../failures.ts';
 import { JobFailure } from '../runtime/lease.ts';
 import { sleep, type Sleep, withTimeout } from '../runtime/timeout.ts';
 import type { ClientItem, DownloadClient } from './downloadClient.ts';
-import { mergeOwnedOptions, type NzbgetOption } from './nzbgetConfig.ts';
+import { matchCurrentServers, mergeOwnedOptions, nzbgetServers, type NzbgetDesired, type NzbgetOption, type ServerId } from './nzbgetConfig.ts';
 
 export type NzbgetOptions = {
   /** The base URL on the internal network: http://nzbget:6789. */
@@ -27,6 +27,8 @@ export type NzbgetOptions = {
 };
 
 const DEFAULT_TIMEOUT_MS = 30_000;
+
+const TRAFFIC_LOADED_UPTIME_SEC = 3;
 
 type Parameter = { Name: string; Value: string };
 
@@ -66,16 +68,10 @@ export type UsenetLogin = { host: string; port: number; ssl: boolean; username: 
 /** The NZBGet-only parts of the adapter: the provider test and the servers' monthly limits. */
 export type NzbgetClient = DownloadClient & {
   testServer(login: UsenetLogin, signal: AbortSignal): Promise<'ok' | 'authRejected' | 'failed'>;
-  /**
-   * Each server with a limit is paused at run time
-   * (`editserver`) once its period's traffic reaches it, and resumed in the next period. A server
-   * without one is left alone. Answers each limited server's usage, for the card.
-   */
-  enforceLimits(desired: NzbgetServers, now: number, signal: AbortSignal): Promise<UsenetServerUsage[]>;
+  enforceLimits(desired: NzbgetDesired, signal: AbortSignal): Promise<UsenetServerUsage[]>;
 };
 
-/** The servers NZBGet runs as Server1 (the main one) and Server2… (the backups), as `applyConfig` wrote them. */
-export type NzbgetServers = NonNullable<DesiredClientConfig['nzbget']>;
+type NzbgetStatus = { UpTimeSec: number; NewsServers: { ID: ServerId; Active: boolean }[] };
 
 /** One `servervolumes` entry: the 64-bit bytes per UTC day, from `FirstDay` (days since the epoch). */
 export type NzbgetServerVolume = { ServerID?: number; FirstDay: number; BytesPerDays: { SizeLo: number; SizeHi: number }[] };
@@ -171,7 +167,7 @@ export function nzbgetClient(options: NzbgetOptions): NzbgetClient {
     return [...groups.map(queueItem), ...history.map(historyItem)];
   }
 
-  const uptime = async (signal: AbortSignal) => (await rpc<{ UpTimeSec: number }>('status', [], signal)).UpTimeSec;
+  const readStatus = (signal: AbortSignal) => rpc<NzbgetStatus>('status', [], signal);
 
   /**
    * After `reload`, NZBGet restarts in the same container: the old instance
@@ -184,8 +180,8 @@ export function nzbgetClient(options: NzbgetOptions): NzbgetClient {
     let wentDown = false;
     while (now() < deadline) {
       try {
-        const up = await uptime(signal);
-        if (wentDown || up < before) return;
+        const { UpTimeSec } = await readStatus(signal);
+        if (wentDown || UpTimeSec < before) return;
       } catch (error) {
         if (signal.aborted) throw error;
         wentDown = true;
@@ -193,6 +189,41 @@ export function nzbgetClient(options: NzbgetOptions): NzbgetClient {
       await wait(reloadPollMs, signal);
     }
     throw new JobFailure('clientUnreachable', 'NZBGet did not come back after reloading its config (POST /jsonrpc reload).');
+  }
+
+  async function readTraffic(signal: AbortSignal): Promise<NzbgetServerVolume[]> {
+    while ((await readStatus(signal)).UpTimeSec < TRAFFIC_LOADED_UPTIME_SEC) await wait(reloadPollMs, signal);
+    return rpc<NzbgetServerVolume[]>('servervolumes', [], signal);
+  }
+
+  async function limitedUsage(current: NzbgetOption[], desired: NzbgetDesired, signal: AbortSignal): Promise<Map<ServerId, UsenetServerUsage>> {
+    const limited = nzbgetServers(desired).flatMap(({ id, server }) => (server.limit ? [{ id, backupId: server.id, limit: server.limit }] : []));
+    if (limited.length === 0) return new Map();
+    const traffic = await readTraffic(signal);
+    const currentServers = matchCurrentServers(current, desired);
+    return new Map(
+      limited.map(({ id, backupId, limit }) => {
+        const volume = traffic.find(({ ServerID }) => ServerID === currentServers.get(id)?.id);
+        const usedBytes = periodBytes(volume, usagePeriod(limit.resetDay, now()).start);
+        return [id, { ...(backupId ? { backupId } : {}), usedBytes, limitReached: limitReached(usedBytes, limit.monthlyLimitGb) }];
+      }),
+    );
+  }
+
+  async function converge(desired: NzbgetDesired, signal: AbortSignal): Promise<{ changed: boolean; usage: UsenetServerUsage[] }> {
+    const current = await rpc<NzbgetOption[]>('loadconfig', [], signal);
+    const usage = await limitedUsage(current, desired, signal);
+    const paused = new Set([...usage].filter(([, server]) => server.limitReached).map(([id]) => id));
+    const { options, changed: fileChanged } = mergeOwnedOptions(current, desired, paused);
+    if (fileChanged && (await rpc<boolean>('saveconfig', [options], signal)) !== true)
+      throw new JobFailure('clientUnreachable', 'NZBGet did not save its config (POST /jsonrpc saveconfig).');
+    const { UpTimeSec, NewsServers } = await readStatus(signal);
+    const changed = fileChanged || NewsServers.some(({ ID, Active }) => Active === paused.has(ID));
+    if (changed) {
+      await rpc<boolean>('reload', [], signal);
+      await waitForRestart(UpTimeSec, signal);
+    }
+    return { changed, usage: [...usage.values()] };
   }
 
   return {
@@ -244,23 +275,8 @@ export function nzbgetClient(options: NzbgetOptions): NzbgetClient {
      * restarted NZBGet; the queue survives it (fixtures README).
      */
     async applyConfig(desired, signal) {
-      const server = desired.nzbget?.server;
-      if (!server) throw new JobFailure('pipelineError', 'The NZBGet config has no Usenet provider to apply.');
-      const current = await rpc<NzbgetOption[]>('loadconfig', [], signal);
-      const { options: merged, changed } = mergeOwnedOptions(current, { server, backupServers: desired.nzbget?.backupServers ?? [] });
-      if (changed) {
-        if ((await rpc<boolean>('saveconfig', [merged], signal)) !== true)
-          throw new JobFailure('clientUnreachable', 'NZBGet did not save its config (POST /jsonrpc saveconfig).');
-        const before = await uptime(signal);
-        await rpc<boolean>('reload', [], signal);
-        await waitForRestart(before, signal);
-      } else {
-        // A reload resumes every server; without one, resume those paused at run time, as `ServerN.Active=yes`
-        // says. A removed limit changes no file, so this is what un-pauses its server; the next limit
-        // check pauses again whatever is still over its limit.
-        const { NewsServers = [] } = await rpc<{ NewsServers?: { ID: number; Active: boolean }[] }>('status', [], signal);
-        for (const news of NewsServers) if (!news.Active) await rpc<boolean>('editserver', [news.ID, true], signal);
-      }
+      if (!desired.nzbget) throw new JobFailure('pipelineError', 'The NZBGet config has no Usenet provider to apply.');
+      const { changed } = await converge(desired.nzbget, signal);
       return { applied: true, changed, clientVersion: await rpc<string>('version', [], signal) };
     },
     async status(signal) {
@@ -271,35 +287,16 @@ export function nzbgetClient(options: NzbgetOptions): NzbgetClient {
         return { reachable: false };
       }
     },
+    async enforceLimits(desired, signal) {
+      if (!nzbgetServers(desired).some(({ server }) => server.limit)) return [];
+      return (await converge(desired, signal)).usage;
+    },
     /**
      * NZBGet's own login test with strict certificate checks. Its
      * answer is mapped to three outcomes and never passed on: "" is a login
      * that worked, a refused login names authentication or NNTP's 481, 482 or
      * 502, anything else is `failed`.
      */
-    async enforceLimits({ server, backupServers = [] }, now, signal) {
-      const servers = [server, ...backupServers].map((entry, index) => ({ entry, id: index + 1 }));
-      const limited = servers.filter(({ entry }) => entry.limit);
-      if (limited.length === 0) return [];
-      const [volumes, status] = await Promise.all([
-        rpc<NzbgetServerVolume[]>('servervolumes', [], signal),
-        rpc<{ NewsServers?: { ID: number; Active: boolean }[] }>('status', [], signal),
-      ]);
-      const usage: UsenetServerUsage[] = [];
-      for (const { entry, id } of limited) {
-        const { monthlyLimitGb, resetDay } = entry.limit!;
-        const usedBytes = periodBytes(
-          volumes.find((volume) => volume.ServerID === id),
-          usagePeriod(resetDay, now).start,
-        );
-        const reached = limitReached(usedBytes, monthlyLimitGb);
-        const active = status.NewsServers?.find((news) => news.ID === id)?.Active;
-        // Run time only: a later `reload` restores the config's Active=yes, and the next pass pauses it again.
-        if (active !== undefined && active === reached) await rpc<boolean>('editserver', [id, !reached], signal);
-        usage.push({ ...(entry.id ? { backupId: entry.id } : {}), usedBytes, limitReached: reached });
-      }
-      return usage;
-    },
     async testServer(login, signal) {
       const result = await rpc<unknown>('testserver', [login.host, login.port, login.username, login.password, login.ssl, '', 15, 2], signal);
       if (result === '') return 'ok';

@@ -239,38 +239,135 @@ describe("enforceLimits: a server's monthly limit", () => {
   const backup: UsenetServer = { ...main, host: 'bonus.example', level: 1, id: 'b1' };
   const day = (iso: string) => Math.floor(Date.parse(iso) / 86_400_000);
   const GB = 1e9;
-  const now = Date.parse('2026-11-19T12:00:00Z');
-  const active = () => fake.calls.filter((call) => call.method === 'editserver').map((call) => call.params);
+  const limit = { monthlyLimitGb: 10, resetDay: 1 };
+  const usedUp = { firstDay: day('2026-11-19T00:00:00Z'), days: [10 * GB] };
   const configure = async (server: UsenetServer, backupServers: UsenetServer[] = []) =>
     client.applyConfig({ kind: 'nzbget', clientId: 'c1' as never, enabled: true, configVersion: 1, nzbget: { server, backupServers } }, signal);
+  const configured = (option: string) => [1, 2, 3].flatMap((id) => fake.config.find(({ Name }) => Name === `Server${id}.${option}`)?.Value ?? []);
+  const saves = () => fake.calls.filter(({ method }) => method === 'saveconfig').length;
 
-  test('a server whose period reached its limit is paused at run time; its usage is reported', async () => {
-    const limited = { ...backup, limit: { monthlyLimitGb: 10, resetDay: 15 } };
-    await configure(main, [limited]);
-    // Nov 10 is before the period (from Nov 15); Nov 15 and Nov 19 count: 4 + 6 = 10 GB.
-    fake.volumes[2] = { firstDay: day('2026-11-10T00:00:00Z'), days: [50 * GB, 0, 0, 0, 0, 4 * GB, 0, 0, 0, 6 * GB] };
-    const usage = await client.enforceLimits({ server: main, backupServers: [limited] }, now, signal);
-    expect(usage).toEqual([{ backupId: 'b1', usedBytes: 10 * GB, limitReached: true }]);
-    expect(active()).toEqual([[2, false]]);
-    expect(fake.serverActive.get(2)).toBe(false);
-    // Already paused: nothing more to do.
-    await client.enforceLimits({ server: main, backupServers: [limited] }, now, signal);
-    expect(active()).toEqual([[2, false]]);
+  beforeEach(() => {
+    clock = Date.parse('2026-11-19T12:00:00Z');
   });
 
-  test('a paused server is resumed when the next period starts', async () => {
-    const limited = { ...backup, limit: { monthlyLimitGb: 10, resetDay: 19 } };
+  test('a main server at its limit is taken out of the config, and its backup runs at level 0; a second check changes nothing', async () => {
+    const limited = { ...main, limit: { monthlyLimitGb: 10, resetDay: 15 } };
+    await configure(limited, [backup]);
+    const beforeThePeriod = 50 * GB;
+    fake.volumes[1] = { firstDay: day('2026-11-10T00:00:00Z'), days: [beforeThePeriod, 0, 0, 0, 0, 4 * GB, 0, 0, 0, 6 * GB] };
+    const usage = [{ usedBytes: 10 * GB, limitReached: true }];
+    expect(await client.enforceLimits({ server: limited, backupServers: [backup] }, signal)).toEqual(usage);
+    expect([configured('Active'), configured('Level')]).toEqual([
+      ['no', 'yes'],
+      ['0', '0'],
+    ]);
+    expect([saves(), fake.reloads]).toEqual([2, 2]);
+    expect(await client.enforceLimits({ server: limited, backupServers: [backup] }, signal)).toEqual(usage);
+    expect([saves(), fake.reloads]).toEqual([2, 2]);
+  });
+
+  test('a server is back at its saved level when the next period starts', async () => {
+    const servers = { server: { ...main, limit }, backupServers: [backup] };
+    await configure(servers.server, servers.backupServers);
+    fake.volumes[1] = usedUp;
+    await client.enforceLimits(servers, signal);
+    expect(configured('Active')).toEqual(['no', 'yes']);
+    clock = Date.parse('2026-12-01T00:05:00Z');
+    expect(await client.enforceLimits(servers, signal)).toEqual([{ usedBytes: 0, limitReached: false }]);
+    expect([configured('Active'), configured('Level')]).toEqual([
+      ['yes', 'yes'],
+      ['0', '1'],
+    ]);
+  });
+
+  test('saving another setting keeps a server over its limit paused, also when a removed backup moves it to another ID', async () => {
+    const limited = { ...backup, host: 'block.example', id: 'b2', limit };
+    await configure(main, [backup, limited]);
+    fake.volumes[3] = usedUp;
+    await client.enforceLimits({ server: main, backupServers: [backup, limited] }, signal);
+    await configure({ ...main, connections: 20 }, [backup, limited]);
+    expect([configured('Connections')[0], configured('Active')]).toEqual(['20', ['yes', 'yes', 'no']]);
     await configure(main, [limited]);
-    expect(await client.enforceLimits({ server: main, backupServers: [limited] }, now, signal)).toEqual([
-      { backupId: 'b1', usedBytes: 0, limitReached: false },
+    expect([configured('Host'), configured('Active')]).toEqual([
+      ['nntp', 'block.example'],
+      ['yes', 'no'],
     ]);
-    fake.serverActive.set(2, false);
-    // 12 GB on Nov 18, the last day of the previous period; nothing yet on Nov 19.
-    fake.volumes[2] = { firstDay: day('2026-11-18T00:00:00Z'), days: [12 * GB, 0] };
-    expect(await client.enforceLimits({ server: main, backupServers: [limited] }, now, signal)).toEqual([
-      { backupId: 'b1', usedBytes: 0, limitReached: false },
-    ]);
-    expect(active()).toEqual([[2, true]]);
+    await client.enforceLimits({ server: main, backupServers: [limited] }, signal);
+    expect(configured('Active')).toEqual(['yes', 'no']);
+  });
+
+  describe.each([
+    { pair: 'accounts', removed: { username: 'a' }, remaining: { username: 'b' } },
+    { pair: 'ports', removed: { port: 119 }, remaining: { port: 443 } },
+  ])('of two $pair on one host', ({ removed, remaining }) => {
+    test.each([
+      { kept: 'over its limit', removedTraffic: 0, keptTraffic: 10 * GB, active: 'no' },
+      { kept: 'under its limit', removedTraffic: 10 * GB, keptTraffic: 1 * GB, active: 'yes' },
+    ])('the one $kept keeps its own traffic once the first is removed', async ({ removedTraffic, keptTraffic, active }) => {
+      const first = { ...backup, id: 'first', limit, ...removed };
+      const second = { ...backup, id: 'second', limit, ...remaining };
+      await configure(main, [first, second]);
+      fake.volumes[2] = { ...usedUp, days: [removedTraffic] };
+      fake.volumes[3] = { ...usedUp, days: [keptTraffic] };
+      await client.enforceLimits({ server: main, backupServers: [first, second] }, signal);
+      await configure(main, [second]);
+      expect(configured('Active')).toEqual(['yes', active]);
+      const { reloads } = fake;
+      expect(await client.enforceLimits({ server: main, backupServers: [second] }, signal)).toEqual([
+        { backupId: 'second', usedBytes: keptTraffic, limitReached: active === 'no' },
+      ]);
+      expect(fake.reloads).toBe(reloads);
+    });
+  });
+
+  test.each([
+    { edit: 'a new username', change: { username: 'renamed' } },
+    { edit: 'a new port', change: { port: 563, ssl: true } },
+    { edit: 'its host in capitals', change: { host: 'BONUS.example' } },
+  ])('a server over its limit stays paused with $edit', async ({ change }) => {
+    const limited = { ...backup, limit };
+    await configure(main, [limited]);
+    fake.volumes[2] = usedUp;
+    await client.enforceLimits({ server: main, backupServers: [limited] }, signal);
+    const edited = { ...limited, ...change };
+    await configure(main, [edited]);
+    expect(configured('Active')).toEqual(['yes', 'no']);
+    await client.enforceLimits({ server: main, backupServers: [edited] }, signal);
+    expect(configured('Active')).toEqual(['yes', 'no']);
+  });
+
+  test('a server on another host counts from zero with the save, and no later check changes it', async () => {
+    const limited = { ...backup, limit };
+    await configure(main, [limited]);
+    fake.volumes[2] = usedUp;
+    await client.enforceLimits({ server: main, backupServers: [limited] }, signal);
+    const moved = { ...limited, host: 'other.example' };
+    await configure(main, [moved]);
+    const { reloads } = fake;
+    expect(await client.enforceLimits({ server: main, backupServers: [moved] }, signal)).toEqual([{ backupId: 'b1', usedBytes: 0, limitReached: false }]);
+    expect([configured('Active'), fake.reloads]).toEqual([['yes', 'yes'], reloads]);
+  });
+
+  test('raising the limit turns the server on with the save', async () => {
+    await configure({ ...main, limit });
+    fake.volumes[1] = usedUp;
+    await client.enforceLimits({ server: { ...main, limit } }, signal);
+    expect(configured('Active')).toEqual(['no']);
+    await configure({ ...main, limit: { ...limit, monthlyLimitGb: 11 } });
+    expect(configured('Active')).toEqual(['yes']);
+  });
+
+  test.each(['saveconfig', 'reload'])('a pause whose %s fails is done by the next check', async (method) => {
+    const servers = { server: { ...main, limit }, backupServers: [backup] };
+    await configure(servers.server, servers.backupServers);
+    fake.volumes[1] = usedUp;
+    fake.rpcErrors = { [method]: { code: 2, message: 'disk' } };
+    await expect(client.enforceLimits(servers, signal)).rejects.toMatchObject({ code: 'pipelineError' });
+    expect(fake.reloads).toBe(1);
+    fake.rpcErrors = undefined;
+    await client.enforceLimits(servers, signal);
+    expect(fake.reloads).toBe(2);
+    expect(configured('Active')).toEqual(['no', 'yes']);
   });
 
   test("the author's setup: only the limited Bonus server (Server3) pauses; the main server and the other region keep running", async () => {
@@ -284,8 +381,7 @@ describe("enforceLimits: a server's monthly limit", () => {
     fake.volumes[1] = { firstDay: today, days: [400 * GB] };
     fake.volumes[2] = { firstDay: today, days: [120 * GB] };
     fake.volumes[3] = { firstDay: today, days: [51 * GB] };
-    expect(await client.enforceLimits(servers, now, signal)).toEqual([{ backupId: 'bonus', usedBytes: 51 * GB, limitReached: true }]);
-    expect(active()).toEqual([[3, false]]);
+    expect(await client.enforceLimits(servers, signal)).toEqual([{ backupId: 'bonus', usedBytes: 51 * GB, limitReached: true }]);
     const running = (await fetch(`${fake.url}/jsonrpc`, {
       method: 'POST',
       headers: { authorization: `Basic ${Buffer.from(`${CREDENTIALS.username}:${CREDENTIALS.password}`).toString('base64')}` },
@@ -296,22 +392,11 @@ describe("enforceLimits: a server's monthly limit", () => {
       { ID: 2, Active: true },
       { ID: 3, Active: false },
     ]);
-    // Dec 1 starts the Bonus server's next period: it runs again.
-    expect(await client.enforceLimits(servers, Date.parse('2026-12-01T00:05:00Z'), signal)).toEqual([{ backupId: 'bonus', usedBytes: 0, limitReached: false }]);
-    expect(active()).toEqual([
-      [3, false],
-      [3, true],
-    ]);
   });
 
-  test('a server without a limit is left alone, even when NZBGet has it paused, and reports nothing', async () => {
-    await configure(main, [backup]);
-    fake.serverActive.set(2, false);
-    fake.volumes[1] = { firstDay: day('2026-11-19T00:00:00Z'), days: [900 * GB] };
-    expect(await client.enforceLimits({ server: main, backupServers: [backup] }, now, signal)).toEqual([]);
-    expect(active()).toEqual([]);
-    // No limit anywhere: not even the stats are read.
-    expect(fake.calls.map((call) => call.method)).not.toContain('servervolumes');
+  test('without any limit, a check asks NZBGet nothing', async () => {
+    expect(await client.enforceLimits({ server: main, backupServers: [backup] }, signal)).toEqual([]);
+    expect(fake.calls).toEqual([]);
   });
 });
 
@@ -344,19 +429,16 @@ describe('applyConfig', () => {
     await client.applyConfig(desired(), signal);
     fake.calls = [];
     expect(await client.applyConfig(desired(), signal)).toEqual({ applied: true, changed: false, clientVersion: '26.3' });
-    // `status` finds no server paused at run time, so nothing is resumed.
     expect(fake.calls.map((call) => call.method)).toEqual(['loadconfig', 'status', 'version']);
     expect(fake.reloads).toBe(1);
   });
 
-  test('an apply resumes a server paused at run time, though the file is unchanged: a removed limit leaves nothing paused', async () => {
+  test('an apply reloads NZBGet when it runs a server paused that the unchanged file has on, as an earlier version left it', async () => {
     await client.applyConfig(desired(), signal);
     fake.serverActive.set(1, false);
-    fake.calls = [];
-    expect(await client.applyConfig(desired(), signal)).toEqual({ applied: true, changed: false, clientVersion: '26.3' });
-    expect(fake.calls.filter((call) => call.method === 'editserver').map((call) => call.params)).toEqual([[1, true]]);
-    expect(fake.serverActive.get(1)).toBe(true);
-    expect(fake.reloads).toBe(1);
+    expect(await client.applyConfig(desired(), signal)).toEqual({ applied: true, changed: true, clientVersion: '26.3' });
+    expect(fake.serverActive.size).toBe(0);
+    expect(fake.reloads).toBe(2);
   });
 
   test('a changed provider is saved again', async () => {

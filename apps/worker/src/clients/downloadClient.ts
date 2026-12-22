@@ -92,5 +92,5 @@ export interface DownloadClient {
    * NZBGet only: pauses each server whose monthly limit is used up and resumes it in the next
    * period, answering each limited server's usage.
    */
-  enforceLimits?(desired: NonNullable<DesiredClientConfig['nzbget']>, now: number, signal: AbortSignal): Promise<UsenetServerUsage[]>;
+  enforceLimits?(desired: NonNullable<DesiredClientConfig['nzbget']>, signal: AbortSignal): Promise<UsenetServerUsage[]>;
 }

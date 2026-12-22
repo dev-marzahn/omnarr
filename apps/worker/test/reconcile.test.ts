@@ -80,6 +80,19 @@ describe('monthly limits on the client poll', () => {
     expect(backend.clientReports).toHaveLength(1);
   });
 
+  test('a check that fails is made again on the next pass, without a failed apply', async () => {
+    backend.desired = [nzbgetRow({ nzbget: { server, backupServers: [limited] } })];
+    client.usage = [{ backupId: 'bonus', usedBytes: 2e9, limitReached: true }];
+    client.limitCheckFails = true;
+    const r = reconciler();
+    await r.pass();
+    client.limitCheckFails = false;
+    await r.pass();
+    expect(client.limitChecks).toHaveLength(2);
+    expect(client.applied).toHaveLength(1);
+    expect(backend.clientReports.at(-1)).toEqual([{ kind: 'nzbget', reachable: true, clientVersion: '26.3', usenetUsage: client.usage }]);
+  });
+
   test("a failed apply skips the check: NZBGet's ServerIDs may not match the saved servers yet", async () => {
     backend.desired = [nzbgetRow({ nzbget: { server, backupServers: [limited] } })];
     client.applyConfig = async () => {

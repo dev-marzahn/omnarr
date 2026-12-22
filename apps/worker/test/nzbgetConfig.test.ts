@@ -15,7 +15,7 @@ const minimal = () => nzbgetFixture<NzbgetOption>('loadconfig');
 
 describe('mergeOwnedOptions', () => {
   test("from the setup container's minimal file: every owned option is set, and the control login is kept", () => {
-    const { options, changed } = mergeOwnedOptions(minimal(), { server });
+    const { options, changed } = mergeOwnedOptions(minimal(), { server }, new Set());
     expect(changed).toBe(true);
     expect(Object.fromEntries(options.map((option) => [option.Name, option.Value]))).toEqual({
       ControlUsername: 'omnarr',
@@ -76,14 +76,14 @@ describe('mergeOwnedOptions', () => {
 
   test('options the platform does not own stay as NZBGet has them, in their place', () => {
     const current: NzbgetOption[] = [{ Name: 'ArticleCache', Value: '500' }, ...minimal(), { Name: 'WriteBuffer', Value: '1024' }];
-    const { options } = mergeOwnedOptions(current, { server });
+    const { options } = mergeOwnedOptions(current, { server }, new Set());
     expect(options[0]).toEqual({ Name: 'ArticleCache', Value: '500' });
     expect(valueOf(options, 'WriteBuffer')).toBe('1024');
   });
 
   test('owned options a user changed inside NZBGet are overwritten', () => {
     const current = [...minimal(), { Name: 'HealthCheck', Value: 'park' }, { Name: 'Server1.Host', Value: 'evil.example' }];
-    const { options, changed } = mergeOwnedOptions(current, { server });
+    const { options, changed } = mergeOwnedOptions(current, { server }, new Set());
     expect(changed).toBe(true);
     expect(valueOf(options, 'HealthCheck')).toBe('delete');
     expect(valueOf(options, 'Server1.Host')).toBe('news.example');
@@ -98,7 +98,7 @@ describe('mergeOwnedOptions', () => {
       { Name: 'Category4.DestDir', Value: '/x' },
       { Name: 'Server1.Optional', Value: 'no' },
     ];
-    const { options } = mergeOwnedOptions(current, { server });
+    const { options } = mergeOwnedOptions(current, { server }, new Set());
     expect(options.map((option) => option.Name)).not.toEqual(expect.arrayContaining(['Server2.Host']));
     expect(options.filter((option) => /^(Server([2-9]|\d{2,})|Category([3-9]|\d{2,}))\./.test(option.Name))).toEqual([]);
     expect(valueOf(options, 'Server1.Optional')).toBe('no');
@@ -109,7 +109,7 @@ describe('mergeOwnedOptions', () => {
       { host: 'bonus.example', port: 443, ssl: true, username: 'reader2', password: 'secret2', connections: 4, level: 1 },
       { host: 'block.example', port: 119, ssl: false, username: '', password: '', connections: 2, level: 1 },
     ];
-    const { options } = mergeOwnedOptions(minimal(), { server, backupServers });
+    const { options } = mergeOwnedOptions(minimal(), { server, backupServers }, new Set());
     const servers = Object.fromEntries(options.filter((option) => /^Server\d+\./.test(option.Name)).map((option) => [option.Name, option.Value]));
     expect(servers).toEqual({
       'Server1.Active': 'yes',
@@ -156,7 +156,7 @@ describe('mergeOwnedOptions', () => {
 
   test("each backup server's priority is its Level: 0 for the main server, then 1, 2 … as saved; equal levels share the work", () => {
     const at = (level: number, host: string): UsenetServer => ({ ...server, host, level, id: host });
-    const { options } = mergeOwnedOptions(minimal(), { server, backupServers: [at(2, 'c.example'), at(1, 'a.example'), at(1, 'b.example')] });
+    const { options } = mergeOwnedOptions(minimal(), { server, backupServers: [at(2, 'c.example'), at(1, 'a.example'), at(1, 'b.example')] }, new Set());
     const levels = ['Server1', 'Server2', 'Server3', 'Server4'].map((n) => [valueOf(options, `${n}.Host`), valueOf(options, `${n}.Level`)]);
     expect(levels).toEqual([
       ['news.example', '0'],
@@ -166,9 +166,30 @@ describe('mergeOwnedOptions', () => {
     ]);
   });
 
-  test("a server's monthly limit writes nothing: the worker enforces it at run time", () => {
-    const limited = { ...server, limit: { monthlyLimitGb: 50, resetDay: 1 } };
-    expect(mergeOwnedOptions(minimal(), { server: limited })).toEqual(mergeOwnedOptions(minimal(), { server }));
+  test('a limit no server has reached writes nothing, and saved priorities with a gap stay as saved', () => {
+    const backup = { ...server, host: 'bonus.example', level: 3 };
+    const limit = { monthlyLimitGb: 50, resetDay: 1 };
+    const { options } = mergeOwnedOptions(minimal(), { server: { ...server, limit }, backupServers: [{ ...backup, limit }] }, new Set());
+    expect(options).toEqual(mergeOwnedOptions(minimal(), { server, backupServers: [backup] }, new Set()).options);
+    expect(valueOf(options, 'Server2.Level')).toBe('3');
+  });
+
+  test.each([
+    { out: 'the main server', paused: [1], running: ['no', 'yes 0 no', 'yes 0 no', 'yes 1 yes'] },
+    { out: 'one of two servers sharing a level', paused: [2], running: ['yes 0', 'no', 'yes 1 yes', 'yes 2 yes'] },
+    { out: 'a whole level between two others', paused: [2, 3], running: ['yes 0', 'no', 'no', 'yes 1 yes'] },
+    { out: 'the main server and the first level', paused: [1, 2, 3], running: ['no', 'no', 'no', 'yes 0 no'] },
+    { out: 'every server', paused: [1, 2, 3, 4], running: ['no', 'no', 'no', 'no'] },
+  ])('with $out paused, the others run from level 0 up without a gap, and level 0 is not optional', ({ paused, running }) => {
+    const at = (level: number, host: string): UsenetServer => ({ ...server, host, level, id: host });
+    const desired = { server, backupServers: [at(1, 'a.example'), at(1, 'b.example'), at(2, 'c.example')] };
+    const { options } = mergeOwnedOptions(minimal(), desired, new Set(paused));
+    const shown = [1, 2, 3, 4].map((id) => {
+      const [active, level, optional] = ['Active', 'Level', 'Optional'].map((option) => valueOf(options, `Server${id}.${option}`));
+      return active === 'no' ? 'no' : [active, level, optional].filter(Boolean).join(' ');
+    });
+    expect(shown).toEqual(running);
+    expect(mergeOwnedOptions(options, desired, new Set()).options).toEqual(mergeOwnedOptions(minimal(), desired, new Set()).options);
   });
 
   test("a backup server's options NZBGet added are kept; servers past the last backup are removed", () => {
@@ -179,7 +200,7 @@ describe('mergeOwnedOptions', () => {
       { Name: 'Server2.Host', Value: 'old.example' },
       { Name: 'Server3.Host', Value: 'removed.example' },
     ];
-    const { options } = mergeOwnedOptions(current, { server, backupServers: [backup] });
+    const { options } = mergeOwnedOptions(current, { server, backupServers: [backup] }, new Set());
     expect(valueOf(options, 'Server2.Cipher')).toBe('AES');
     expect(valueOf(options, 'Server2.Host')).toBe('bonus.example');
     expect(valueOf(options, 'Server3.Host')).toBeUndefined();
@@ -187,14 +208,14 @@ describe('mergeOwnedOptions', () => {
 
   test('a config that already holds every backup server is unchanged; a removed backup is a change', () => {
     const backup: UsenetServer = { host: 'bonus.example', port: 563, ssl: true, username: 'r', password: 'p', connections: 4, level: 1 };
-    const once = mergeOwnedOptions(minimal(), { server, backupServers: [backup] }).options;
-    expect(mergeOwnedOptions(once, { server, backupServers: [backup] }).changed).toBe(false);
-    const removed = mergeOwnedOptions(once, { server });
+    const once = mergeOwnedOptions(minimal(), { server, backupServers: [backup] }, new Set()).options;
+    expect(mergeOwnedOptions(once, { server, backupServers: [backup] }, new Set()).changed).toBe(false);
+    const removed = mergeOwnedOptions(once, { server }, new Set());
     expect(removed.changed).toBe(true);
     expect(removed.options.filter((option) => option.Name.startsWith('Server2.'))).toEqual([]);
   });
 
   test('the SSL setting maps onto Server1.Encryption', () => {
-    expect(valueOf(mergeOwnedOptions(minimal(), { server: { ...server, ssl: false, port: 119 } }).options, 'Server1.Encryption')).toBe('no');
+    expect(valueOf(mergeOwnedOptions(minimal(), { server: { ...server, ssl: false, port: 119 } }, new Set()).options, 'Server1.Encryption')).toBe('no');
   });
 });
