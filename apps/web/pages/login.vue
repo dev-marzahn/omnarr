@@ -14,9 +14,6 @@ const route = useRoute();
 const next = computed(() =>
   typeof route.query.next === 'string' && route.query.next.startsWith('/') && !route.query.next.startsWith('//') ? route.query.next : '/library',
 );
-// A signed-in visit goes on. An unreachable backend still shows the form; signing in then says it failed.
-const current = await $auth.getSession().catch(() => undefined);
-if (current?.data?.user) await navigateTo(next.value, { replace: true });
 
 const state = reactive({ username: '', password: '' });
 const error = ref<string>();

@@ -7,6 +7,7 @@ import type {
   SetPinResult,
   SwitchDeviceViewerResult,
 } from '@omnarr/contracts';
+import { ConvexError } from 'convex/values';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vite-plus/test';
 
 import { moveWithinZone } from '../lib/focus';
@@ -410,6 +411,36 @@ describe('resolveTvLaunch and session-ended recheck', () => {
     expect(tvSessionEndedTarget(null, false, '/watch')).toBe(TV_CODE_PATH);
     expect(tvSessionEndedTarget(null, true, TV_WHO_PATH)).toBeUndefined();
     expect(tvSessionEndedTarget('viewer', true, '/watch')).toBeUndefined();
+  });
+
+  test.each([
+    { check: 'the active Viewer', unanswered: { getActiveViewerId: () => Promise.reject(new Error('backend away')) } },
+    { check: "the TV's Viewers", unanswered: { listViewers: () => Promise.reject(new Error('backend away')) } },
+    { check: 'the switch to its only Viewer', unanswered: { listViewers: async () => [sam], switchViewer: () => Promise.reject(new Error('backend away')) } },
+  ])('no answer about $check decides nothing and keeps the device signed in', async ({ unanswered }) => {
+    const store = createDeviceStore(memoryStorage(), memoryStorage());
+    store.setToken('dev-tok');
+    await expect(resolveTvLaunch('/watch', 'viewer', launchDeps({ store, ...unanswered }))).rejects.toThrow('backend away');
+    expect(store.getToken()).toBe('dev-tok');
+  });
+
+  const refused = () => Promise.reject(new ConvexError({ code: 'unauthorized' }));
+
+  test.each([
+    { moment: 'while it was off', path: '/watch', role: 'viewer', launched: false, revoked: { listViewers: refused } },
+    { moment: 'while in use', path: TV_WHO_PATH, role: null, launched: true, revoked: { listViewers: refused } },
+    { moment: 'on the code screen', path: TV_CODE_PATH, role: null, launched: false, revoked: { listViewers: refused } },
+    { moment: 'during the switch', path: '/watch', role: null, launched: false, revoked: { listViewers: async () => [sam], switchViewer: refused } },
+  ] as const)('a TV signed out $moment forgets its device sign-in and ends on the code screen', async ({ path, role, launched, revoked }) => {
+    const store = createDeviceStore(memoryStorage(), memoryStorage());
+    store.setToken('dev-tok');
+    store.setLastViewerId('u1');
+    if (launched) store.markLaunched();
+    const target = await resolveTvLaunch(path, role, launchDeps({ store, ...revoked }));
+    expect(target ?? path).toBe(TV_CODE_PATH);
+    expect(store.getToken()).toBeNull();
+    expect(store.getLastViewerId()).toBeNull();
+    expect(store.isLaunched()).toBe(false);
   });
 
   test('resolveTvLaunch runs autoSwitch end-to-end and routes switch failures to /tv/pin or /tv/code', async () => {

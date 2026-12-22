@@ -46,9 +46,15 @@ export function syncTvMode(query: TvQueryInput, path: string): boolean {
   }
   const enabled = isTvMode(userAgent, query, readStoredTv());
   state.value = enabled;
-  applyTvDocumentAttributes(isTvDocumentActive(enabled, path));
+  const documentState = useTvDocumentState();
+  documentState.value = isTvDocumentActive(enabled, path);
+  applyTvDocumentAttributes(documentState.value);
   return enabled;
 }
+
+const useTvDocumentState = () => useState<boolean>('tv-document', () => false);
+
+export const useTvDocument = (): Readonly<Ref<boolean>> => readonly(useTvDocumentState());
 
 export function useTv(): Readonly<Ref<boolean>> {
   return readonly(useState<boolean>('tv-mode', () => false));
