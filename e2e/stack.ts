@@ -764,6 +764,9 @@ export async function connectWorker(d: Deployment): Promise<void> {
 
 export const startWorker = () => compose(['up', '-d', 'worker'], ['test', 'worker']);
 
+export const startStreamService = () => compose(['start', 'stream']);
+export const stopStreamService = () => compose(['stop', '--timeout', '0', 'stream']);
+
 /** The second indexer starts answering every request with its API limit (error 500). */
 export function limitSecondIndexer(): void {
   limitedFailure = 'limit500';

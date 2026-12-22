@@ -1,4 +1,4 @@
-import { noPreferences, type OfflineLinks, type OfflineLinksResult, type OfflineSource, type PlaySourceFormat } from '@omnarr/contracts';
+import { type Markers, noPreferences, type OfflineLinks, type OfflineLinksResult, type OfflineSource, type PlaySourceFormat } from '@omnarr/contracts';
 import { ref } from 'vue';
 
 import type { OfflineDevice, OfflineDownload, OfflineStatus } from '../lib/offline/downloads';
@@ -218,10 +218,11 @@ function untilAborted(signal: AbortSignal | null | undefined): Promise<never> {
   });
 }
 
-export type ServedVideo = { fileId: string; bytes: Uint8Array<ArrayBuffer>; heightClass?: number };
+export type ServedVideo = { fileId: string; bytes: Uint8Array<ArrayBuffer>; listedBytes?: number; heightClass?: number };
 
 export class Server {
   public videos: ServedVideo[] = [];
+  public markers: Markers = {};
   public subtitles: string[] = [];
   public readonly requests: { url: string; range: string | undefined }[] = [];
   public linksAsked = 0;
@@ -248,11 +249,11 @@ export class Server {
     this.linksAsked += 1;
     if (!this.reachable) await new Promise<void>((answer) => this.#unanswered.push(answer));
     if (this.linksRefused) return this.linksRefused;
-    const sources = this.videos.map(({ fileId, bytes, heightClass = 720 }): OfflineSource => ({
+    const sources = this.videos.map(({ fileId, bytes, listedBytes = bytes.length, heightClass = 720 }): OfflineSource => ({
       fileId,
       url: `http://stream/video/${fileId}/${this.#linkAge}`,
       format: h264(heightClass),
-      sizeBytes: bytes.length,
+      sizeBytes: listedBytes,
       audio: [],
     }));
     const links: OfflineLinks = {
@@ -266,6 +267,7 @@ export class Server {
       })),
       preferences: noPreferences(),
       durationSeconds: 2700,
+      markers: this.markers,
     };
     return { links };
   };

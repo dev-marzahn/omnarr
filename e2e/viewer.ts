@@ -158,12 +158,16 @@ export const pausedOnceItPlays = (page: Page) =>
     return true;
   });
 
+export async function expectVideoFromPhone(page: Page): Promise<void> {
+  expect(await page.locator('video').evaluate((video: HTMLVideoElement) => new URL(video.currentSrc).protocol)).toBe('blob:');
+}
+
 const ARTIFACTS_ROOT = join(dirname(fileURLToPath(import.meta.url)), 'artifacts');
 
 export async function saveShot(page: Page, scenario: string, name: string): Promise<void> {
   const dir = join(ARTIFACTS_ROOT, scenario);
   mkdirSync(dir, { recursive: true });
-  await page.screenshot({ path: join(dir, name) });
+  await page.screenshot({ path: join(dir, name), animations: 'disabled' });
 }
 
 export async function readDeviceCode(page: Page): Promise<string> {

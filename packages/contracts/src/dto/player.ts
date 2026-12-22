@@ -221,7 +221,7 @@ export type OfflineAudio = z.infer<typeof OfflineAudio>;
 export const OfflineSource = PlaySource.extend({ sizeBytes: z.number().int().nonnegative(), audio: z.array(OfflineAudio) }).strict();
 export type OfflineSource = z.infer<typeof OfflineSource>;
 
-export const OfflineLinks = PlayDto.pick({ subtitles: true, preferences: true, durationSeconds: true })
+export const OfflineLinks = PlayDto.pick({ subtitles: true, preferences: true, durationSeconds: true, markers: true })
   .extend({ sources: z.array(OfflineSource).min(1) })
   .strict();
 export type OfflineLinks = z.infer<typeof OfflineLinks>;

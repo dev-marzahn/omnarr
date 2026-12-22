@@ -419,7 +419,7 @@ describe('play', () => {
     ]);
   });
 
-  test('every episode a file holds gets its intro, and only the last one its credits', async () => {
+  test('every episode a file holds gets its intro, and only the last one its credits, streamed or downloaded', async () => {
     const intro = { startSeconds: 30, endSeconds: 90, source: 'fingerprint' as const };
     const credits = { startSeconds: 940, endSeconds: 990, source: 'chapters' as const };
     const second = await seedUnit(t, workId, 2);
@@ -428,11 +428,13 @@ describe('play', () => {
     await t.run((ctx) => ctx.db.patch(fileId, { markers: { intro, credits } }));
 
     const markersIn = async (unitId: Id<'units'>) => {
-      const result = await mara.as.mutation(api.api.player.play, { unitId });
-      return 'play' in result ? result.play.markers : result.error;
+      const played = await mara.as.mutation(api.api.player.play, { unitId });
+      const offline = await mara.as.mutation(api.api.player.offlineLinks, { unitId });
+      if (!('play' in played) || !('links' in offline)) throw new Error('refused');
+      return { streamed: played.play.markers, downloaded: offline.links.markers };
     };
-    expect(await markersIn(second)).toEqual({ intro });
-    expect(await markersIn(third)).toEqual({ intro, credits });
+    expect(await markersIn(second)).toEqual({ streamed: { intro }, downloaded: { intro } });
+    expect(await markersIn(third)).toEqual({ streamed: { intro, credits }, downloaded: { intro, credits } });
   });
 
   test('refuses a Unit without a Primary', async () => {

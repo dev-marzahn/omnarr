@@ -132,14 +132,17 @@ in `lib/offline/`.
 
 - **Storage.** The video is a file in the browser's origin private file
   system, in the directory `offline` (`files.ts`). The IndexedDB database
-  `omnarr-offline` (`records.ts`) holds a record per Viewer and Unit with
-  the number of bytes stored, and the title's subtitles and picture.
+  `omnarr-offline` (`records.ts`) holds a record per Viewer and Unit
+  (`record.ts`) with the number of bytes stored and where the file's intro
+  and credits are. The database also holds the title's subtitles and picture.
   Browsers allow the origin private file system only in a secure context, so
   downloads need omnarr's HTTPS address.
 - **Links.** The public mutation `api.player.offlineLinks` returns signed
-  stream-service URLs for the Unit's primary, its Rungs and its subtitles.
-  `pick.ts` chooses the video file. The links expire, so every attempt to
-  download or resume asks for fresh ones (`attempt.ts`).
+  stream-service URLs for the Unit's primary, its Rungs and its subtitles,
+  and the times of the intro and credits. `pick.ts` chooses the video file.
+  The links expire, so every attempt to download or resume asks for fresh
+  ones (`attempt.ts`). Each attempt also updates the times in the record, as
+  long as the server still has the same file at the same size.
 - **Download and resume.** `queue.ts` downloads one title at a time, in one
   tab, while omnarr is on screen. A web worker (`offline.worker.ts`,
   `transfer.ts`) fetches the video in byte ranges and records how much is
@@ -153,9 +156,12 @@ in `lib/offline/`.
   no longer has the title or stops answering while omnarr is open. Opening
   omnarr itself needs the server. Without a usable download the Player
   streams. It also streams if the download fails to play, or if the phone's
-  storage is slow to open the file and the server answers first. A download
-  doesn't store the file's intro and credits, so the Player offers no skip
-  until it streams.
+  storage is slow to open the file and the server answers first.
+- **Intro and credits.** The Player offers "Skip intro" and "Skip credits"
+  on a downloaded copy at the times in its record, even while the server
+  doesn't answer. A finished copy keeps the times of the file it stored when
+  the server's file is replaced. A copy that finished before downloads
+  stored these times plays without the skips.
 - **The list "On this phone".** The page `/watch/downloads`
   (`pages/watch/downloads.vue`, with its logic in `lib/offlineList.ts`) shows
   only the signed-in Viewer's downloads, whether under way, failed or

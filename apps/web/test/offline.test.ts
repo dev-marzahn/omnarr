@@ -1,4 +1,4 @@
-import { noPreferences, type OfflineLinks, type OfflineSource } from '@omnarr/contracts';
+import { type Markers, noPreferences, type OfflineLinks, type OfflineSource } from '@omnarr/contracts';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vite-plus/test';
 import { ref } from 'vue';
 
@@ -110,7 +110,13 @@ describe('which file is downloaded', () => {
   test('the offer names the audio only when the copy starts in another language than the Player would', () => {
     const track = (language: 'ja' | 'en', inPlainFile: boolean) => ({ language, channels: 2, default: inPlainFile, inPlainFile });
     const file = { ...source(1080), format: h264(1080), audio: [track('ja', true), track('en', false)] };
-    const links: OfflineLinks = { sources: [file], subtitles: [], durationSeconds: 1, preferences: { ...noPreferences(), audioLanguages: ['en'] } };
+    const links: OfflineLinks = {
+      sources: [file],
+      subtitles: [],
+      durationSeconds: 1,
+      markers: {},
+      preferences: { ...noPreferences(), audioLanguages: ['en'] },
+    };
     expect(offerOf(links, file, false)).toEqual({ heightClass: 1080, sizeBytes: 1080 * MIB, otherAudio: 'ja' });
     expect(offerOf(links, file, true)).not.toHaveProperty('otherAudio');
     expect(offerOf({ ...links, preferences: noPreferences() }, file, false)).not.toHaveProperty('otherAudio');
@@ -469,6 +475,69 @@ describe('a finished download', () => {
     const { offline: ana } = openOmnarr(ANA);
     await reaches(ana, { name: 'finished' });
     expect(await ana.open(PILOT)).toBeDefined();
+  });
+});
+
+describe('the intro and credits of a download', () => {
+  const FOUND = {
+    intro: { startSeconds: 60, endSeconds: 150, source: 'fingerprint' },
+    credits: { startSeconds: 2500, endSeconds: 2600, source: 'chapters' },
+  } satisfies Markers;
+  const OF_NEWER_FILE = { intro: { startSeconds: 5, endSeconds: 95, source: 'fingerprint' } } satisfies Markers;
+
+  const markersOf = async (offline: OfflineDownloads) => (await offline.open(PILOT))?.markers;
+
+  async function finished() {
+    const { offline } = openOmnarr();
+    await offline.start(title('pilot'));
+    await reaches(offline, { name: 'finished' });
+    return offline;
+  }
+
+  test('are those found while it was waiting, though its subtitles were stored before that', async () => {
+    const { offline, comesOnline } = await cutOffAt(10 * MIB);
+    expect(phone.extras.size).toBe(1);
+    server.markers = FOUND;
+    server.cutsAfterBytes = Infinity;
+    comesOnline();
+    await reaches(offline, { name: 'finished' });
+    expect(await markersOf(offline)).toEqual(FOUND);
+  });
+
+  test('stay those of the stored file when the server replaces it afterwards', async () => {
+    server.markers = FOUND;
+    await finished();
+    closeOmnarr();
+    server.videos = [{ fileId: 'second', bytes: NEWER }];
+    server.markers = OF_NEWER_FILE;
+    const { offline } = openOmnarr();
+    await reaches(offline, { name: 'finished' });
+    await vi.advanceTimersByTimeAsync(600_000);
+    expect(await markersOf(offline)).toEqual(FOUND);
+  });
+
+  test.each([
+    ['as a new file', { fileId: 'second', bytes: NEWER }, OF_NEWER_FILE, OF_NEWER_FILE],
+    ['on disk, and lists the new size', { fileId: 'first', bytes: NEWER }, OF_NEWER_FILE, OF_NEWER_FILE],
+    ['on disk, and still lists the old size and times', { fileId: 'first', bytes: NEWER, listedBytes: VIDEO.length }, FOUND, {}],
+  ])('are never the old ones when the server replaces the file %s before it is stored', async (_case, replacement, listed, kept) => {
+    server.markers = FOUND;
+    const { offline, comesOnline } = await cutOffAt(10 * MIB);
+    server.videos = [replacement];
+    server.markers = listed;
+    server.cutsAfterBytes = Infinity;
+    comesOnline();
+    await reaches(offline, { name: 'finished' });
+    expect(sameBytes(storedVideo(), NEWER)).toBe(true);
+    expect(await markersOf(offline)).toEqual(kept);
+  });
+
+  test('are none for a copy that finished before downloads kept them, which still opens', async () => {
+    await finished();
+    closeOmnarr();
+    for (const [key, { markers: _markers, ...stored }] of phone.records) phone.records.set(key, stored);
+    const { offline } = openOmnarr();
+    expect(await markersOf(offline)).toEqual({});
   });
 });
 
