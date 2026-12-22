@@ -1,1 +1,4 @@
-export const progressName = (stage: string, line: string): string => [stage, line].filter(Boolean).join(' · ');
+export function progressName(stage: string, line: string): string {
+  const lineSaysStage = line.startsWith(stage);
+  return lineSaysStage ? line : [stage, line].filter(Boolean).join(' · ');
+}

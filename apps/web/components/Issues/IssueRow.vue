@@ -50,7 +50,7 @@ const progress = computed(() => (props.issue.inProgress?.download ? downloadLine
           <DownloadProgress
             v-if="progress"
             variant="inline"
-            :name="progressName(STAGES[issue.inProgress.stage], progress.line)"
+            :name="progressName(progress.stage, progress.line)"
             :percent="progress.percent"
             :line="`${STAGES[issue.inProgress.stage]} · ${progress.line}`"
           />
