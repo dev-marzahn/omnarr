@@ -63,16 +63,18 @@ Convex actions make only these outside calls: indexer searches, RSS and
 connection tests (`indexers/`), [TMDB requests and images](#existing-media-and-metadata) (`metadata/`),
 numbering data from TheXEM, Anime-Lists and Sonarr's scene mappings
 (`mapping/`), and the update check against
-GitHub releases (`updates.ts`). They never reach the worker, a download
-client or `/data`.
+GitHub releases (`updates.ts`). They never call a download client or read
+`/data`, and reach the worker only through the job queue.
 
 Scheduled work is in `crons.ts`: RSS every 5 minutes, job supervision
 every 30 seconds, a sweep every 5 minutes that ends searches whose action
 stopped, a daily backfill search, a weekly upgrade search, the
 hourly metadata tick, the daily site-definition sync, the daily update
 check, the daily check for a scheduled scan, a check every 6 hours for
-library files missing from disk, a purge of expired TV sign-in codes, and
-retention for candidates, artifacts and finished runs.
+library files missing from disk, a pass every 5 minutes over the seasons and
+films due their [one check for intros and credits](#the-run), a purge of
+expired TV sign-in codes, and retention for candidates, artifacts and
+finished runs.
 
 Schema changes ship with migrations in `migrations/`; default data such as
 the shipped release profiles ships as reference seeds in `referenceSeeds/`.
@@ -105,16 +107,18 @@ but don't take part in the device comparison. See the
 [filesystem requirements](docs/install.md#requirements).
 
 Client adapters are in `clients/`, media tools in `media/`, the `/data`
-layout and placement in `fs/`, the site-definition engine in `sites/`, the
-existing-media walk in `scan/`, and the stream server in `stream/`. The
+layout and placement in `fs/`, NZB and torrent fetching in `release/`,
+gluetun's settings files in `vpn/`, the site-definition engine in `sites/`,
+the existing-media walk in `scan/`, and the stream server in `stream/`. The
 worker image also carries the setup container's code (`setup/`).
 
 ### Web app (`apps/web`)
 
 Nuxt with Nuxt UI, talking to Convex over a WebSocket with a Better Auth
 session. Pages are in `pages/` (library, items, scan, issues, settings,
-system, the first-run setup, sign-in, the account, the Player in `watch/`
-and the TV screens in `tv/`); the formatting and state logic the pages
+system, about, the first-run setup, sign-in, the account, approving a TV's
+sign-in code in `link.vue`, the Player in `watch/` and the TV screens in
+`tv/`); the formatting and state logic the pages
 share lives in `lib/`, with its unit tests in `test/`. The web app reads
 only DTOs and calls only public functions.
 
@@ -132,7 +136,8 @@ keys passed to the page as key events. It holds no library state of its own.
   protocol version. Convex validators are derived from these schemas, so
   the backend, worker and web app can't drift apart.
 - `packages/parser`: the release-title parser. It turns a release name into
-  a `ParsedRelease` (title, episodes, quality, codecs, languages, group).
+  a `ParsedRelease` (title, episodes, resolution, source, codecs, languages,
+  group).
   Its golden corpus is in `test/golden/`.
 - `packages/scoring`: matching a parsed release to Units, evaluating it
   against a release profile, ranking candidates, upgrade decisions, and
@@ -179,13 +184,13 @@ the model:
   `alternate` (an earlier copy the library keeps on disk, including a
   missing file that came back beside the newer Primary that replaced it),
   or `rung` (a lower-resolution copy of a primary for the Player, under
-  `/data/ladder`, never linked through `fileUnits`). A file records
-  where it came from (`download`, `scan` or `prepared`), whether it fits
-  the library's playback profile, and its intro and credits (`markers`).
+  `/data/ladder`, never linked through `fileUnits`), and whether the file
+  fits the library's playback profile. A file records where it came from
+  (`download`, `scan` or `prepared`) and its intro and credits (`markers`).
 
 Around the core: `jobs` (the worker's queue) with `jobProgress` and
-`workerSessions`; `events`, an append-only log that every state change
-writes to and the timelines read; `issues`, the failures raised to the
+`workerSessions`; `events`, a log that every state change appends to and
+the timelines read, deleted only with its Work; `issues`, the failures raised to the
 user with their fix actions; `blocklist`, per Work; `watchStates`, per
 Viewer and Unit; and the configuration tables for indexers, download
 clients, release and playback profiles, and metadata.
@@ -219,8 +224,9 @@ and pick", and the weekly upgrade search. The code is in
    "Search and pick" stops here and lets the user choose.
 3. **RSS** (`rss.ts`, `rssAction.ts`) reads each indexer's feed on its
    interval and matches new items against monitored Units, with no
-   per-Unit search. **Backfill** (`backfill.ts`) searches up to 200 wanted
-   Units a day, those searched longest ago first.
+   per-Unit search. **Backfill** (`backfill.ts`) takes the 200 Units searched
+   longest ago each day and searches the wanted ones among them, as far as
+   the indexers' background share of requests allows.
 
 Indexers are adapters in `indexers/`: Newznab, Torznab and Nyaa run as
 Convex actions. Indexers defined by Prowlarr-format site definitions run in
@@ -247,9 +253,10 @@ pipelineRun(grabId)
   reconciler then reports the download's progress until it completes,
   fails or stalls.
 - **import** (`jobs/import.ts`) extracts archives into `staging/<jobId>`,
-  asks the backend which Units each file holds, probes each file with
-  ffprobe, and stages selected videos by hard link or, across devices,
-  by copying. The download stays whole for seeding. The worker moves
+  picks the videos to import, stages each by hard link or, where linking
+  isn't possible, by copying, and probes it with ffprobe. For a series, the
+  backend says which Units each file holds; for a movie, the worker takes
+  the largest video. The download stays whole for seeding. The worker moves
   staged files into the library unless an upgrade needs preparation.
 
 `pipeline/steps.ts` holds the step mutations, and `jobs/results.ts`
@@ -267,8 +274,9 @@ fails, the original stays playable.
 
 **Rungs** (`pipeline/ladder.ts`). Once a file is a Unit's primary and no
 preparation of its Units is pending, `syncRungs` queues a `rung` job for
-each height the profile ticks below the primary's own; a preparation that
-finds nothing to change or fails syncs its Units' primaries once it ends.
+each height the profile ticks up to the primary's own, skipping the
+primary's own height when its video already plays as a Rung; a preparation
+that finds nothing to change or fails syncs its Units' primaries once it ends.
 A missing primary keeps its made Rungs but cancels its pending ones, and
 syncs them when it is found again. The worker writes each Rung under
 `/data/ladder`, outside `library/`, and the backend records it
@@ -279,7 +287,7 @@ deletes its files. An upgrade's primary releases the old primary's Rungs
 once it is in place and probed, and a Rung of a multi-episode file goes when its last
 Unit lets go. A Rung missing from disk is dropped and queued again, as is
 every Rung recorded before a file check that finds its ladder folder
-missing, empty or gone. None of that raises an Issue. A failed Rung raises
+missing, empty, gone or without most of its files. None of that raises an Issue. A failed Rung raises
 the preparation Issue while the primary keeps playing.
 
 **Intros and credits** (`pipeline/markers.ts`). A file that becomes a
@@ -296,7 +304,22 @@ The backend stores each file's result in `files.markers`, with
 `chapters` or `fingerprint` as the source. Finding nothing clears the
 file's markers, and the Player offers no skip. A file the worker can't read
 keeps the markers it had, as does every file when the job fails, which
-raises no Issue. The season's next new Primary queues a job again.
+raises no Issue. Unless its chapters already gave it both markers, such a
+file is flagged, and the next check for missing files that finds it on disk
+queues its season again, behind new files. The season's next new Primary
+queues a job too.
+
+The library already on disk at an upgrade is checked once. A data migration
+records every season and film with a Primary in `uncheckedSeasons`. The
+5-minute cron takes up to 50 of them at a time and queues a `markers` job for
+each that has none, behind the jobs of new files. `markers` jobs run one at a
+time in a class of their own, so they take no slot from downloads, imports or
+preparations. Cut off midway, the check carries on: the migration resumes at
+its last finished batch, and the seasons still to queue and the queued jobs
+are rows in the database. A job the worker was running when it stopped goes
+back to the queue and reuses the fingerprints already made. If it runs out of
+attempts, it fails, and the check for missing files queues its season again,
+as above.
 
 **[Quality upgrades](README.md#major-features)** (`pipeline/upgrades.ts`).
 A Grab counts as an upgrade if any Unit it covers already plays. For an
@@ -309,10 +332,12 @@ A held upgrade stays `staged` while the old Primary plays.
 preparation waits under `staging/held/<jobId>/`.
 On promotion, `retireOldVersions` marks retained versions as `alternate`.
 
-**Cancel and delete.** `cancelGrab` (`pipeline/grabs.ts`) is the one way to stop a run,
-whether the user cancelled, unmonitored the Units or deleted the Work
-(`library/deleteWork.ts`). It ends the run wherever it waits and cleans up
-the client item and staging.
+**Cancel and delete.** omnarr stops a run only through `cancelGrab`
+(`pipeline/grabs.ts`), whether the user cancelled, unmonitored the Units or
+deleted the Work (`library/deleteWork.ts`). It ends the run wherever it waits
+and cleans up the client item and staging. A completed private torrent stays
+in the client until it reaches its seed goal. Deleting an active download in
+its client also cancels the run.
 
 ### Jobs and failures
 
@@ -343,9 +368,11 @@ three times. A different release starts a new Grab and run. See
 
 **Metadata** (`packages/backend/convex/metadata/`). The hourly tick queues
 Works due for sync (`nextSyncAt`). A pool limits concurrent requests to
-TMDB as the backend refreshes each Work and reconciles its Units. Numbering data from TheXEM,
-Anime-Lists and Sonarr's scene mappings (`mapping/`) is projected into `unitMappings`, so a
-release numbered differently from TMDB still matches the right episode.
+TMDB as the backend refreshes each Work and reconciles its Units. Numbering
+data from TheXEM and Anime-Lists (`mapping/`) is projected into
+`unitMappings`. Sonarr's scene mappings become title aliases, with the
+seasons those titles stand for. A release numbered differently from TMDB
+still matches the right episode through them.
 
 **The scan** (`packages/backend/convex/scan/`, `apps/worker/src/scan/`)
 walks the library folders for files omnarr doesn't know, matches them to
