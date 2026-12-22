@@ -15,6 +15,8 @@ import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 
+import { SEASON, type SeasonEpisode, THEME_SECONDS } from '../apps/worker/test/fixtures/media/season.ts';
+
 const OUT = join(dirname(fileURLToPath(import.meta.url)), '..', 'apps', 'worker', 'test', 'fixtures', 'media');
 const PROBES = join(OUT, 'probe');
 
@@ -151,17 +153,11 @@ function tune(seed: number, seconds: number): Float32Array {
 }
 
 const EPISODE_SECONDS = 160;
-const THEME_SECONDS = 20;
 const OPENING_SEED = 1001;
 const ENDING_SEED = 1002;
-const SEASON = [
-  { openingAt: 3, endingAt: 132 },
-  { openingAt: 9, endingAt: 126 },
-  { openingAt: 17.5, endingAt: 137 },
-];
 
-function episodeSound(storySeed: number, { openingAt, endingAt }: (typeof SEASON)[number]): Uint8Array {
-  const sound = tune(storySeed, EPISODE_SECONDS);
+function episodeSound({ number, openingAt, endingAt }: SeasonEpisode): Uint8Array {
+  const sound = tune(number, EPISODE_SECONDS);
   sound.set(tune(OPENING_SEED, THEME_SECONDS), openingAt * SAMPLE_RATE);
   sound.set(tune(ENDING_SEED, THEME_SECONDS), endingAt * SAMPLE_RATE);
   return new Uint8Array(sound.buffer);
@@ -169,11 +165,11 @@ function episodeSound(storySeed: number, { openingAt, endingAt }: (typeof SEASON
 
 function makeSeason(work: string): void {
   mkdirSync(join(OUT, 'season'), { recursive: true });
-  for (const [index, places] of SEASON.entries()) {
-    const sound = join(work, `episode-${index + 1}.f32`);
-    writeFileSync(sound, episodeSound(index + 1, places));
+  for (const episode of SEASON) {
+    const sound = join(work, `episode-${episode.number}.f32`);
+    writeFileSync(sound, episodeSound(episode));
     ffmpeg(args`-f lavfi -i color=black:size=64x36:rate=1:duration=${EPISODE_SECONDS} -f f32le -ar ${SAMPLE_RATE} -ac 1 -i ${sound}
-      -c:v libx264 -preset veryfast -pix_fmt yuv420p -c:a libopus -b:a 16k -frame_duration 60 season/episode-${index + 1}.mkv`);
+      -c:v libx264 -preset veryfast -pix_fmt yuv420p -c:a libopus -b:a 16k -frame_duration 60 season/episode-${episode.number}.mkv`);
   }
 }
 

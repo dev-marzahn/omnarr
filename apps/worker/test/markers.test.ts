@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join, relative } from 'node:path';
 import { promisify } from 'node:util';
 
-import type { Marker, Markers, MarkersJobFile, WorkKind } from '@omnarr/contracts';
+import type { Markers, MarkersJobFile, WorkKind } from '@omnarr/contracts';
 import { afterEach, beforeEach, describe, expect, test } from 'vite-plus/test';
 
 import { dataLayout, type DataLayout } from '../src/fs/layout.ts';
@@ -15,7 +15,9 @@ import { type Fingerprint, fingerprint, POINT_SECONDS } from '../src/media/finge
 import { sharedStretches } from '../src/media/sharedStretches.ts';
 import { type Chapter, readTimeline } from '../src/media/timeline.ts';
 import { JobFailure } from '../src/runtime/lease.ts';
+import { expectMarker, expectThemeAt } from './expectMarker.ts';
 import { FakeBackend } from './fakeBackend.ts';
+import { SEASON } from './fixtures/media/season.ts';
 import { ffmpegMuxer, MEDIA, mediaTools } from './fixtures/media/tools.ts';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -55,16 +57,10 @@ async function libraryListing(): Promise<string[]> {
   return await Promise.all(names.sort().map(async (name) => `${name} ${(await stat(join(layout.library, name))).mtimeMs}`));
 }
 
-const TOLERANCE_SECONDS = 3;
-function expectMarker(marker: Marker | undefined, startSeconds: number, endSeconds: number) {
-  expect(marker?.source).toBe('fingerprint');
-  expect(Math.abs(marker!.startSeconds - startSeconds)).toBeLessThanOrEqual(TOLERANCE_SECONDS);
-  expect(Math.abs(marker!.endSeconds - endSeconds)).toBeLessThanOrEqual(TOLERANCE_SECONDS);
-}
-
 describe.runIf(mediaTools('ffmpeg', 'ffprobe') && ffmpegMuxer('chromaprint'))('the markers job, with real ffmpeg', () => {
   const real = { deps: { readTimeline, fingerprint } };
   const EPISODES = ['episode-1.mkv', 'episode-2.mkv', 'episode-3.mkv'];
+  const [FIRST, SECOND, THIRD] = SEASON;
   const placeEpisode = async (name: string) => {
     await copyFile(join(MEDIA, 'season', name), join(season(), name));
     return await libraryFile(name);
@@ -75,12 +71,11 @@ describe.runIf(mediaTools('ffmpeg', 'ffprobe') && ffmpegMuxer('chromaprint'))('t
     const files = await placeSeason();
     const before = await libraryListing();
     const markers = await markersByFile(files, real);
-    expectMarker(markers['episode-1.mkv']?.intro, 3, 23);
-    expectMarker(markers['episode-2.mkv']?.intro, 9, 29);
-    expectMarker(markers['episode-3.mkv']?.intro, 17.5, 37.5);
-    expectMarker(markers['episode-1.mkv']?.credits, 132, 152);
-    expectMarker(markers['episode-2.mkv']?.credits, 126, 146);
-    expectMarker(markers['episode-3.mkv']?.credits, 137, 157);
+    for (const { number, openingAt, endingAt } of SEASON) {
+      const found = markers[`episode-${number}.mkv`];
+      expectThemeAt(found?.intro, openingAt);
+      expectThemeAt(found?.credits, endingAt);
+    }
     expect(await libraryListing()).toEqual(before);
   });
 
@@ -95,7 +90,7 @@ describe.runIf(mediaTools('ffmpeg', 'ffprobe') && ffmpegMuxer('chromaprint'))('t
     await promisify(execFile)('ffmpeg', ['-v', 'error', '-i', plain, '-i', chapters, '-map', '0', '-map_chapters', '1', '-c', 'copy', titled]);
     const markers = await markersByFile([await libraryFile('titled.mkv'), ...files.slice(1)], real);
     expect(markers['titled.mkv']?.intro).toEqual({ startSeconds: 2, endSeconds: 22, source: 'chapters' });
-    expectMarker(markers['titled.mkv']?.credits, 132, 152);
+    expectThemeAt(markers['titled.mkv']?.credits, FIRST.endingAt);
   });
 
   test('an unreadable file and one without sound are skipped, and the others are still reported', async () => {
@@ -105,7 +100,7 @@ describe.runIf(mediaTools('ffmpeg', 'ffprobe') && ffmpegMuxer('chromaprint'))('t
     await promisify(execFile)('ffmpeg', ['-v', 'error', '-i', join(MEDIA, 'season', 'episode-1.mkv'), '-an', '-c', 'copy', silent]);
     const markers = await markersByFile([await libraryFile('broken.mkv'), await libraryFile('silent.mkv'), ...files], real);
     expect(Object.keys(markers)).toEqual(EPISODES);
-    expectMarker(markers['episode-1.mkv']?.intro, 3, 23);
+    expectThemeAt(markers['episode-1.mkv']?.intro, FIRST.openingAt);
   });
 
   test('episodes cut off part way are left out and nothing is kept of them, and the others are still marked', async () => {
@@ -118,8 +113,8 @@ describe.runIf(mediaTools('ffmpeg', 'ffprobe') && ffmpegMuxer('chromaprint'))('t
     };
     const markers = await markersByFile([await cutTo(0.6), await cutTo(0.9), ...whole], real);
     expect(Object.keys(markers)).toEqual(EPISODES.slice(1));
-    expectMarker(markers['episode-2.mkv']?.intro, 9, 29);
-    expectMarker(markers['episode-3.mkv']?.credits, 137, 157);
+    expectThemeAt(markers['episode-2.mkv']?.intro, SECOND.openingAt);
+    expectThemeAt(markers['episode-3.mkv']?.credits, THIRD.endingAt);
     const printsOfWholeEpisodes = whole.length * 2;
     expect(await readdir(layout.fingerprints)).toHaveLength(printsOfWholeEpisodes);
   });
@@ -134,8 +129,8 @@ describe.runIf(mediaTools('ffmpeg', 'ffprobe') && ffmpegMuxer('chromaprint'))('t
     const files = [await withSoundUntil('episode-1.mkv', 150), await withSoundUntil('episode-2.mkv', 60), await placeEpisode('episode-3.mkv')];
     const markers = await markersByFile(files, real);
     expect(Object.keys(markers)).toEqual(EPISODES);
-    expectMarker(markers['episode-1.mkv']?.credits, 132, 150);
-    expectMarker(markers['episode-2.mkv']?.intro, 9, 29);
+    expectMarker(markers['episode-1.mkv']?.credits, FIRST.endingAt, 150);
+    expectThemeAt(markers['episode-2.mkv']?.intro, SECOND.openingAt);
     expect(markers['episode-2.mkv']?.credits).toBeUndefined();
     const printsWithSound = files.length * 2 - 1;
     expect(await readdir(layout.fingerprints)).toHaveLength(printsWithSound);

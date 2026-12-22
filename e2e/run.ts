@@ -35,6 +35,7 @@ export const SCENARIOS: Record<string, ScenarioSpec> = {
   sites: { file: 'sites.e2e.ts', kind: 'e2e', feature: 'indexers' },
   player: { file: 'player.e2e.ts', kind: 'ui', feature: 'player' },
   ladder: { file: 'ladder.e2e.ts', kind: 'ui', feature: 'player' },
+  skipIntro: { file: 'skipIntro.e2e.ts', kind: 'ui', feature: 'player' },
   tv: { file: 'tv.e2e.ts', kind: 'ui', feature: 'tv' },
 };
 
