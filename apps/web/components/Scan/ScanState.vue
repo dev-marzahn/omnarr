@@ -45,7 +45,7 @@ async function onCancel() {
           <UButton class="ms-auto" size="sm" color="neutral" variant="outline" label="Cancel" @click="onCancel" />
         </div>
         <div v-if="view.kind === 'reading'" class="flex items-center gap-3 text-muted">
-          <UProgress :model-value="view.progress.percent ?? null" class="flex-1" />
+          <UProgress :model-value="view.progress.percent ?? null" class="flex-1" :get-value-label="() => view?.title" />
           <span class="font-mono whitespace-nowrap tabular-nums">{{ view.progress.text }}</span>
         </div>
         <p class="text-xs text-dimmed">{{ view.description }}</p>
