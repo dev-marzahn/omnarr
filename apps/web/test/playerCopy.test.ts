@@ -1,4 +1,5 @@
 import {
+  type Markers,
   noPreferences,
   type OfflineAudio,
   type PlayAudio,
@@ -11,10 +12,11 @@ import {
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vite-plus/test';
 
 import type { OfflinePlayback } from '../lib/offline/downloads';
-import { SAVE_EVERY_MS } from '../lib/player';
+import { DROPPED_AFTER_MS, SAVE_EVERY_MS } from '../lib/player';
 import { READ_EVERY_MS, STEP_UP_AFTER_MS } from '../lib/playerAuto';
 import { ANSWERS_WITHIN_MS, copySession, type CopyServer } from '../lib/playerCopy';
 import type { PlayOn } from '../lib/playerSession';
+import { skipAt } from '../lib/skip';
 import { streamFileUrl } from '../lib/urls';
 import { FakeVideo } from './fakePlayer';
 
@@ -34,6 +36,11 @@ const subtitle = (url: string, language: 'en' | 'de') => ({ url, label: language
 
 const ENGLISH_SUBTITLES: ViewerPreferences = { ...noPreferences(), subtitleLanguages: ['en'], showSubtitles: 'always' };
 
+const MARKERS = {
+  intro: { startSeconds: 60, endSeconds: 150, source: 'fingerprint' },
+  credits: { startSeconds: 3000, endSeconds: 3500, source: 'chapters' },
+} satisfies Markers;
+
 const streamed = (fields: Partial<PlayDto> = {}): PlayResult => ({
   play: {
     sources: [1080, 720].map((height) => ({ fileId: `file-${height}`, url: `/v1/file/${height}`, format: h264(height) })),
@@ -43,6 +50,7 @@ const streamed = (fields: Partial<PlayDto> = {}): PlayResult => ({
     preferences: noPreferences(),
     linksExpireInMs: 6 * 60 * 60 * 1000,
     durationSeconds: 3600,
+    markers: {},
     resumeSeconds: null,
     watched: false,
     ...fields,
@@ -141,6 +149,36 @@ describe('a title on this phone', () => {
     await vi.advanceTimersByTimeAsync(0);
     expect(saved.at(-1)).toBe(3600);
     expect(session.endedWatched.value).toBe(true);
+  });
+
+  test('ends as watched with the stream service unreachable, and saves and asks for nothing after that', async () => {
+    const remuxStart = vi.fn(() => Promise.resolve(undefined));
+    const { session, video, play, saved } = await playing(() => Promise.resolve(copyOnPhone()), { remuxStart });
+    video.currentTime = 3590;
+    video.fire('waiting');
+    video.fire('ended');
+    await vi.advanceTimersByTimeAsync(0);
+    expect(session.screen.value).toBe('ended');
+    expect(session.endedWatched.value).toBe(true);
+    const savedByTheEnd = [...saved];
+    expect(new Set(savedByTheEnd)).toEqual(new Set([3600]));
+    video.fire('error');
+    await vi.advanceTimersByTimeAsync(2 * DROPPED_AFTER_MS);
+    expect(session.screen.value).toBe('ended');
+    expect(saved).toEqual(savedByTheEnd);
+    expect(play).toHaveBeenCalledOnce();
+    expect(remuxStart).not.toHaveBeenCalled();
+  });
+
+  test('has no intro or credits to skip, though the server knows them', async () => {
+    const { session, video, saved } = await playing(() => Promise.resolve(copyOnPhone()), { play: () => Promise.resolve(streamed({ markers: MARKERS })) });
+    for (const seconds of [MARKERS.intro.startSeconds, MARKERS.credits.startSeconds]) {
+      video.currentTime = seconds;
+      video.fire('timeupdate');
+      expect(skipAt(session.markers.value, session.reachedTime.value)).toBeUndefined();
+    }
+    expect(session.screen.value).toBe('playing');
+    expect(saved).toEqual([]);
   });
 
   test('leaves the height that streaming starts at as it was', async () => {
@@ -281,6 +319,17 @@ describe('a stored file that no longer plays', () => {
     expect(session.playback.value).toMatchObject({ url: 'http://stream/v1/file/720', subtitle: { language: 'en' } });
     expect(video.currentTime).toBe(900);
     expect(copy.release).toHaveBeenCalledOnce();
+  });
+
+  test("fails during the play: the stream brings the server's intro and credits", async () => {
+    const { session, video, showsFirstFrame } = await playing(opensOnce(copyOnPhone()), { play: () => Promise.resolve(streamed({ markers: MARKERS })) });
+    video.currentTime = MARKERS.intro.startSeconds;
+    video.fire('error');
+    await vi.advanceTimersByTimeAsync(0);
+    showsFirstFrame();
+    expect(session.playback.value?.url).toBe('http://stream/v1/file/720');
+    expect(skipAt(session.markers.value, session.reachedTime.value)?.label).toBe('Skip intro');
+    expect(session.markers.value).toEqual(MARKERS);
   });
 
   test("its speed says nothing about the connection: a slow one stays at 720p, and streaming's start height stays", async () => {

@@ -1,4 +1,13 @@
-import { heightLabel, type PlayDto, type PlayRefusal, type PlaySource, type PlaySourceFormat, type PlaySubtitle, type WatchResult } from '@omnarr/contracts';
+import {
+  heightLabel,
+  type Markers,
+  type PlayDto,
+  type PlayRefusal,
+  type PlaySource,
+  type PlaySourceFormat,
+  type PlaySubtitle,
+  type WatchResult,
+} from '@omnarr/contracts';
 import { computed, ref, shallowRef } from 'vue';
 
 import { DROPPED_AFTER_MS, RENEW_BEFORE_EXPIRY_MS, SAVE_EVERY_MS } from './player';
@@ -82,10 +91,13 @@ const NO_TRACKS: PlayerTracks = { audio: [], subtitles: [] };
 export const FIRST_PLAY: PlayOn = { choice: 'auto', held: {} };
 
 export function playerSession(startAt: number, links: PlayerLinks, playOn: PlayOn = FIRST_PLAY) {
-  const screen = ref<PlayerScreen>('loading');
+  const finished = ref(false);
+  const unfinishedScreen = ref<Exclude<PlayerScreen, 'ended'>>('loading');
+  const screen = computed<PlayerScreen>(() => (finished.value ? 'ended' : unfinishedScreen.value));
   const playback = shallowRef<Playback | undefined>(playOn.picture);
   const paused = ref(true);
   const buffering = ref(false);
+  const seekPending = ref(false);
   const currentTime = ref(startAt);
   const mediaDuration = ref<number>();
   const subtitleLine = ref('');
@@ -95,6 +107,7 @@ export function playerSession(startAt: number, links: PlayerLinks, playOn: PlayO
   const choice = computed<QualityChoice>(() => (heights.value.some(({ height }) => height === wanted.value) ? wanted.value : 'auto'));
   const playing = shallowRef<PlaySource>();
   const tracks = shallowRef<PlayerTracks>(NO_TRACKS);
+  const markers = shallowRef<Markers>({});
   const picks = ref<TrackPicks>(NO_PICKS);
   const primaryFileId = ref<string>();
   const streaming = shallowRef<Streaming>({ phase: 'opening', stream: NOTHING_STREAMED, at: startAt, switchingHeight: false });
@@ -104,6 +117,9 @@ export function playerSession(startAt: number, links: PlayerLinks, playOn: PlayO
     const to = playing.value?.format ? heightLabel(playing.value.format.heightClass) : undefined;
     return shown?.to === to ? shown : { to };
   });
+  const reachedTime = computed(() =>
+    streaming.value.phase === 'opening' ? currentTime.value : Math.max(currentTime.value, streaming.value.stream.leadInEndsAt),
+  );
   const duration = computed(() => playback.value?.durationSeconds ?? mediaDuration.value ?? 0);
   const quality = computed(() => qualityLabel(choice.value, playingHeight.value));
   const onPrimary = computed(() => playing.value !== undefined && playing.value.fileId === primaryFileId.value);
@@ -113,6 +129,7 @@ export function playerSession(startAt: number, links: PlayerLinks, playOn: PlayO
   const failedSources = new Set<string>();
   const held: HeldLanguages = { ...playOn.held };
   let video: PlayerVideo | undefined;
+  let detach: (() => void) | undefined;
   let dto: PlayerPlay | undefined;
   let resumeAt = startAt;
   let routing: AbortController | undefined;
@@ -134,6 +151,7 @@ export function playerSession(startAt: number, links: PlayerLinks, playOn: PlayO
   const mediaTime = (element: PlayerVideo) => streaming.value.stream.startsAt + element.currentTime;
 
   function position(): number {
+    if (finished.value) return Math.max(duration.value, currentTime.value);
     const now = streaming.value;
     if (now.phase === 'opening') return now.at;
     return video ? mediaTime(video) : currentTime.value;
@@ -249,7 +267,7 @@ export function playerSession(startAt: number, links: PlayerLinks, playOn: PlayO
 
   function showNothingPlays() {
     stopTimers();
-    screen.value = dto?.rungDue ? 'preparing' : 'cantPlay';
+    unfinishedScreen.value = dto?.rungDue ? 'preparing' : 'cantPlay';
   }
 
   async function playFrom(at: number, reload: boolean): Promise<boolean> {
@@ -267,7 +285,10 @@ export function playerSession(startAt: number, links: PlayerLinks, playOn: PlayO
   function applyPlay(play: PlayerPlay): Promise<boolean> {
     const fromElsewhere = dto === undefined || dto.onPhone !== play.onPhone;
     dto = play;
-    primaryFileId.value = play.sources[0]?.fileId;
+    const primary = play.sources[0]?.fileId;
+    if (fromElsewhere) markers.value = play.markers;
+    else if (primary !== primaryFileId.value) markers.value = {};
+    primaryFileId.value = primary;
     tracks.value = { audio: play.audio, subtitles: play.subtitles };
     if (fromElsewhere) {
       picks.value = startingPicks(play, held);
@@ -281,7 +302,7 @@ export function playerSession(startAt: number, links: PlayerLinks, playOn: PlayO
     const result = await links.play(failedSources).catch(() => failedPlay);
     if (!result) return false;
     if ('error' in result) {
-      screen.value = result.error === 'streamNotSetUp' ? 'notSetUp' : 'cantPlay';
+      unfinishedScreen.value = result.error === 'streamNotSetUp' ? 'notSetUp' : 'cantPlay';
       return false;
     }
     return applyPlay(result.play);
@@ -303,9 +324,9 @@ export function playerSession(startAt: number, links: PlayerLinks, playOn: PlayO
     if (sourcePlayed && !video?.seeking) void switchTo(auto.onStall(heights.value));
   }
 
-  async function save(seconds = position()): Promise<WatchResult | undefined> {
+  async function save(): Promise<WatchResult | undefined> {
     if (!started) return undefined;
-    return links.savePosition(Math.max(0, seconds)).catch(() => undefined);
+    return links.savePosition(Math.max(0, position())).catch(() => undefined);
   }
 
   function stopSaving() {
@@ -331,7 +352,7 @@ export function playerSession(startAt: number, links: PlayerLinks, playOn: PlayO
     stopTimers();
     resumeAt = at;
     buffering.value = true;
-    if (await requestLink()) screen.value = 'playing';
+    if (await requestLink()) unfinishedScreen.value = 'playing';
   }
 
   async function giveUpOnSource(at: number) {
@@ -363,6 +384,22 @@ export function playerSession(startAt: number, links: PlayerLinks, playOn: PlayO
     void save();
   }
 
+  function reachesCredits(from: number, to: number): boolean {
+    const startsAt = markers.value.credits?.startSeconds;
+    return startsAt !== undefined && from < startsAt && startsAt <= to;
+  }
+
+  async function finish() {
+    finished.value = true;
+    paused.value = true;
+    stopTimers();
+    routing?.abort();
+    video?.pause();
+    detach?.();
+    const result = await save();
+    endedWatched.value = Boolean(result && 'watched' in result && result.watched);
+  }
+
   function attach(element: PlayerVideo): () => void {
     video = element;
     const removers = [
@@ -382,7 +419,7 @@ export function playerSession(startAt: number, links: PlayerLinks, playOn: PlayO
         sourcePlayed = true;
         playsOnOpen = true;
         paused.value = false;
-        screen.value = 'playing';
+        unfinishedScreen.value = 'playing';
         saveTimer ??= setInterval(() => void save(), SAVE_EVERY_MS);
         readTimer ??= setInterval(read, READ_EVERY_MS);
       }),
@@ -394,26 +431,24 @@ export function playerSession(startAt: number, links: PlayerLinks, playOn: PlayO
         const untilRenew = renewLinkAt - Date.now();
         if (sourcePlayed && untilRenew < DROPPED_AFTER_MS) renewTimer = setTimeout(() => void renewLink(at), Math.max(0, untilRenew));
         droppedTimer = setTimeout(() => {
-          screen.value = 'dropped';
+          unfinishedScreen.value = 'dropped';
           element.pause();
         }, DROPPED_AFTER_MS);
         noteStall();
       }),
       listen(element, 'timeupdate', () => {
         if (streaming.value.phase === 'opening') return;
+        const from = currentTime.value;
         currentTime.value = mediaTime(element);
+        if (reachesCredits(from, currentTime.value)) void save();
         showSubtitleLine(element);
       }),
       listen(element, 'seeked', () => {
+        seekPending.value = false;
         if (element.paused && openingHere()) frameShown();
         void save();
       }),
-      listen(element, 'ended', async () => {
-        stopTimers();
-        const result = await save(duration.value);
-        endedWatched.value = Boolean(result && 'watched' in result && result.watched);
-        screen.value = 'ended';
-      }),
+      listen(element, 'ended', () => void finish()),
       listen(element, 'error', () => {
         const at = position();
         if (sourcePlayed) void renewLink(at);
@@ -421,16 +456,19 @@ export function playerSession(startAt: number, links: PlayerLinks, playOn: PlayO
         else void giveUpOnSource(at);
       }),
     ];
-    return () => {
+    const letGo = () => {
       for (const remove of removers) remove();
       if (video === element) video = undefined;
     };
+    detach = letGo;
+    return letGo;
   }
 
   async function seekTo(seconds: number) {
     if (!video) return;
     const at = Math.min(Math.max(0, seconds), duration.value || seconds);
     currentTime.value = at;
+    seekPending.value = true;
     if (streaming.value.stream.seek === 'inPlace') {
       resumeOpeningAt(at);
       video.currentTime = at;
@@ -467,7 +505,9 @@ export function playerSession(startAt: number, links: PlayerLinks, playOn: PlayO
     playback,
     paused,
     buffering,
+    seekPending,
     currentTime,
+    reachedTime,
     duration,
     subtitleLine,
     endedWatched,
@@ -476,6 +516,7 @@ export function playerSession(startAt: number, links: PlayerLinks, playOn: PlayO
     quality,
     heightSwitch,
     tracks,
+    markers,
     picks,
     audioChoices,
     attach,
@@ -500,6 +541,7 @@ export function playerSession(startAt: number, links: PlayerLinks, playOn: PlayO
       if (!pauseComes) pausedHere();
     },
     seekTo,
+    finish,
     pickAudio,
     pickSubtitle,
     async choose(next: QualityChoice) {

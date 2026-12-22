@@ -105,6 +105,8 @@ describe('job and run retention (daily)', () => {
     for (const job of await w.claim('maintenance')) await w.complete(job, { class: 'maintenance', action: 'removeDownload', removed: true });
   }
 
+  const jobClasses = async () => (await h.all('jobs')).map((job) => job.class);
+
   test('keeps a Grab finished less than 30 days ago, and deletes its jobs and workflow records after 30 days', async () => {
     await h.indexer([E1, HDTV]);
     await h.subscribe([1, 2]);
@@ -115,13 +117,14 @@ describe('job and run retention (daily)', () => {
 
     await ageEverything(DEFAULT_LIMITS.jobRetentionMs - 86_400_000);
     await h.t.mutation(internal.pipeline.retention.cleanUpRuns, {});
-    expect((await h.all('jobs')).length).toBeGreaterThan(0);
+    expect(await jobClasses()).toEqual(expect.arrayContaining(['download.submit', 'import', 'maintenance']));
 
     await ageEverything(86_400_000 + 60_000);
     await h.t.mutation(internal.pipeline.retention.cleanUpRuns, {});
     await h.settle();
 
-    expect(await h.all('jobs')).toEqual([]);
+    const waitingForItsSeasonNotTheGrab = 'markers';
+    expect(await jobClasses()).toEqual([waitingForItsSeasonNotTheGrab]);
     await expect(status()).rejects.toThrow();
     expect(await h.all('grabs')).toHaveLength(1);
   });

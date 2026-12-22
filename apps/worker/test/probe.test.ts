@@ -310,9 +310,7 @@ else process.stdout.write(fs.readFileSync(process.argv.includes('-show_frames') 
     await fakeFfprobe(join(MEDIA, 'probe', 'webdl.mkv.json'), undefined, true);
     const aborted = new AbortController();
     aborted.abort('cancelled');
-    const abortError = await probe('/data/x.mkv', aborted.signal).catch((e: unknown) => e);
-    expect(abortError).not.toBeInstanceOf(JobFailure);
-    expect(abortError).toMatchObject({ name: 'AbortError', cause: 'cancelled' });
+    await expect(probe('/data/x.mkv', aborted.signal)).rejects.toBe('cancelled');
   });
 });
 

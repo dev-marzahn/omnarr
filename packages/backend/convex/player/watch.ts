@@ -1,4 +1,12 @@
-import { RESUME_FROM_FRACTION, shouldReplaceOmnarrWatch, WATCHED_FROM_FRACTION, type UnitWatch, type WatchResult } from '@omnarr/contracts';
+import {
+  type Marker,
+  type Markers,
+  RESUME_FROM_FRACTION,
+  shouldReplaceOmnarrWatch,
+  type UnitWatch,
+  WATCHED_FROM_FRACTION,
+  type WatchResult,
+} from '@omnarr/contracts';
 import { v } from 'convex/values';
 
 import { internal } from '../_generated/api';
@@ -6,28 +14,42 @@ import type { Doc, Id } from '../_generated/dataModel';
 import { internalMutation, type MutationCtx, type QueryCtx } from '../_generated/server';
 import { findUser } from '../lib/authAccounts';
 import { PAGE_OF_ROWS } from '../lib/limits';
+import { markersOf } from '../library/markers';
 import { durationSecondsOf, primaryFileOf } from '../library/primary';
 
 type Stored = Pick<Doc<'watchStates'>, 'positionSeconds' | 'watched'>;
 
 const UNSEEN: Stored = { positionSeconds: 0, watched: false };
+const WATCHED: Stored = { positionSeconds: 0, watched: true };
 
-const pastWatchedMark = (seconds: number, durationSeconds: number | null): boolean =>
-  durationSeconds !== null && seconds > durationSeconds * WATCHED_FROM_FRACTION;
+export type Timeline = { durationSeconds: number | null; markers: Markers };
 
-function resumeSecondsOf(positionSeconds: number, durationSeconds: number | null): number | null {
-  if (durationSeconds === null) return positionSeconds > 0 ? positionSeconds : null;
-  const offered = positionSeconds >= durationSeconds * RESUME_FROM_FRACTION && positionSeconds <= durationSeconds * WATCHED_FROM_FRACTION;
-  return offered ? positionSeconds : null;
+export const UNKNOWN_TIMELINE: Timeline = { durationSeconds: null, markers: {} };
+
+export const timelineOf = async (ctx: QueryCtx, unitId: Id<'units'>, file: Doc<'files'>): Promise<Timeline> => ({
+  durationSeconds: durationSecondsOf(file),
+  markers: await markersOf(ctx, unitId, file),
+});
+
+const reachesCredits = (seconds: number, credits: Marker): boolean => seconds >= credits.startSeconds;
+
+function reachesWatched(seconds: number, { durationSeconds, markers: { credits } }: Timeline): boolean {
+  if (credits) return reachesCredits(seconds, credits);
+  return durationSeconds !== null && seconds > durationSeconds * WATCHED_FROM_FRACTION;
 }
 
-export const unitWatch = (stored: Stored | null, durationSeconds: number | null): UnitWatch => {
+function offersResume(seconds: number, timeline: Timeline): boolean {
+  const resumeFrom = (timeline.durationSeconds ?? 0) * RESUME_FROM_FRACTION;
+  return seconds > 0 && seconds >= resumeFrom && !reachesWatched(seconds, timeline);
+}
+
+export const unitWatch = (stored: Stored | null, timeline: Timeline): UnitWatch => {
   const { positionSeconds, watched } = stored ?? UNSEEN;
-  return { watched, resumeSeconds: resumeSecondsOf(positionSeconds, durationSeconds) };
+  return { watched, resumeSeconds: offersResume(positionSeconds, timeline) ? positionSeconds : null };
 };
 
-const afterPosition = (stored: Stored | null, seconds: number, durationSeconds: number | null): Stored =>
-  pastWatchedMark(seconds, durationSeconds) ? { positionSeconds: 0, watched: true } : { positionSeconds: seconds, watched: stored?.watched ?? false };
+const storedAt = (positionSeconds: number, watchedBefore: boolean, timeline: Timeline): Stored =>
+  reachesWatched(positionSeconds, timeline) ? WATCHED : { positionSeconds, watched: watchedBefore };
 
 export function watchStateOf(ctx: QueryCtx, viewerId: string, unitId: Id<'units'>): Promise<Doc<'watchStates'> | null> {
   return ctx.db
@@ -47,11 +69,20 @@ async function writeWatchState(ctx: MutationCtx, key: WatchKey, row: Doc<'watchS
 export async function savePosition(ctx: MutationCtx, key: WatchKey, seconds: number): Promise<WatchResult> {
   const file = await primaryFileOf(ctx, key.unitId);
   if (!file) return { error: 'notPlayable' };
-  const durationSeconds = durationSecondsOf(file);
+  const timeline = await timelineOf(ctx, key.unitId, file);
   const row = await watchStateOf(ctx, key.viewerId, key.unitId);
-  const stored = afterPosition(row, seconds, durationSeconds);
+  const stored = storedAt(seconds, row?.watched ?? false, timeline);
   await writeWatchState(ctx, key, row, stored);
-  return unitWatch(stored, durationSeconds);
+  return unitWatch(stored, timeline);
+}
+
+export async function creditsFound(ctx: MutationCtx, unitId: Id<'units'>, credits: Marker): Promise<void> {
+  const rows = await ctx.db
+    .query('watchStates')
+    .withIndex('by_unit', (q) => q.eq('unitId', unitId))
+    .collect();
+  const stoppedInside = rows.filter((row) => reachesCredits(row.positionSeconds, credits));
+  await Promise.all(stoppedInside.map((row) => ctx.db.patch(row._id, WATCHED)));
 }
 
 export async function setWatched(ctx: MutationCtx, key: WatchKey, watched: boolean): Promise<WatchResult> {
@@ -73,11 +104,6 @@ export type ImportedWatchOutcome =
   | { outcome: 'noFile' }
   | { outcome: 'keptOmnarr' }
   | { outcome: 'imported'; watched: boolean; hasResume: boolean };
-
-function importedStoredState(positionSeconds: number, watched: boolean, durationSeconds: number | null): Stored {
-  if (pastWatchedMark(positionSeconds, durationSeconds)) return { positionSeconds: 0, watched: true };
-  return { positionSeconds, watched };
-}
 
 export async function applyImportedWatchBatch<T extends ImportedWatchEntry>(
   ctx: MutationCtx,
@@ -105,7 +131,7 @@ export async function applyImportedWatchBatch<T extends ImportedWatchEntry>(
       outcomes.push({ entry, result: { outcome: 'keptOmnarr' } });
       continue;
     }
-    const stored = importedStoredState(entry.positionSeconds, entry.watched, durationSecondsOf(file));
+    const stored = storedAt(entry.positionSeconds, entry.watched, await timelineOf(ctx, entry.unitId, file));
     const fields = { ...stored, updatedAt: entry.updatedAt };
     if (existing) await ctx.db.patch(existing._id, fields);
     else await ctx.db.insert('watchStates', { viewerId: entry.viewerId, unitId: entry.unitId, ...fields });

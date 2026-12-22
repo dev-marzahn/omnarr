@@ -23,6 +23,7 @@ import {
   type PrepareWorker,
 } from './fakePrepare';
 import { pipelineHarness, release } from './harness';
+import { waitingMarkersPayloads } from './markersJobs';
 import { asAdmin, seedLibraries, setup, type Backend, type Libraries } from './setup';
 
 let t: Backend;
@@ -655,7 +656,7 @@ describe('a kept original that fits is restored', () => {
     expect(await stateOf(pilot)).toBe('ready');
   });
 
-  test('a restored original queues its Rungs from its library path once it is the Primary', async () => {
+  test('a restored original queues its Rungs and its detection job from its library path once it is the Primary', async () => {
     const { originalId } = await seedKeptOriginal();
     await admin.mutation(api.api.playback.update, {
       libraryId: libraries.series,
@@ -683,6 +684,8 @@ describe('a kept original that fits is restored', () => {
         j.payload?.class === 'rung' && !j.cancelRequested ? [[j.payload.sourceFileId, j.payload.sourcePath, j.payload.height]] : [],
       );
     expect(await rungSources()).toEqual([[originalId, restoredPath, 720]]);
+    await settle();
+    expect(await waitingMarkersPayloads(t)).toMatchObject([{ files: [{ fileId: originalId, path: restoredPath }] }]);
   });
 
   test('re-preparing from a kept original that does not fit: the worker replaces the old primary, so no deleteLibraryFiles job', async () => {

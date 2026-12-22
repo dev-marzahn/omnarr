@@ -8,6 +8,7 @@ import { afterEach, beforeEach, describe, expect, test, vi } from 'vite-plus/tes
 import { api, internal } from '../convex/_generated/api';
 import type { Doc, Id } from '../convex/_generated/dataModel';
 import { fakeWorker, FITTING_PROBE, WEB_DL_PROBE, type FakeWorker } from './fakeWorker';
+import { waitingMarkersPayloads } from './markersJobs';
 import { asAdmin, INDEXER_KEY, seedIndexer, seedLibraries, settleSearches, setup, useFetchFakes, type Backend, type Libraries } from './setup';
 
 const release = (guid: string, title: string, extra: Partial<FakeItem> = {}): FakeItem => ({
@@ -218,6 +219,19 @@ describe('a subscribed episode reaches a published file (minus preparation)', ()
     expect((await all('fileVersions'))[0]).toMatchObject({ kind: 'primary', fits: true });
     expect((await unit(workId, 1, 1)).derivedState).toBe('ready');
     expect(await all('jobs')).not.toContainEqual(expect.objectContaining({ class: 'prepare' }));
+  });
+
+  test("an imported Primary queues its season's detection job", async () => {
+    await w.submitAll();
+    await settle();
+    await w.completed(await downloadId());
+    await settle();
+    expect(await waitingMarkersPayloads(t)).toEqual([]);
+    await w.importAll({ probe: FITTING_PROBE });
+    await settle();
+
+    const [file] = await all('files');
+    expect(await waitingMarkersPayloads(t)).toMatchObject([{ workKind: 'series', files: [{ fileId: file!._id, path: file!.path, needsMarkers: true }] }]);
   });
 
   test('after a Usenet import the client item is removed with its data, and the Download is removed', async () => {

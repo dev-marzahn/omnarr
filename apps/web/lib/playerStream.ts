@@ -8,6 +8,7 @@ export type PlayerStream = {
   url: string;
   startsAt: number;
   opensAt: number;
+  leadInEndsAt: number;
   seek: 'inPlace' | 'reload';
   hears: number | null;
 };
@@ -21,9 +22,16 @@ export type StreamLinks = {
 export type StreamRequest = { source: PlaySource; onPrimary: boolean; audio: readonly PlayerAudio[]; picked: number | null; at: number };
 export type RoutedStream = { stream: PlayerStream; picked: number | null };
 
-export const NOTHING_STREAMED: PlayerStream = { url: '', startsAt: 0, opensAt: 0, seek: 'inPlace', hears: null };
+export const NOTHING_STREAMED: PlayerStream = { url: '', startsAt: 0, opensAt: 0, leadInEndsAt: 0, seek: 'inPlace', hears: null };
 
-const wholeFile = (url: string, at: number, hears: number | null): PlayerStream => ({ url, startsAt: 0, opensAt: at, seek: 'inPlace', hears });
+const wholeFile = (url: string, at: number, hears: number | null): PlayerStream => ({
+  url,
+  startsAt: 0,
+  opensAt: at,
+  leadInEndsAt: 0,
+  seek: 'inPlace',
+  hears,
+});
 
 export function plainTrack(audio: readonly PlayerAudio[]): number | null {
   const index = audio.findIndex((track) => track.inPlainFile);
@@ -42,5 +50,5 @@ export async function streamFor({ source, onPrimary, audio, picked, at }: Stream
   const url = remuxUrlAt(links.streamUrl(track.remuxUrl), at);
   const startsAt = await links.remuxStart(url, signal);
   if (startsAt === undefined) return { stream: wholeFile(plain, at, null), picked: plainTrack(audio) };
-  return { stream: { url, startsAt, opensAt: 0, seek: 'reload', hears: null }, picked };
+  return { stream: { url, startsAt, opensAt: 0, leadInEndsAt: at, seek: 'reload', hears: null }, picked };
 }

@@ -11,6 +11,7 @@ import { afterEach, beforeEach, describe, expect, test, vi } from 'vite-plus/tes
 
 import { api, components, internal } from '../convex/_generated/api';
 import type { Id } from '../convex/_generated/dataModel';
+import { markersOf } from '../convex/library/markers';
 import { findWorksByTitle, resolveUnits } from '../convex/metadata/resolve';
 import { workForSearch } from '../convex/pipeline/search';
 import { sameTarget } from '../convex/playback/profiles';
@@ -176,6 +177,44 @@ test('0008: a Unit that already plays gets its first playable time from its olde
     waiting: (await ctx.db.get(waiting))!.firstPlayableAt,
   }));
   expect(firstPlayable).toEqual({ playing: await createdAt(first.versionIds[0]!), stampedSinceDeploy: await createdAt(second.versionIds[0]!) });
+});
+
+test('0019: in a file stored before, the last episode gets the credits, and an earlier one left alone in its file does not', async () => {
+  const t = setup();
+  migrationsComponent.register(t);
+  const workId = await seedShow(t, await seedLibraries(t));
+  const [first, second, third, fourth] = [
+    await seedUnit(t, workId, 1),
+    await seedUnit(t, workId, 2),
+    await seedUnit(t, workId, 3),
+    await seedUnit(t, workId, 4),
+  ];
+  const { fileId: whole } = await seedFile(t, { unitIds: [first, second] });
+  const { fileId: lostItsLast } = await seedFile(t, { unitIds: [third, fourth], path: '/data/library/series/Show/E3-E4.mkv', inode: '2049:3' });
+  const [fifth, sixth, seventh] = [await seedUnit(t, workId, 5), await seedUnit(t, workId, 6), await seedUnit(t, workId, 7)];
+  const { fileId: wholeOfThree } = await seedFile(t, {
+    unitIds: [fifth, sixth, seventh],
+    path: '/data/library/series/Show/E5-E7.mkv',
+    inode: '2049:4',
+  });
+  const credits = { startSeconds: 940, endSeconds: 990, source: 'chapters' as const };
+  await t.run(async (ctx) => {
+    for (const fileId of [whole, lostItsLast, wholeOfThree]) await ctx.db.patch(fileId, { markers: { credits } });
+    for (const link of await ctx.db.query('fileUnits').collect()) {
+      if (link.unitId === fourth) await ctx.db.delete(link._id);
+      else await ctx.db.patch(link._id, { partCount: undefined });
+    }
+  });
+
+  await t.run((ctx) => runToCompletion(ctx, components.migrations, internal.migrations['0019_file_unit_part_count'].default));
+
+  const markersIn = (fileId: Id<'files'>, unitId: Id<'units'>) => t.run(async (ctx) => markersOf(ctx, unitId, (await ctx.db.get(fileId))!));
+  expect(await markersIn(whole, first)).toEqual({});
+  expect(await markersIn(whole, second)).toEqual({ credits });
+  expect(await markersIn(lostItsLast, third)).toEqual({});
+  expect(await markersIn(wholeOfThree, fifth)).toEqual({});
+  expect(await markersIn(wholeOfThree, sixth)).toEqual({});
+  expect(await markersIn(wholeOfThree, seventh)).toEqual({ credits });
 });
 
 test('0009: every old combination of ticks maps to Platforms with an identical target, custom maps devices while keeping mode and target untouched, and a second run is a no-op', async () => {

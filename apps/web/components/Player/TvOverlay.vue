@@ -4,6 +4,7 @@ import type { UnwrapNestedRefs } from 'vue';
 import {
   classifyTvKey,
   createRepeatGate,
+  type FocusTarget,
   type FocusZone,
   formatSeekDelta,
   resolveHiddenPlayerKey,
@@ -17,9 +18,13 @@ import { heightMenu } from '~/lib/playerHeights';
 import type { PlayerSession } from '~/lib/playerSession';
 import { audioLabel, subtitleLabel } from '~/lib/playerTracks';
 import type { PlayOn } from '~/lib/playOn';
+import { scrubMarks, skipping } from '~/lib/skip';
 
 const TV_CONTROLS_HIDE_MS = 5000;
 const TV_SEEK_HUD_HIDE_MS = 2000;
+const PLAY_PAUSE: FocusTarget = { zoneId: 'buttons', itemId: 'playPause' };
+const SCRUB: FocusTarget = { zoneId: 'scrub', itemId: 'scrub' };
+const SKIP: FocusTarget = { zoneId: 'skip', itemId: 'skip' };
 
 const props = defineProps<{
   player: UnwrapNestedRefs<PlayerSession>;
@@ -34,10 +39,13 @@ const props = defineProps<{
 }>();
 
 const emit = defineEmits<{ leave: [] }>();
+const { $heldKeys } = useNuxtApp();
 
 type OpenMenu = 'none' | 'tracks' | 'heights';
+type Controls = 'hidden' | 'broughtUpByBuffering' | 'inUse';
 
-const controlsShown = ref(false);
+const controls = ref<Controls>('hidden');
+const controlsShown = computed(() => controls.value !== 'hidden');
 const seekHudShown = ref(false);
 const seekDelta = ref(0);
 const openMenu = ref<OpenMenu>('none');
@@ -47,8 +55,19 @@ const overlayContainer = ref<HTMLElement | null>(null);
 
 let hideTimer: ReturnType<typeof setTimeout> | undefined;
 let seekTimer: ReturnType<typeof setTimeout> | undefined;
-let seekHoldStart: number | undefined;
+const seekHoldStart = ref<number>();
 const seekRepeatGate = createRepeatGate();
+
+const {
+  covered: skipCovered,
+  skip,
+  press: pressSkip,
+} = skipping(() => props.player, props.end, {
+  seeking: () => seekHoldStart.value !== undefined,
+  inMenu: () => openMenu.value !== 'none',
+});
+const skipLeads = computed(() => skip.value !== undefined && controls.value !== 'inUse');
+const marks = computed(() => scrubMarks(props.player.markers, props.player.duration));
 
 const endScreen = computed(() => props.end.screen.value);
 const hasTracksMenu = computed(() => props.player.audioChoices.length > 0 || props.player.tracks.subtitles.length > 0);
@@ -92,27 +111,29 @@ function scheduleHide() {
   clearTimeout(hideTimer);
   if (!props.player.paused && !props.buffering && openMenu.value === 'none') {
     hideTimer = setTimeout(() => {
-      controlsShown.value = false;
+      controls.value = 'hidden';
     }, TV_CONTROLS_HIDE_MS);
   }
 }
 
-function showControls(focusPlayPause = false) {
-  controlsShown.value = true;
+const focusOnceShown = (target: FocusTarget) => void nextTick(() => controlsScope.focusTarget(target));
+
+function showControls() {
+  controls.value = 'inUse';
   scheduleHide();
-  if (focusPlayPause) void nextTick(() => controlsScope.focusTarget({ zoneId: 'buttons', itemId: 'playPause' }));
+  focusOnceShown(PLAY_PAUSE);
 }
 
 function hideControls() {
   clearTimeout(hideTimer);
   openMenu.value = 'none';
-  controlsShown.value = false;
+  controls.value = 'hidden';
 }
 
 function performSeek(direction: -1 | 1, repeat: boolean) {
   const now = Date.now();
-  if (!repeat || seekHoldStart === undefined) seekHoldStart = now;
-  const step = repeat ? seekStepForHold(now - seekHoldStart) : SEEK_STEP_SECONDS;
+  if (!repeat || seekHoldStart.value === undefined) seekHoldStart.value = now;
+  const step = repeat ? seekStepForHold(now - seekHoldStart.value) : SEEK_STEP_SECONDS;
   const delta = direction * step;
   const nextTime = Math.max(0, Math.min(props.player.duration || Number.MAX_SAFE_INTEGER, props.player.currentTime + delta));
   void props.player.seekTo(nextTime);
@@ -147,36 +168,47 @@ function handleMediaKey(key: Exclude<TvKey, TvDirection | 'select' | 'back'>): b
 
 watch(
   () => [props.player.paused, props.buffering] as const,
-  ([isPaused, isBuffering]) => {
-    if (isPaused || isBuffering) {
-      controlsShown.value = true;
-      clearTimeout(hideTimer);
-    } else if (controlsShown.value) {
-      scheduleHide();
-    }
+  ([isPaused, isBuffering], [wasPaused]) => {
+    const pausedWhilePlaying = isPaused && !wasPaused && props.player.screen === 'playing';
+    if (pausedWhilePlaying && controls.value !== 'inUse') showControls();
+    else if (isBuffering && !controlsShown.value) controls.value = 'broughtUpByBuffering';
+    if (controlsShown.value) scheduleHide();
+  },
+);
+
+watch(
+  () => props.player.screen,
+  (screen) => {
+    if (screen !== 'playing') hideControls();
   },
 );
 
 const controlZones = computed<FocusZone[]>(() => {
-  if (!controlsShown.value || openMenu.value !== 'none' || props.player.screen !== 'playing') return [];
+  if (openMenu.value !== 'none' || props.player.screen !== 'playing') return [];
+  const skipZone: FocusZone[] = skip.value ? [{ id: 'skip', orientation: 'horizontal', items: [{ id: 'skip' }] }] : [];
+  if (!controlsShown.value) return skipZone;
   const buttons: { id: string }[] = [{ id: 'playPause' }];
   if (hasTracksMenu.value) buttons.push({ id: 'tracks' });
   if (hasHeightsMenu.value) buttons.push({ id: 'heights' });
-  return [
-    { id: 'scrub', orientation: 'horizontal', items: [{ id: 'scrub' }] },
-    { id: 'buttons', orientation: 'horizontal', items: buttons },
-  ];
+  return [{ id: 'scrub', orientation: 'horizontal', items: [{ id: 'scrub' }] }, { id: 'buttons', orientation: 'horizontal', items: buttons }, ...skipZone];
 });
 
 const controlsScope = useFocusScope({
-  active: computed(() => controlsShown.value && openMenu.value === 'none' && props.player.screen === 'playing' && !endScreen.value && !props.overlay),
+  active: computed(
+    () => controlsShown.value && !skipLeads.value && openMenu.value === 'none' && props.player.screen === 'playing' && !endScreen.value && !props.overlay,
+  ),
   zones: controlZones,
   container,
-  initial: () => ({ zoneId: 'buttons', itemId: 'playPause' }),
+  initial: () => PLAY_PAUSE,
+  onAnyKey(_key, held) {
+    if (!held) controls.value = 'inUse';
+  },
   onEdge(zoneId, _itemId, direction) {
     scheduleHide();
-    if (zoneId === 'buttons' && direction === 'up') return { zoneId: 'scrub', itemId: 'scrub' };
-    if (zoneId === 'scrub' && direction === 'down') return { zoneId: 'buttons', itemId: 'playPause' };
+    if (zoneId === 'buttons' && direction === 'up') return SCRUB;
+    if (zoneId === 'scrub' && direction === 'down') return PLAY_PAUSE;
+    if (zoneId === 'scrub' && direction === 'up') return SKIP;
+    if (zoneId === 'skip' && direction === 'down') return SCRUB;
     if (zoneId === 'scrub' && direction === 'left') {
       performSeek(-1, false);
       return 'handled';
@@ -190,6 +222,10 @@ const controlsScope = useFocusScope({
   onSelect(zoneId, itemId) {
     scheduleHide();
     if (zoneId === 'scrub') return true;
+    if (zoneId === 'skip') {
+      pressSkip();
+      return true;
+    }
     if (itemId === 'playPause') {
       props.player.togglePlay();
       return true;
@@ -211,6 +247,15 @@ const controlsScope = useFocusScope({
     hideControls();
     return true;
   },
+});
+
+watch(skipLeads, (leads) => {
+  if (leads) focusOnceShown(SKIP);
+});
+
+const focusLostWithSkip = computed(() => controlsShown.value && !skip.value && controlsScope.focusedZoneId.value === SKIP.zoneId);
+watch(focusLostWithSkip, (lost) => {
+  if (lost) focusOnceShown(PLAY_PAUSE);
 });
 
 const menuZones = computed<FocusZone[]>(() => {
@@ -272,7 +317,7 @@ const menuScope = useFocusScope({
     const returnButton = openMenu.value === 'tracks' ? 'tracks' : 'heights';
     openMenu.value = 'none';
     scheduleHide();
-    void nextTick(() => controlsScope.focusTarget({ zoneId: 'buttons', itemId: returnButton }));
+    focusOnceShown({ zoneId: 'buttons', itemId: returnButton });
     return true;
   },
   onFocusChange(_zoneId, _itemId, el) {
@@ -305,7 +350,9 @@ const overlayScope = useFocusScope({
 
 function onHiddenKeyDown(event: KeyboardEvent) {
   const action = resolveHiddenPlayerKey(event, {
+    keyHeld: $heldKeys.isHeld(event),
     controlsShown: controlsShown.value,
+    skipLeads: skipLeads.value,
     loading: props.player.screen === 'loading',
     overlay: props.overlay,
     endScreen: Boolean(endScreen.value),
@@ -322,43 +369,42 @@ function onHiddenKeyDown(event: KeyboardEvent) {
   }
   if (action === 'togglePlayAndShow') {
     props.player.togglePlay();
-    showControls(true);
-    return;
-  }
-  if (action === 'showControls') {
-    showControls(true);
-    return;
-  }
-  emit('leave');
+    showControls();
+  } else if (action === 'showControls') showControls();
+  else if (action === 'hideControls') hideControls();
+  else if (action === 'skip') controlsScope.select(SKIP);
+  else if (action === 'leave') emit('leave');
 }
+
+const releaseSeekKey = () => (seekHoldStart.value = undefined);
 
 function onKeyUp(event: KeyboardEvent) {
   seekRepeatGate.reset(event.key);
   const key = classifyTvKey(event.key);
-  if (key === 'left' || key === 'right' || key === 'rewind' || key === 'fastForward') {
-    seekHoldStart = undefined;
-  }
+  if (key === 'left' || key === 'right' || key === 'rewind' || key === 'fastForward') releaseSeekKey();
 }
 
 onMounted(() => {
   window.addEventListener('keydown', onHiddenKeyDown);
   window.addEventListener('keyup', onKeyUp);
+  window.addEventListener('blur', releaseSeekKey);
 });
 
 onBeforeUnmount(() => {
   window.removeEventListener('keydown', onHiddenKeyDown);
   window.removeEventListener('keyup', onKeyUp);
+  window.removeEventListener('blur', releaseSeekKey);
   clearTimeout(hideTimer);
   clearTimeout(seekTimer);
 });
 </script>
 
 <template>
-  <div class="pointer-events-none fixed inset-0 z-20" data-tv-screen="player">
+  <div class="pointer-events-none fixed inset-0 z-20 [--mark-gap:0.25rem] [--mark-min:1rem]" data-tv-screen="player">
     <p
       v-if="player.subtitleLine && !overlay && !endScreen"
-      class="absolute inset-x-[var(--tv-safe-x)] whitespace-pre-line text-center text-[length:var(--tv-text-row)] font-semibold text-white [text-shadow:0_2px_6px_rgb(0_0_0/0.95)] transition-[bottom]"
-      :class="controlsShown || seekHudShown ? 'bottom-[14rem]' : 'bottom-[var(--tv-safe-y)]'"
+      class="absolute whitespace-pre-line text-center text-[length:var(--tv-text-row)] font-semibold text-white [text-shadow:0_2px_6px_rgb(0_0_0/0.95)] transition-[bottom]"
+      :class="[controlsShown || seekHudShown ? 'bottom-[14rem]' : 'bottom-[var(--tv-safe-y)]', skip ? 'inset-x-[27rem]' : 'inset-x-[var(--tv-safe-x)]']"
     >
       {{ player.subtitleLine }}
     </p>
@@ -375,6 +421,15 @@ onBeforeUnmount(() => {
       <UIcon name="i-lucide-loader-circle" class="size-[4rem] animate-spin text-white" />
       <p class="text-[length:var(--tv-text-body)] font-semibold text-white">Buffering…</p>
     </div>
+
+    <PlayerSkipFade v-if="!skipCovered">
+      <div v-if="skip" class="pointer-events-auto absolute right-[var(--tv-safe-x)] bottom-[16rem] z-10 flex">
+        <button :ref="(el) => controlsScope.register('skip', 'skip', el)" type="button" class="tv-btn" @click="pressSkip">
+          <UIcon name="i-lucide-skip-forward" class="size-[2rem]" />
+          <span>{{ skip.label }}</span>
+        </button>
+      </div>
+    </PlayerSkipFade>
 
     <PlayerTvEndScreen
       v-if="endScreen"
@@ -421,8 +476,9 @@ onBeforeUnmount(() => {
       <div class="flex items-center gap-[1.5rem] text-[length:var(--tv-text-min)] font-semibold text-white tabular-nums">
         <span>{{ clock(player.currentTime) }}</span>
         <div class="relative flex-1 py-[1rem]">
-          <div class="h-[0.5rem] w-full rounded-full bg-white/30">
+          <div class="relative h-[0.5rem] w-full rounded-full bg-white/30">
             <div class="h-full rounded-full bg-white" :style="{ width: `${scrubPercent}%` }" />
+            <PlayerScrubMarks :marks="marks" class="absolute inset-0" />
           </div>
           <div
             class="absolute -top-[2.75rem] -translate-x-1/2 whitespace-nowrap rounded-lg bg-slate-900/90 px-[0.875rem] py-[0.25rem] text-[length:var(--tv-text-min)] font-semibold text-white"
@@ -534,10 +590,11 @@ onBeforeUnmount(() => {
               class="group relative flex-1 py-[1.25rem] outline-none"
             >
               <div
-                class="w-full rounded-full bg-white/30 transition-[height] duration-[var(--tv-focus-duration)]"
+                class="relative w-full rounded-full bg-white/30 transition-[height] duration-[var(--tv-focus-duration)]"
                 :class="controlsScope.focusedZoneId.value === 'scrub' ? 'h-[0.75rem]' : 'h-[0.375rem]'"
               >
                 <div class="h-full rounded-full bg-white" :style="{ width: `${scrubPercent}%` }" />
+                <PlayerScrubMarks :marks="marks" class="absolute inset-0" />
               </div>
               <div
                 v-if="seekHudShown"

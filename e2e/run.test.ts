@@ -100,6 +100,7 @@ describe('CLI --list output', () => {
     expect(uiOnly).toEqual([
       { scenario: 'player', kind: 'ui', feature: 'player' },
       { scenario: 'ladder', kind: 'ui', feature: 'player' },
+      { scenario: 'skipIntro', kind: 'ui', feature: 'player' },
       { scenario: 'offline', kind: 'ui', feature: 'offline' },
       { scenario: 'tv', kind: 'ui', feature: 'tv' },
     ]);

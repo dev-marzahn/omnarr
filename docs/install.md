@@ -17,7 +17,7 @@
 
 ## Configuration
 
-Every setting is optional. Save the release's `env.example` in the install folder as `.env` and uncomment what you change, then run `docker compose up -d`. An empty value counts as unset.
+Every setting is optional. Save the release's `env.example` in the install folder as `.env` and uncomment what you change, or add a variable from this table that the example lacks, then run `docker compose up -d`. An empty value counts as unset.
 
 | Variable | Default | What it does |
 | --- | --- | --- |
@@ -41,7 +41,7 @@ Every setting is optional. Save the release's `env.example` in the install folde
 
 **Weak hardware.** The backend allows each query or mutation 5 seconds instead of Convex's default of 1 second. If queries or mutations still time out on a NAS or a busy host, raise `DATABASE_UDF_USER_TIMEOUT_SECONDS` in `compose.yml`.
 
-**Site definitions.** Settings › Indexers › Add indexer › Site › Other site lists the sites of Prowlarr's definitions, which the worker downloads at its first start and once a day; System › Site definitions shows the last download and has "Check for definition updates". omnarr ships no definition file. omnarr runs the public sites that need no FlareSolverr; the others are listed with the reason it can't run them. **Your own definitions** go in the `definitions` folder of the install, as Cardigann `.yml` files; a file with the `id` of one of Prowlarr's replaces it. `setup` creates the folder, empty and owned by `PUID:PGID`, and leaves its files alone. The worker reads the folder at each definitions download.
+**Site definitions.** Settings › Indexers › Add indexer › Site › Other site lists the sites of Prowlarr's definitions, which the worker downloads at its first start and once a day; System › Site definitions shows the last download and has "Check for definition updates". omnarr ships no definition file. omnarr runs public sites that need no login, captcha or FlareSolverr and whose definition uses only features it supports; the others are listed with the reason it can't run them. **Your own definitions** go in the `definitions` folder of the install, as Cardigann `.yml` files; a file with the `id` of one of Prowlarr's replaces it, unless omnarr can run the stored one and not yours. `setup` creates the folder, empty and owned by `PUID:PGID`, and leaves its files alone. The worker reads the folder after each successful definitions download.
 
 **The VPN layout.** Choose a VPN in Settings › Downloads, add `COMPOSE_FILE=compose.yml:compose.vpn.yml` to `.env`, and run `docker compose up -d`. Gluetun reads its settings from `vpn/`, which the worker writes: a later VPN change in Settings › Downloads restarts gluetun inside its container within a few seconds, and needs no command. To recreate gluetun, recreate qBittorrent with it, or qBittorrent keeps a dead network:
 
@@ -82,6 +82,8 @@ The web app is unreachable until the backend has applied the release, because Co
 
 Any 100.x release upgrades to the latest. The files' pins are the tested set: you may pin other versions, at your own risk. A downgrade is a restore of the backup taken before the upgrade.
 
+**Intros and credits.** After an upgrade, the worker reads the series and films already in your library once, in the background, to find their intros and credits. There is nothing to start, and later upgrades don't repeat it. Expect extra processor and disk activity for a while: an estimated 90 seconds of worker time per 100 episodes on an Apple M4 Max, longer on a slower server. omnarr queues at most 50 seasons and films every 5 minutes, about 600 an hour, so 3,000 films take about 5 hours. That puts little load on the server, because the worker reads only a film's chapters. New files go first, and you can use omnarr meanwhile. The Player's skip buttons appear season by season. If you restart omnarr, the check carries on. If a share was offline, omnarr queues its files again once it sees them; it looks every 6 hours.
+
 ### Upgrading from a release that included Jellyfin
 
 Keep `jellyfin-config` until you finish the import. Stop Jellyfin. In **Settings › Viewers › Watch state from Jellyfin**, map each Jellyfin user to a Viewer and run the import. The worker reads the database from that volume read-only. Check the resume positions and watched marks before pressing **Done with Jellyfin**. Follow the cleanup instructions there. Compose creates an empty volume for the read-only mount if you remove it.
@@ -101,6 +103,7 @@ Keep `jellyfin-config` until you finish the import. Stop Jellyfin. In **Settings
 | Your definitions | `./definitions` | yes, if you added any | The downloaded ones are in the Convex data. |
 | Jellyfin | `omnarr_jellyfin-config` | until you finish the watch-state import | Holds Jellyfin's watch state until you import it. `omnarr_jellyfin-cache` isn't needed. |
 | Media | `OMNARR_DATA_DIR` | your choice | Large. The library can be downloaded again; kept originals can't. |
+| Fingerprint cache | `fingerprints/` in the media folder (`/data/fingerprints`) | no | Sound fingerprints for finding intros and credits. The files in it are safe to delete: the worker makes the ones it needs again. If you delete the folder itself, run `docker compose up -d` so `setup` creates it again. |
 | Exports | `./backups` | copy off the host, encrypted | They hold secrets in plain text. |
 
 **Backing up.** Use Bash and `jq` in the install folder on the Docker host. Stop the stack for a consistent copy. Use a fresh `volume-backups` directory each time. This saves the named volumes in the active layout, including the stream secret.
@@ -121,7 +124,7 @@ Keep `jellyfin-config` until you finish the import. Stop Jellyfin. In **Settings
 )
 ```
 
-On error, keep the stack stopped and discard the incomplete backup. Copy the install folder and any external media you want to keep while stopped, then run `docker compose up -d`. Encrypt the copies.
+On error, keep the stack stopped and discard the incomplete backup. Copy the install folder and any external media you want to keep while stopped, as root, because only root can read `backups/` and only root and `PUID` the files in `vpn/`, then run `docker compose up -d`. Encrypt the copies.
 
 **Restoring on a clean host.** Use a trusted backup, the same Compose project name and layout, and no existing volumes for that project. Restore the folder and media first. Run this in the install folder:
 
@@ -146,7 +149,7 @@ On error, keep the stack stopped and discard the incomplete backup. Copy the ins
 **Restoring Convex from an export** in `./backups`, for a downgrade or a lost Convex volume:
 
 1. Run `docker compose down`. Keep the original volumes and the matching backend secrets.
-2. Use the export's release files. In the top-level `volumes` section of the active base compose file, give `convex-data` a `name:` set to an unused Docker volume name. Check with `docker volume ls`. Keep this override across upgrades so the backend uses the restored data.
+2. Use the export's release files. In the top-level `volumes` section of the active base compose file, give `convex-data` a `name:` set to an unused Docker volume name. Check with `docker volume ls`. An upgrade replaces the compose file, so set this name again in the new one before you start it. Without it, the backend uses the original volume.
 3. Set `CONVEX_RELEASE_SNAPSHOT=/backups/<file>.zip` in `.env` with the export's filename. Run `docker compose up -d`, check the backend logs and your library, then remove the snapshot setting. If the restore fails, stop the stack before investigating. The original Convex volume stays intact.
 
 Scan for files imported since the export. Startup reconciliation reports unmatched client items as `orphanClientItem` and leaves them in the client.
@@ -169,7 +172,7 @@ Download `omnarr-tv-<version>.apk` from the [latest release](https://github.com/
 
 ## Outside calls
 
-The backend calls TMDB (api.themoviedb.org, and image.tmdb.org for posters), thexem.info, raw.githubusercontent.com (Anime-Lists), services.sonarr.tv (Sonarr's scene mappings) and your indexers; once a day it checks GitHub for a new release, which `OMNARR_UPDATE_CHECK=off` turns off. The worker downloads Prowlarr's site definitions once a day from `OMNARR_DEFINITIONS_URL`, searches your site-definition indexers, and fetches each grabbed NZB or torrent file from its indexer. NZBGet, qBittorrent and gluetun connect to your providers; gluetun refreshes its providers' server lists daily. None of these calls sends an instance identifier, and no image sends telemetry.
+The backend calls TMDB (api.themoviedb.org, and image.tmdb.org for posters), thexem.info, raw.githubusercontent.com (Anime-Lists), services.sonarr.tv (Sonarr's scene mappings) and your indexers; once a day it checks GitHub for a new release, which `OMNARR_UPDATE_CHECK=off` turns off. The worker downloads Prowlarr's site definitions once a day from `OMNARR_DEFINITIONS_URL`, searches your site-definition indexers, and fetches each grabbed NZB or torrent file from its indexer. NZBGet connects to your Usenet provider, and qBittorrent to trackers and peers. Gluetun connects to your VPN provider and refreshes its server lists daily. With its default settings, it also looks up its public IP address (ipinfo.io first), checks GitHub for its own updates, resolves names through Cloudflare and downloads a blocklist of malicious hosts. omnarr sends no instance identifier or telemetry, and `compose.yml` turns off the Convex backend's.
 
 ## Accepted risks
 

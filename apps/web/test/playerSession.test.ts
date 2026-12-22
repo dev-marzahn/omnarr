@@ -1,4 +1,5 @@
 import {
+  type Markers,
   noPreferences,
   type PlayAudio,
   type PlayDto,
@@ -9,84 +10,14 @@ import {
   type WatchResult,
 } from '@omnarr/contracts';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vite-plus/test';
-import { watch } from 'vue';
 
 import { DROPPED_AFTER_MS, RENEW_BEFORE_EXPIRY_MS, SAVE_EVERY_MS } from '../lib/player';
 import { READ_EVERY_MS } from '../lib/playerAuto';
 import { BUSY_TRIES, BUSY_WAIT_MS } from '../lib/playerRemux';
-import { FIRST_PLAY, frameToHold, isOverlay, playerSession, switchScreen, type PlayerLinks, type PlayerScreen, type PlayOn } from '../lib/playerSession';
-import { FakeVideo } from './fakePlayer';
+import { frameToHold, isOverlay, playerSession, switchScreen, type PlayerScreen } from '../lib/playerSession';
+import { dto, FakeVideo, links, LINKS_EXPIRE_IN_MS, playing, playingOn, playingWith, settledIn } from './fakePlayer';
 
-const LINKS_EXPIRE_IN_MS = 6 * 60 * 60 * 1000;
-
-const dto = (url: string): PlayDto => ({
-  sources: [{ fileId: 'primary', url, format: null }],
-  rungDue: false,
-  subtitles: [],
-  audio: [],
-  preferences: noPreferences(),
-  linksExpireInMs: LINKS_EXPIRE_IN_MS,
-  durationSeconds: 3600,
-  resumeSeconds: null,
-  watched: false,
-});
-
-const KEYFRAME_EVERY_SECONDS = 5;
-
-function links(...results: PlayResult[]) {
-  const saved: number[] = [];
-  const play = vi.fn(() => Promise.resolve(results.shift()));
-  const remuxStart = vi.fn((url: string) => {
-    const at = Number(new URL(url).searchParams.get('t'));
-    return Promise.resolve(url.includes('broken') ? undefined : Math.floor(at / KEYFRAME_EVERY_SECONDS) * KEYFRAME_EVERY_SECONDS);
-  });
-  const fake: PlayerLinks = {
-    play,
-    savePosition: (seconds) => {
-      saved.push(seconds);
-      return Promise.resolve<WatchResult>({ watched: false, resumeSeconds: seconds });
-    },
-    streamUrl: (url) => `http://stream${url}`,
-    decodes: (format) => format?.video.codec === 'h264',
-    settledHeight: { get: () => settled.at(-1), set: (height) => settled.push(height) > 0 },
-    remuxStart,
-    switchesAudioInPlace: false,
-  };
-  return { fake, play, saved, remuxStart };
-}
-
-async function playing(startAt: number, ...results: PlayResult[]) {
-  return playingWith({}, startAt, ...results);
-}
-
-async function playingWith(overrides: Partial<PlayerLinks>, startAt: number, ...results: PlayResult[]) {
-  return playingOn(FIRST_PLAY, overrides, startAt, ...results);
-}
-
-async function playingOn(playOn: PlayOn, overrides: Partial<PlayerLinks>, startAt: number, ...results: PlayResult[]) {
-  const { fake, play, saved, remuxStart } = links(...results);
-  const session = playerSession(startAt, { ...fake, ...overrides }, playOn);
-  const video = new FakeVideo();
-  session.attach(video);
-  watch(
-    () => session.playback.value?.url,
-    (url) => {
-      if (url) video.src = url;
-    },
-    { flush: 'sync' },
-  );
-  await session.start();
-  video.fire('loadedmetadata');
-  video.fire('playing');
-  return { session, video, play, saved, remuxStart };
-}
-
-let settled: number[];
-
-beforeEach(() => {
-  settled = [];
-  vi.useFakeTimers();
-});
+beforeEach(() => vi.useFakeTimers());
 afterEach(() => vi.useRealTimers());
 
 const h264 = (heightClass: number, bitRateKbps: number): PlaySourceFormat => ({
@@ -112,7 +43,7 @@ const ladder = (link: string, rungs = [1080, 720, 480], rungDue = false): PlayDt
 
 describe('the height the Player plays', () => {
   test("on a first play Auto starts at 720p of the heights this device decodes, and the Primary it can't decode is not offered", async () => {
-    const { session } = await playing(0, { play: ladder('a') });
+    const { session, settled } = await playing(0, { play: ladder('a') });
     expect(session.playback.value?.url).toBe('http://stream/a/720');
     expect(session.heights.value.map(({ label }) => label)).toEqual(['1080p', '720p', '480p']);
     expect(session.quality.value).toBe('Auto (720p)');
@@ -120,8 +51,7 @@ describe('the height the Player plays', () => {
   });
 
   test('Auto starts where it last settled in this browser', async () => {
-    settled = [1080];
-    const { session } = await playing(0, { play: ladder('a') });
+    const { session } = await playingWith({ settledHeight: settledIn([1080]) }, 0, { play: ladder('a') });
     expect(session.playback.value?.url).toBe('http://stream/a/1080');
   });
 
@@ -252,7 +182,7 @@ describe('the height the Player plays', () => {
   });
 
   test("a device on a fast connection whose decoder lacks the Primary's codec gets the 1080p Rung, not 720p", async () => {
-    const { session, video } = await playing(0, { play: ladder('a') });
+    const { session, video, settled } = await playing(0, { play: ladder('a') });
     video.currentTime = 2;
     video.bufferedEnd = 60;
     await vi.advanceTimersByTimeAsync(READ_EVERY_MS);
@@ -268,8 +198,7 @@ describe('the height the Player plays', () => {
   };
 
   test("Auto steps up once the stream's own reads show the connection carries the next height", async () => {
-    settled = [480];
-    const { session, video } = await playing(0, { play: ladder('a') });
+    const { session, video } = await playingWith({ settledHeight: settledIn([480]) }, 0, { play: ladder('a') });
     await read(video, 2, 2);
     expect(session.playback.value?.url).toBe('http://stream/a/480');
     for (let reading = 0; reading < 20 && session.playback.value?.url.endsWith('/480'); reading++) await read(video, 2, 6);
@@ -277,8 +206,7 @@ describe('the height the Player plays', () => {
   });
 
   test('a seek far ahead on a slow connection is no download, and Auto holds', async () => {
-    settled = [480];
-    const { session, video } = await playing(0, { play: ladder('a') });
+    const { session, video } = await playingWith({ settledHeight: settledIn([480]) }, 0, { play: ladder('a') });
     await read(video, 2, 2);
     video.currentTime = 300;
     video.bufferedEnd = 300;
@@ -893,7 +821,81 @@ describe('the Player session', () => {
     session.attach(video);
     await session.start();
     video.fire('playing');
-    await expect(session.save(10)).resolves.toBeUndefined();
+    await expect(session.save()).resolves.toBeUndefined();
+  });
+
+  const MARKERS: Markers = {
+    intro: { startSeconds: 60, endSeconds: 150, source: 'fingerprint' },
+    credits: { startSeconds: 3000, endSeconds: 3500, source: 'chapters' },
+  };
+
+  test('the position is saved the moment playback reaches the credits, once per visit', async () => {
+    const { video, saved } = await playing(0, { play: { ...dto('/v1/file/a'), markers: MARKERS } });
+    const playTo = (seconds: number) => {
+      video.currentTime = seconds;
+      video.fire('timeupdate');
+    };
+    playTo(2999.9);
+    expect(saved).toEqual([]);
+    playTo(3000.1);
+    playTo(3000.4);
+    expect(saved).toEqual([3000.1]);
+  });
+
+  test('a play finished early ends like one that ran out: paused, saved at its end and watched', async () => {
+    const savedPositions: number[] = [];
+    const savePosition = (seconds: number) => {
+      savedPositions.push(seconds);
+      return Promise.resolve<WatchResult>({ watched: seconds >= 3000, resumeSeconds: null });
+    };
+    const { session, video } = await playingWith({ savePosition }, 3010, { play: { ...dto('/v1/file/a'), markers: MARKERS } });
+    await session.finish();
+    expect(session.screen.value).toBe('ended');
+    expect(session.endedWatched.value).toBe(true);
+    expect(video.paused).toBe(true);
+    session.stop();
+    expect(new Set(savedPositions)).toEqual(new Set([3600]));
+  });
+
+  test('a link that was still renewing does not bring a finished play back', async () => {
+    const answers: ((result: PlayResult) => void)[] = [];
+    const play = () => new Promise<PlayResult>((answer) => answers.push(answer));
+    const { fake } = links();
+    const session = playerSession(0, { ...fake, play });
+    const video = new FakeVideo();
+    session.attach(video);
+    const started = session.start();
+    answers[0]!({ play: dto('/v1/file/a') });
+    await started;
+    video.fire('loadedmetadata');
+    video.fire('playing');
+    video.fire('error');
+    await session.finish();
+    answers[1]!({ play: dto('/v1/file/b') });
+    await vi.advanceTimersByTimeAsync(0);
+    video.fire('loadedmetadata');
+    video.fire('playing');
+    expect(session.screen.value).toBe('ended');
+    expect(video.paused).toBe(true);
+  });
+
+  test('a renewed link brings no new intro or credits, and a replaced file takes the old ones away', async () => {
+    const found = { ...dto('/v1/file/a'), markers: MARKERS };
+    const replaced: PlayDto = { ...found, sources: [{ fileId: 'upgrade', url: '/v1/file/c', format: null }] };
+    const unmarked = await playing(0, { play: dto('/v1/file/a') }, { play: found });
+    const marked = await playing(0, { play: found }, { play: dto('/v1/file/a') }, { play: replaced });
+    const renew = async ({ video }: typeof marked) => {
+      video.fire('error');
+      await vi.advanceTimersByTimeAsync(0);
+      video.fire('loadedmetadata');
+      video.fire('playing');
+    };
+    await renew(unmarked);
+    expect(unmarked.session.markers.value).toEqual({});
+    await renew(marked);
+    expect(marked.session.markers.value).toEqual(MARKERS);
+    await renew(marked);
+    expect(marked.session.markers.value).toEqual({});
   });
 
   test('the end, the drop and the refusals cover the picture; loading and playing do not', () => {

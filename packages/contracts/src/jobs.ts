@@ -3,12 +3,13 @@
 import { zid } from 'convex-helpers/server/zod4';
 import { z } from 'zod';
 
-import { LibraryKind } from './dto/library.ts';
+import { LibraryKind, WorkKind } from './dto/library.ts';
 import { JellyfinUserSummary } from './dto/watchImport.ts';
 import { FailureCode } from './failures.ts';
 import { IndexerFailure, IndexerPage, IndexerRequest, IndexerTestResult } from './indexer.ts';
 import { ClientKind } from './kinds.ts';
 import { RungHeight } from './ladder.ts';
+import { Markers } from './markers.ts';
 import { NamedUnit, NamingContext, Sidecar } from './naming.ts';
 import { PlanStep, ProbeSummary, TargetFormat } from './playback.ts';
 import { LanguageCode } from './release.ts';
@@ -333,6 +334,15 @@ export const WatchImportResult = z.discriminatedUnion('action', [
 ]);
 export type WatchImportResult = z.infer<typeof WatchImportResult>;
 
+export const MarkersJobFile = z.object({ fileId: zid('files'), path: z.string(), inode: z.string(), needsMarkers: z.boolean() }).strict();
+export type MarkersJobFile = z.infer<typeof MarkersJobFile>;
+
+export const MarkersPayload = z.object({ class: z.literal('markers'), workKind: WorkKind, files: z.array(MarkersJobFile).min(1) }).strict();
+export type MarkersPayload = z.infer<typeof MarkersPayload>;
+
+export const MarkersResult = z.object({ class: z.literal('markers'), files: z.array(z.object({ fileId: zid('files'), markers: Markers }).strict()) }).strict();
+export type MarkersResult = z.infer<typeof MarkersResult>;
+
 export const JobPayload = z.discriminatedUnion('class', [
   DownloadSubmitPayload,
   ImportPayload,
@@ -341,6 +351,7 @@ export const JobPayload = z.discriminatedUnion('class', [
   MaintenancePayload,
   IndexerJobPayload,
   WatchImportPayload,
+  MarkersPayload,
 ]);
 export type JobPayload = z.infer<typeof JobPayload>;
 
@@ -353,6 +364,7 @@ export const StoredJobPayload = z.discriminatedUnion('class', [
   StoredMaintenancePayload,
   IndexerJobPayload,
   WatchImportPayload,
+  MarkersPayload,
 ]);
 export type StoredJobPayload = z.infer<typeof StoredJobPayload>;
 
@@ -409,6 +421,7 @@ export const JobResult = z.discriminatedUnion('class', [
   MaintenanceResult,
   z.object({ class: z.literal('indexer'), outcome: IndexerPageResult.optional(), test: z.lazy(() => IndexerTestResult).optional() }).strict(),
   WatchImportResult,
+  MarkersResult,
 ]);
 export type JobResult = z.infer<typeof JobResult>;
 

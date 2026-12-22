@@ -80,7 +80,9 @@ describe('without the tools', () => {
   });
 
   test('a missing lsar or unar is pipelineError', async () => {
-    await expect(listSet(join(RAR, 'rar5', 'Show.S01E02.part1.rar'))).rejects.toEqual(new JobFailure('pipelineError', 'lsar is not installed in the worker.'));
+    await expect(listSet(join(RAR, 'rar5', 'Show.S01E02.part1.rar'), signal())).rejects.toEqual(
+      new JobFailure('pipelineError', 'lsar is not installed in the worker.'),
+    );
     await expect(extractSet(join(RAR, 'rar5', 'Show.S01E02.part1.rar'), join(dir, 'out'), signal())).rejects.toEqual(
       new JobFailure('pipelineError', 'unar is not installed in the worker.'),
     );
@@ -100,7 +102,7 @@ describe('without the tools', () => {
 describe.skipIf(!mediaTools('lsar', 'unar'))('with lsar and unar', () => {
   test('a RAR4 set (.rar, .r00, .r01) lists its unpacked size and extracts whole', async () => {
     const first = join(RAR, 'rar4', 'Show.S01E01.rar');
-    expect(await listSet(first)).toEqual({ entries: [{ name: 'Show.S01E01.mp4', sizeBytes: 112323 }], unpackedBytes: 112323, encrypted: false });
+    expect(await listSet(first, signal())).toEqual({ entries: [{ name: 'Show.S01E01.mp4', sizeBytes: 112323 }], unpackedBytes: 112323, encrypted: false });
     await extractSet(first, join(dir, 'extract'), signal());
     expect(await readdir(join(dir, 'extract'))).toEqual(['Show.S01E01.mp4']);
     expect(await sha256(join(dir, 'extract', 'Show.S01E01.mp4'))).toBe(VIDEO_SHA256);
@@ -108,14 +110,14 @@ describe.skipIf(!mediaTools('lsar', 'unar'))('with lsar and unar', () => {
 
   test('a RAR5 multi-volume set (.part1.rar …) lists and extracts whole', async () => {
     const first = join(RAR, 'rar5', 'Show.S01E02.part1.rar');
-    expect(await listSet(first)).toEqual({ entries: [{ name: 'Show.S01E02.mp4', sizeBytes: 112323 }], unpackedBytes: 112323, encrypted: false });
+    expect(await listSet(first, signal())).toEqual({ entries: [{ name: 'Show.S01E02.mp4', sizeBytes: 112323 }], unpackedBytes: 112323, encrypted: false });
     await extractSet(first, join(dir, 'extract'), signal());
     expect(await sha256(join(dir, 'extract', 'Show.S01E02.mp4'))).toBe(VIDEO_SHA256);
   });
 
   test('an encrypted set is flagged by the listing and fails extraction as passwordProtected', async () => {
     const first = join(RAR, 'encrypted', 'Show.S01E03.rar');
-    expect(await listSet(first)).toEqual({ entries: [{ name: 'Show.S01E03.mp4', sizeBytes: 112323 }], unpackedBytes: 112323, encrypted: true });
+    expect(await listSet(first, signal())).toEqual({ entries: [{ name: 'Show.S01E03.mp4', sizeBytes: 112323 }], unpackedBytes: 112323, encrypted: true });
     await expect(extractSet(first, join(dir, 'extract'), signal())).rejects.toEqual(
       new JobFailure('passwordProtected', `unar can't extract ${first}: it needs a password.`),
     );
@@ -123,13 +125,13 @@ describe.skipIf(!mediaTools('lsar', 'unar'))('with lsar and unar', () => {
 
   test('a set with encrypted headers lists as encrypted with nothing in it', async () => {
     const first = join(RAR, 'encrypted-headers', 'Show.S01E04.rar');
-    expect(await listSet(first)).toEqual({ entries: [], unpackedBytes: 0, encrypted: true });
+    expect(await listSet(first, signal())).toEqual({ entries: [], unpackedBytes: 0, encrypted: true });
     await expect(extractSet(first, join(dir, 'extract'), signal())).rejects.toMatchObject({ code: 'passwordProtected' });
   });
 
   test('a truncated set fails as unpackFailed, listing and extracting', async () => {
     const first = join(RAR, 'truncated', 'Show.S01E05.part1.rar');
-    await expect(listSet(first)).rejects.toEqual(new JobFailure('unpackFailed', `lsar can't read ${first}: the set is damaged or incomplete.`));
+    await expect(listSet(first, signal())).rejects.toEqual(new JobFailure('unpackFailed', `lsar can't read ${first}: the set is damaged or incomplete.`));
     await expect(extractSet(first, join(dir, 'extract'), signal())).rejects.toEqual(
       new JobFailure('unpackFailed', `unar can't extract ${first}: the set is damaged or incomplete (exit code 1).`),
     );

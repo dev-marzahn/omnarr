@@ -24,6 +24,7 @@ const emit = defineEmits<{
   back: [];
 }>();
 
+const { $heldKeys } = useNuxtApp();
 const container = ref<HTMLElement | null>(null);
 
 const zones = computed(() => pinKeypadZones({ disabled: props.disabled, showClearButton: props.showClearButton }));
@@ -66,7 +67,7 @@ const scope = useFocusScope({
 });
 
 function onDigitKeyDown(event: KeyboardEvent) {
-  if (props.disabled || event.defaultPrevented || event.repeat) return;
+  if (props.disabled || event.defaultPrevented || $heldKeys.isHeld(event)) return;
   const digit = pinDigitFromKey(event.key);
   if (!digit) return;
   event.preventDefault();

@@ -65,6 +65,7 @@ import {
   MappingSource,
   MappingSourceName,
   MappingStatus,
+  Markers,
   NumberingReason,
   NumberingScheme,
   Ordering,
@@ -188,6 +189,8 @@ export default defineSchema({
     sizeBytes: v.number(),
     inode: v.string(),
     probe: v.optional(zodToConvex(ProbeSummary)),
+    markers: v.optional(zodToConvex(Markers)),
+    leftOutOfDetection: v.optional(v.boolean()),
     origin: v.union(v.literal('download'), v.literal('scan'), v.literal('prepared')),
     everPlayed: v.optional(v.boolean()),
     role: v.union(v.literal('source'), v.literal('rendition')),
@@ -208,6 +211,7 @@ export default defineSchema({
     fileId: v.id('files'),
     unitId: v.id('units'),
     part: v.optional(v.number()),
+    partCount: v.optional(v.number()),
   })
     .index('by_unit', ['unitId'])
     .index('by_file', ['fileId']),
@@ -419,13 +423,15 @@ export default defineSchema({
     idempotencyKey: v.string(),
     grabId: v.optional(v.id('grabs')),
     renditionId: v.optional(v.id('renditions')),
+    workId: v.optional(v.id('works')),
+    season: v.optional(v.number()),
+    seasonAskedAgain: v.optional(v.boolean()),
     workflowId: v.optional(vWorkflowId),
     failureCode: v.optional(zodToConvex(FailureCode)),
     lastError: v.optional(v.string()),
     artifactStorageId: v.optional(v.id('_storage')),
     protocolVersion: v.number(),
     cancelRequested: v.boolean(),
-    // Claim order within a class, lowest first; absent reads as 0 (set on prepare jobs only).
     priority: v.optional(v.number()),
     // An `indexer` job's answer, which the relay reads; no other class writes it.
     indexerOutcome: v.optional(zodToConvex(IndexerPageResult)),
@@ -436,8 +442,14 @@ export default defineSchema({
     .index('by_lease_expiry', ['status', 'leaseExpiresAt'])
     .index('by_lease_owner', ['leaseOwner', 'status'])
     .index('by_idempotency_key', ['idempotencyKey'])
+    .index('by_work_season', ['workId', 'season'])
     // ttl.artifacts clears the job of each artifact it deletes.
     .index('by_artifact', ['artifactStorageId']),
+
+  uncheckedSeasons: defineTable({
+    workId: v.id('works'),
+    season: v.optional(v.number()),
+  }).index('by_work_season', ['workId', 'season']),
 
   jobProgress: defineTable({
     jobId: v.id('jobs'),

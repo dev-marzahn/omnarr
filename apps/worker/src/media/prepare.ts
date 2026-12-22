@@ -9,6 +9,7 @@ import { createWriteStream } from 'node:fs';
 
 import { type Comparison, compare, DEFAULT_LIMITS, type FailureCode, type ProbeSummary, type TargetFormat } from '@omnarr/contracts';
 
+import { commandLine, missingUnderNice, startFailure } from '../runtime/child.ts';
 import { JobFailure } from '../runtime/lease.ts';
 
 /** How many stderr lines a failure carries in the Issue's detail. */
@@ -59,13 +60,13 @@ export async function runChild(options: RunOptions): Promise<void> {
   const { command, args, signal, logPath } = options;
   if (signal.aborted) throw signal.reason;
   const stallMs = options.stallMs ?? DEFAULT_LIMITS.ffmpegStallMs;
-  const [file, argv] = options.nice ? ['nice', ['-n', '10', command, ...args]] : [command, args];
+  const line = commandLine(command, args, options.nice);
 
   const log = createWriteStream(logPath, { flags: 'a' });
   log.write(`$ ${command} ${args.join(' ')}\n`);
   const closeLog = () => new Promise<void>((resolve) => log.end(resolve));
 
-  const child = spawn(file, argv, { stdio: ['ignore', 'pipe', 'pipe'], shell: false });
+  const child = spawn(line.file, line.argv, { stdio: ['ignore', 'pipe', 'pipe'], shell: false });
   const lastLines: string[] = [];
   let stderrRest = '';
   child.stderr.setEncoding('utf8');
@@ -123,15 +124,12 @@ export async function runChild(options: RunOptions): Promise<void> {
   if (lastLines.length > LAST_LINES) lastLines.splice(0, lastLines.length - LAST_LINES);
   await closeLog();
 
-  if ('error' in outcome) {
-    if (outcome.error.code === 'ENOENT') throw new JobFailure('pipelineError', `${file === 'nice' ? 'nice' : command} is not installed in the worker.`);
-    throw outcome.error;
-  }
+  if ('error' in outcome) throw startFailure(line, outcome.error);
   if (signal.aborted) throw signal.reason;
   const { code, signalName } = outcome;
   if (code === 0 && !stalled) return;
-  // nice exits 127 when it can't find the command.
-  if (options.nice && code === 127) throw new JobFailure('pipelineError', `${command} is not installed in the worker.`);
+  const missing = missingUnderNice(line, code);
+  if (missing) throw missing;
 
   const name = command.split('/').pop() ?? command;
   const why = stalled

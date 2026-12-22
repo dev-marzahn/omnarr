@@ -21,6 +21,7 @@ import { limits } from '../lib/limits';
 import { pendingPreparationsOf } from '../lib/renditions';
 import { ladderRootOf } from '../pipeline/fileContext';
 import { dropRungsUnder, replaceMissingRung, syncRungs } from '../pipeline/ladder';
+import { checkSeasonsOf, detectAgainWhereLeftOut } from '../pipeline/markers';
 import { filesUnder } from './naming';
 
 type CheckPayload = Extract<Doc<'jobs'>['payload'] & {}, { action: 'checkLibraryFiles' }>;
@@ -180,6 +181,7 @@ async function markFoundAndPublishAgainOrKeepAsAlternate(ctx: MutationCtx, file:
     await appendEvent(ctx, { unitId, stage: 'system', kind: 'stageFinished', message: `${nameOf(file.path)} is back on disk.` });
   }
   await syncRungs(ctx, file._id, 'retry');
+  if (!file.markers) await checkSeasonsOf(ctx, [file._id]);
   await recomputeUnits(ctx, unitIds);
 }
 
@@ -190,11 +192,13 @@ export const report = workerMutation({
     await leasedCheckPayload(ctx, jobId, leaseEpoch);
     const now = Date.now();
     const maintenance = await maintenanceJobsNotEnded(ctx);
+    const filesOnDisk: Doc<'files'>[] = [];
     for (const { fileId, path, verdict } of verdicts) {
       const file = await ctx.db.get(fileId);
       const movedSinceItsPage = !file || file.path !== path;
       if (movedSinceItsPage) continue;
       if (verdict === 'present') {
+        filesOnDisk.push(file);
         if (file.missingSince !== undefined) await markFoundAndPublishAgainOrKeepAsAlternate(ctx, file);
         else if (file.missingSeenAt !== undefined) await ctx.db.patch(file._id, { missingSeenAt: undefined });
         continue;
@@ -204,6 +208,7 @@ export const report = workerMutation({
       else if (now - file.missingSeenAt >= limits().fileMissingConfirmMs && !(await replaceMissingRung(ctx, file)))
         await markMissingAndRaiseOnlyWhereNothingPlays(ctx, file, now);
     }
+    await detectAgainWhereLeftOut(ctx, filesOnDisk);
     return null;
   },
 });

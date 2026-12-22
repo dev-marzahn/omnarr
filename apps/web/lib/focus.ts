@@ -74,6 +74,23 @@ export function createRepeatGate(initialDelayMs = REPEAT_INITIAL_DELAY_MS, inter
   };
 }
 
+type KeyPress = Pick<KeyboardEvent, 'key' | 'repeat'>;
+
+export function createHeldKeys() {
+  const down = new Set<string>();
+  const held = new WeakSet<KeyPress>();
+
+  return {
+    keyDown(event: KeyPress) {
+      if (event.repeat || down.has(event.key)) held.add(event);
+      down.add(event.key);
+    },
+    keyUp: (event: Pick<KeyPress, 'key'>) => down.delete(event.key),
+    letGo: () => down.clear(),
+    isHeld: (event: KeyPress) => held.has(event),
+  };
+}
+
 export type FocusItem = { id: string; disabled?: boolean };
 export type FocusOrientation = 'horizontal' | 'vertical' | 'grid';
 export type FocusZone = { id: string; orientation: FocusOrientation; columns?: number; items: readonly FocusItem[] };
@@ -223,23 +240,32 @@ export function formatSeekDelta(seconds: number): string {
   return seconds >= 0 ? `+${seconds} s` : `−${Math.abs(seconds)} s`;
 }
 
-export type HiddenPlayerAction = 'seekBack' | 'seekForward' | 'togglePlayAndShow' | 'showControls' | 'leave' | null;
+export type HiddenPlayerAction =
+  | 'seekBack'
+  | 'seekForward'
+  | 'togglePlayAndShow'
+  | 'showControls'
+  | 'hideControls'
+  | 'skip'
+  | 'ignoreHeldSelect'
+  | 'leave'
+  | null;
 
-export function resolveHiddenPlayerKey(
-  event: { defaultPrevented: boolean; key: string },
-  state: { controlsShown: boolean; loading: boolean; overlay: boolean; endScreen: boolean },
-): HiddenPlayerAction {
+export type HiddenPlayerState = { keyHeld: boolean; controlsShown: boolean; skipLeads: boolean; loading: boolean; overlay: boolean; endScreen: boolean };
+
+export function resolveHiddenPlayerKey(event: { defaultPrevented: boolean; key: string }, state: HiddenPlayerState): HiddenPlayerAction {
   if (event.defaultPrevented || state.overlay || state.endScreen) return null;
   const key = classifyTvKey(event.key);
   if (!key) return null;
   if (state.loading) return key === 'back' ? 'leave' : null;
-  if (state.controlsShown) return null;
+  if (state.controlsShown && !state.skipLeads) return null;
   if (key === 'left' || key === 'rewind') return 'seekBack';
   if (key === 'right' || key === 'fastForward') return 'seekForward';
   if (key === 'playPause' || key === 'play' || key === 'pause') return 'togglePlayAndShow';
-  if (key === 'select' || key === 'up' || key === 'down') return 'showControls';
-  if (key === 'back') return 'leave';
-  return null;
+  if (key === 'up' || key === 'down') return 'showControls';
+  if (key === 'back') return state.controlsShown ? 'hideControls' : 'leave';
+  if (state.keyHeld) return 'ignoreHeldSelect';
+  return state.skipLeads ? 'skip' : 'showControls';
 }
 
 export function tracksMenuEdge(

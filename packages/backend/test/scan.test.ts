@@ -10,6 +10,7 @@ import type { Id } from '../convex/_generated/dataModel';
 import { moveToLibraryNaming } from '../convex/library/naming';
 import { MKV_PROBE, PREPARED_PROBE, seedFile, seedShow, seedUnit } from './fakePrepare';
 import { fakeWorker, type FakeWorker } from './fakeWorker';
+import { waitingMarkersPayloads } from './markersJobs';
 import { asAdmin, drainPool, seedLibraries, setup, useMetadataFakes, worker, type Backend, type Libraries } from './setup';
 
 let t: Backend;
@@ -464,6 +465,15 @@ describe('scan.import', () => {
       expect.arrayContaining(files.flatMap((file) => [720, 480].map((height) => [file._id, file.path, height]))),
     );
     expect(await rungJobs()).toHaveLength(4);
+  });
+
+  test('the scanned files that become Primaries share one detection job for their season', async () => {
+    const scanRunId = await scan(oldShowFiles(3));
+    await importOldShow(scanRunId, false);
+    await drainPool(t);
+    const files = await t.run((ctx) => ctx.db.query('files').collect());
+    expect(files).toHaveLength(3);
+    expect((await waitingMarkersPayloads(t)).map((payload) => payload.files.map(({ fileId }) => fileId))).toEqual([files.map(({ _id }) => _id)]);
   });
 
   test('a file an import recorded meanwhile is not added twice', async () => {

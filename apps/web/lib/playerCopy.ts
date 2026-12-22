@@ -67,6 +67,7 @@ const playOf = ({ source, audio, subtitles, preferences, durationSeconds }: Offl
   subtitles,
   preferences,
   durationSeconds,
+  markers: {},
   linksExpireInMs: Infinity,
 });
 

@@ -20,7 +20,7 @@ import { IMAGE_SIZE, storedUrl, workImages } from '../metadata/images';
 import { titleDetails } from './details';
 import { playableSourcesOf } from './play';
 import { calendarDate, canPlay, episodeAfter, isSpecial, nextEpisode, shownAmong, shownUnitOf, shownUnitsOf, type ShownUnit, unitsOfWork } from './shown';
-import { unitWatch, watchStateOf } from './watch';
+import { timelineOf, unitWatch, UNKNOWN_TIMELINE, watchStateOf } from './watch';
 
 export type WatchedUnit = ShownUnit & { durationSeconds: number | null; watch: UnitWatch; watchedAt: number };
 
@@ -116,8 +116,8 @@ export async function watchedUnitOf(ctx: QueryCtx, entry: ShownUnit, watches: Wa
   const watchedAt = row?.updatedAt ?? 0;
   if (!canPlay(entry)) return { ...entry, durationSeconds: null, watch: { watched: row?.watched ?? false, resumeSeconds: null }, watchedAt };
   const file = await primaryFileOf(ctx, entry.unit._id);
-  const durationSeconds = file && durationSecondsOf(file);
-  return { ...entry, durationSeconds, watch: unitWatch(row, durationSeconds), watchedAt };
+  const timeline = file ? await timelineOf(ctx, entry.unit._id, file) : UNKNOWN_TIMELINE;
+  return { ...entry, durationSeconds: timeline.durationSeconds, watch: unitWatch(row, timeline), watchedAt };
 }
 
 const isWatchedUnit = (entry: ShownUnit | WatchedUnit): entry is WatchedUnit => 'watch' in entry;
