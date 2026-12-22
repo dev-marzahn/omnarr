@@ -21,6 +21,7 @@ import { limits } from '../lib/limits';
 import { pendingPreparationsOf } from '../lib/renditions';
 import { ladderRootOf } from '../pipeline/fileContext';
 import { dropRungsUnder, replaceMissingRung, syncRungs } from '../pipeline/ladder';
+import { checkSeasonsOf } from '../pipeline/markers';
 import { filesUnder } from './naming';
 
 type CheckPayload = Extract<Doc<'jobs'>['payload'] & {}, { action: 'checkLibraryFiles' }>;
@@ -180,6 +181,7 @@ async function markFoundAndPublishAgainOrKeepAsAlternate(ctx: MutationCtx, file:
     await appendEvent(ctx, { unitId, stage: 'system', kind: 'stageFinished', message: `${nameOf(file.path)} is back on disk.` });
   }
   await syncRungs(ctx, file._id, 'retry');
+  if (!file.markers) await checkSeasonsOf(ctx, [file._id]);
   await recomputeUnits(ctx, unitIds);
 }
 

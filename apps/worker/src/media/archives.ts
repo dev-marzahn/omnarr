@@ -1,22 +1,15 @@
-// RAR sets in a download: found by name, listed with
-// `lsar -j`, extracted with `unar` (The Unarchiver, free; RARLAB's `unrar` is
-// non-free and stays out of the image). Always `execFile`, never a shell.
-//
 // The `lsar -j` fields read (unar 1.10.8, Debian trixie): `lsarContents[]` with
 // `XADFileName`, `XADFileSize`, `XADIsDirectory` and `XADIsEncrypted`;
 // `lsarProperties.XADIsEncrypted`; and `lsarError`, non-zero for a damaged
 // set. A set with encrypted headers makes lsar exit 2 with "This archive
 // requires a password to unpack" instead of a listing.
-import { execFile } from 'node:child_process';
 import { mkdir, readdir } from 'node:fs/promises';
 import { join } from 'node:path';
-import { promisify } from 'node:util';
 
 import { DEFAULT_LIMITS } from '@omnarr/contracts';
 
+import { type ChildOutput, childOutput } from '../runtime/child.ts';
 import { JobFailure } from '../runtime/lease.ts';
-
-const run = promisify(execFile);
 
 export type RarListing = {
   entries: { name: string; sizeBytes: number }[];
@@ -30,8 +23,6 @@ type LsarJson = {
   lsarContents?: { XADFileName?: string; XADFileSize?: number; XADIsDirectory?: number; XADIsEncrypted?: number }[];
   lsarProperties?: { XADIsEncrypted?: number };
 };
-
-type ExecError = NodeJS.ErrnoException & { code?: string | number; killed?: boolean; stdout?: string; stderr?: string };
 
 const PART = /^(.*)\.part(\d+)\.rar$/i;
 const RAR = /\.rar$/i;
@@ -73,35 +64,23 @@ export async function findRarSets(dir: string): Promise<string[]> {
   return found.sort();
 }
 
-function missingTool(error: ExecError, tool: string): JobFailure | undefined {
-  return error.code === 'ENOENT' ? new JobFailure('pipelineError', `${tool} is not installed in the worker.`) : undefined;
-}
+const needsPassword = ({ stdout, stderr }: ChildOutput) => NEEDS_PASSWORD.test(`${stdout.toString()}${stderr}`);
 
 /** Lists a set with `lsar -j`. A damaged or incomplete set is `unpackFailed`; one with encrypted headers lists as encrypted and empty. */
-export async function listSet(firstVolume: string, signal?: AbortSignal): Promise<RarListing> {
-  let stdout: string;
-  try {
-    ({ stdout } = await run('lsar', ['-j', firstVolume], {
-      ...(signal ? { signal } : {}),
-      timeout: DEFAULT_LIMITS.unarTimeoutMs,
-      killSignal: 'SIGKILL',
-      maxBuffer: 64 * 1024 * 1024,
-    }));
-  } catch (error) {
-    if (signal?.aborted) throw signal.reason;
-    const failure = error as ExecError;
-    const missing = missingTool(failure, 'lsar');
-    if (missing) throw missing;
-    if (NEEDS_PASSWORD.test(`${failure.stdout ?? ''}${failure.stderr ?? ''}`)) return { entries: [], unpackedBytes: 0, encrypted: true };
-    throw new JobFailure('unpackFailed', `lsar can't read ${firstVolume}: the set is damaged or incomplete.`);
+export async function listSet(firstVolume: string, signal: AbortSignal): Promise<RarListing> {
+  const unreadable = () => new JobFailure('unpackFailed', `lsar can't read ${firstVolume}: the set is damaged or incomplete.`);
+  const output = await childOutput('lsar', ['-j', firstVolume], { signal, timeoutMs: DEFAULT_LIMITS.unarTimeoutMs });
+  if (output.exitCode !== 0) {
+    if (needsPassword(output)) return { entries: [], unpackedBytes: 0, encrypted: true };
+    throw unreadable();
   }
   let listing: LsarJson;
   try {
-    listing = JSON.parse(stdout) as LsarJson;
+    listing = JSON.parse(output.stdout.toString()) as LsarJson;
   } catch {
-    throw new JobFailure('unpackFailed', `lsar can't read ${firstVolume}: the set is damaged or incomplete.`);
+    throw unreadable();
   }
-  if (listing.lsarError) throw new JobFailure('unpackFailed', `lsar can't read ${firstVolume}: the set is damaged or incomplete.`);
+  if (listing.lsarError) throw unreadable();
   const files = (listing.lsarContents ?? []).filter((entry) => entry.XADIsDirectory !== 1);
   const entries = files.map((entry) => ({ name: entry.XADFileName ?? '', sizeBytes: entry.XADFileSize ?? 0 }));
   return {
@@ -120,24 +99,10 @@ export async function listSet(firstVolume: string, signal?: AbortSignal): Promis
 export async function extractSet(firstVolume: string, outDir: string, signal: AbortSignal): Promise<void> {
   if (signal.aborted) throw signal.reason;
   await mkdir(outDir, { recursive: true });
-  try {
-    const pending = run('unar', ['-o', outDir, '-D', '-f', '-q', firstVolume], {
-      signal,
-      timeout: DEFAULT_LIMITS.unarTimeoutMs,
-      killSignal: 'SIGKILL',
-      maxBuffer: 16 * 1024 * 1024,
-    });
-    pending.child.stdin?.end();
-    await pending;
-  } catch (error) {
-    if (signal.aborted) throw signal.reason;
-    const failure = error as ExecError;
-    const missing = missingTool(failure, 'unar');
-    if (missing) throw missing;
-    if (NEEDS_PASSWORD.test(`${failure.stdout ?? ''}${failure.stderr ?? ''}`))
-      throw new JobFailure('passwordProtected', `unar can't extract ${firstVolume}: it needs a password.`);
-    if (failure.killed)
-      throw new JobFailure('unpackFailed', `unar didn't finish extracting ${firstVolume} within ${DEFAULT_LIMITS.unarTimeoutMs / 60_000} min.`);
-    throw new JobFailure('unpackFailed', `unar can't extract ${firstVolume}: the set is damaged or incomplete (exit code ${String(failure.code)}).`);
-  }
+  const output = await childOutput('unar', ['-o', outDir, '-D', '-f', '-q', firstVolume], { signal, timeoutMs: DEFAULT_LIMITS.unarTimeoutMs });
+  if (output.exitCode === 0) return;
+  if (needsPassword(output)) throw new JobFailure('passwordProtected', `unar can't extract ${firstVolume}: it needs a password.`);
+  if (output.timedOut)
+    throw new JobFailure('unpackFailed', `unar didn't finish extracting ${firstVolume} within ${DEFAULT_LIMITS.unarTimeoutMs / 60_000} min.`);
+  throw new JobFailure('unpackFailed', `unar can't extract ${firstVolume}: the set is damaged or incomplete (exit code ${String(output.exitCode)}).`);
 }

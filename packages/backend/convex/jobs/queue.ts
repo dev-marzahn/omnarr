@@ -44,6 +44,8 @@ const enqueueArgs = {
   idempotencyKey: v.string(),
   grabId: v.optional(v.id('grabs')),
   renditionId: v.optional(v.id('renditions')),
+  workId: v.optional(v.id('works')),
+  season: v.optional(v.number()),
   /** Set when a run awaits the job's event. */
   workflowId: v.optional(vWorkflowId),
   /** Claim order within the class, lowest first; only prepare jobs set it. */

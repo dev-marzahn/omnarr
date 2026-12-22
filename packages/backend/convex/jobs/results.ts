@@ -23,10 +23,12 @@ import { appendEvent } from '../lib/events';
 import { workerError } from '../lib/functions';
 import { raiseIssue } from '../lib/issues';
 import { transition, unitsOfGrab } from '../lib/stateMachine';
+import { linkUnits } from '../library/fileUnits';
 import { checked, enqueueFileCheck } from '../library/missingFiles';
 import { moved, renamed } from '../library/naming';
 import { metadataPool } from '../metadata/pool';
 import { rungEnded, rungMade } from '../pipeline/ladder';
+import { checkSeasonsOf, markersEnded } from '../pipeline/markers';
 import { isHeld, prepared, prepareEnded, promoteToPrimary } from '../pipeline/preparation';
 import { targetOf } from '../playback/target';
 import { recordWatchImportEnded, recordWatchImportResult } from '../watchImport/state';
@@ -205,6 +207,7 @@ export async function imported(ctx: MutationCtx, job: Doc<'jobs'>, result: Resul
   const target = await targetOf(ctx, library._id);
 
   const importedUnits = new Set<Id<'units'>>();
+  const newPrimaries: Id<'files'>[] = [];
   for (const file of result.files) {
     const fits = compare(file.probe, target).fits;
     const heldUpgrade = grab.kind === 'upgrade' && (isHeld(file.path) || !fits);
@@ -220,15 +223,17 @@ export async function imported(ctx: MutationCtx, job: Doc<'jobs'>, result: Resul
       release: candidate.parsed,
       candidateId: candidate._id,
     });
-    for (const [part, unitId] of file.unitIds.entries()) {
-      await ctx.db.insert('fileUnits', { fileId, unitId, ...(file.unitIds.length > 1 ? { part: part + 1 } : {}) });
+    await linkUnits(ctx, fileId, file.unitIds);
+    for (const unitId of file.unitIds) {
       await ctx.db.insert('fileVersions', { unitId, fileId, kind, playbackProfileId: library.playbackProfileId, fits });
       importedUnits.add(unitId);
     }
     if (kind === 'primary') {
       await promoteToPrimary(ctx, fileId, file.unitIds, { retireOld: grab.kind === 'upgrade' });
+      newPrimaries.push(fileId);
     }
   }
+  await checkSeasonsOf(ctx, newPrimaries);
 
   const expected = new Set(job.payload.expectedUnits.filter((unit) => !unit.optional).map((unit) => unit.unitId));
   const rows = await ctx.db
@@ -304,6 +309,7 @@ export async function applyResult(ctx: MutationCtx, job: Doc<'jobs'>, result: Jo
   else if (result.class === 'maintenance') await maintenance(ctx, job, result);
   else if (result.class === 'indexer') await indexerAnswered(ctx, job, result);
   else if (result.class === 'watchImport') await recordWatchImportResult(ctx, job._id, result);
+  else if (result.class === 'markers') await markersEnded(ctx, job, result.files);
 }
 
 /**
@@ -408,5 +414,7 @@ export async function applyEnd(
     await recordProviderTest(ctx, job._id, 'failed');
   } else if (payload?.class === 'watchImport' && payload.action === 'import') {
     await recordWatchImportEnded(ctx, job._id, detail);
+  } else if (payload?.class === 'markers' && outcome === 'failed') {
+    await markersEnded(ctx, job, []);
   }
 }

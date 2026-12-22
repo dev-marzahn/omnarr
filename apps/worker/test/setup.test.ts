@@ -124,6 +124,7 @@ test('creates the /data tree with PUID:PGID and 0775, and leaves existing files 
     'ladder',
     'ladder/series',
     'ladder/movies',
+    'fingerprints',
     'library',
     'library/series',
     'library/movies',

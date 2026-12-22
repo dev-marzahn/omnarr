@@ -212,6 +212,18 @@ describe('fail', () => {
     expect(await job(jobId)).toMatchObject({ status: 'failed', failureCode: 'missingArticles', payload: undefined });
   });
 
+  test('a markers job its worker cannot run fails at once, without an Issue', async () => {
+    const onDisk = { path: '/data/library/series/Show/S01E01.mkv', inode: '2049:1' };
+    const fileId = await t.run((ctx) => ctx.db.insert('files', { ...onDisk, sizeBytes: 1, origin: 'download', role: 'source' }));
+    const payload: JobPayload = { class: 'markers', workKind: 'series', files: [{ fileId, ...onDisk, needsMarkers: true }] };
+    const jobId = await enqueue('markers:s1', payload);
+    const leased = await t.mutation(api.jobs.queue.claim, { ...worker, sessionId, class: 'markers', max: 1 });
+    expect(leased).toEqual([{ jobId, class: 'markers', leaseEpoch: 1, payload }]);
+    await t.mutation(api.jobs.queue.fail, { ...worker, jobId, leaseEpoch: 1, failureCode: 'pipelineError', detail: 'x' });
+    expect(await job(jobId)).toMatchObject({ status: 'failed', payload: undefined });
+    expect(await t.run((ctx) => ctx.db.query('issues').collect())).toEqual([]);
+  });
+
   test('diskFull waits 30 minutes without counting an attempt, behind one system Issue', async () => {
     const jobId = await enqueue();
     await claim();

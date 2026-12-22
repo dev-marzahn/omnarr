@@ -65,6 +65,7 @@ import {
   MappingSource,
   MappingSourceName,
   MappingStatus,
+  Markers,
   NumberingReason,
   NumberingScheme,
   Ordering,
@@ -188,6 +189,7 @@ export default defineSchema({
     sizeBytes: v.number(),
     inode: v.string(),
     probe: v.optional(zodToConvex(ProbeSummary)),
+    markers: v.optional(zodToConvex(Markers)),
     origin: v.union(v.literal('download'), v.literal('scan'), v.literal('prepared')),
     everPlayed: v.optional(v.boolean()),
     role: v.union(v.literal('source'), v.literal('rendition')),
@@ -208,6 +210,7 @@ export default defineSchema({
     fileId: v.id('files'),
     unitId: v.id('units'),
     part: v.optional(v.number()),
+    partCount: v.optional(v.number()),
   })
     .index('by_unit', ['unitId'])
     .index('by_file', ['fileId']),
@@ -419,6 +422,9 @@ export default defineSchema({
     idempotencyKey: v.string(),
     grabId: v.optional(v.id('grabs')),
     renditionId: v.optional(v.id('renditions')),
+    workId: v.optional(v.id('works')),
+    season: v.optional(v.number()),
+    seasonAskedAgain: v.optional(v.boolean()),
     workflowId: v.optional(vWorkflowId),
     failureCode: v.optional(zodToConvex(FailureCode)),
     lastError: v.optional(v.string()),
@@ -436,6 +442,7 @@ export default defineSchema({
     .index('by_lease_expiry', ['status', 'leaseExpiresAt'])
     .index('by_lease_owner', ['leaseOwner', 'status'])
     .index('by_idempotency_key', ['idempotencyKey'])
+    .index('by_work_season', ['workId', 'season'])
     // ttl.artifacts clears the job of each artifact it deletes.
     .index('by_artifact', ['artifactStorageId']),
 

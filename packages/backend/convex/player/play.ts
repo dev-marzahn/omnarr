@@ -20,7 +20,7 @@ import { live, pendingRungsOf, withJobs } from '../lib/renditions';
 import { durationSecondsOf, primaryFileOf } from '../library/primary';
 import { type StreamSigner, streamSigner } from '../stream/sign';
 import { preferencesOf } from './preferences';
-import { unitWatch, watchStateOf } from './watch';
+import { timelineOf, unitWatch, watchStateOf } from './watch';
 
 type SubtitleTrack = Omit<PlaySubtitle, 'url'> & { target: StreamTarget };
 type AudioTrack = Omit<PlayAudio, 'remuxUrl'> & { target: StreamTarget };
@@ -164,16 +164,16 @@ export async function playInfo(ctx: MutationCtx, viewerId: string, unitId: Id<'u
   if ('error' in signed) return signed;
   const { files, rungDue, signer } = signed;
   const [primary] = files;
-  const [sources, subtitles, audio, preferences] = await Promise.all([
+  const [sources, subtitles, audio, preferences, timeline] = await Promise.all([
     Promise.all(files.map((file) => signedSource(file, viewerId, signer))),
     signedSubtitles(primary, viewerId, signer),
     Promise.all(audioTracksOf(primary, viewerId).map(async ({ target, ...track }): Promise<PlayAudio> => ({ ...track, remuxUrl: await signer.sign(target) }))),
     preferencesOf(ctx, viewerId),
+    timelineOf(ctx, unitId, primary),
   ]);
   if (!primary.everPlayed) await ctx.db.patch(primary._id, { everPlayed: true });
-  const durationSeconds = durationSecondsOf(primary);
-  const { watched, resumeSeconds } = unitWatch(await watchStateOf(ctx, viewerId, unitId), durationSeconds);
+  const { watched, resumeSeconds } = unitWatch(await watchStateOf(ctx, viewerId, unitId), timeline);
   return {
-    play: { sources, rungDue, subtitles, audio, preferences, linksExpireInMs: signer.expiresAt - now, durationSeconds, resumeSeconds, watched },
+    play: { sources, rungDue, subtitles, audio, preferences, linksExpireInMs: signer.expiresAt - now, ...timeline, resumeSeconds, watched },
   };
 }

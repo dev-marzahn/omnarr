@@ -8,10 +8,12 @@ import { recomputeUnits } from '../convex/lib/derivedState';
 import { enqueueFileCheck, resolveFileMissingOnceAFileOfItPlays as primaryVisible } from '../convex/library/missingFiles';
 import { folderOf } from '../convex/library/naming';
 import { rungPathOf, syncRungs } from '../convex/pipeline/ladder';
+import { checkSeasonsOf } from '../convex/pipeline/markers';
 import { retireOldVersions, start } from '../convex/pipeline/preparation';
 import { playablePrimary } from '../convex/pipeline/upgrades';
 import { PREPARED_PROBE as FITTING_PROBE, prepareWorker, SERIES_ROOT, seedFile, seedShow, seedUnit, WEBDL_PATH, WEBDL_RELEASE } from './fakePrepare';
-import { seedIndexer, seedLibraries, setup, worker, type Backend, type Libraries } from './setup';
+import { markersWorker, waitingMarkersPayloads } from './markersJobs';
+import { seedIndexer, seedLibraries, settleSearches, setup, worker, type Backend, type Libraries } from './setup';
 
 let t: Backend;
 let libraries: Libraries;
@@ -300,6 +302,43 @@ describe('a missing file that comes back', () => {
     expect((await file(fileId))!.missingSince).toBeUndefined();
     expect(await openIssues()).toEqual([]);
     expect((await unit())!.derivedState).toBe('ready');
+  });
+
+  test.each([
+    ['without markers queues its detection job', undefined, true],
+    ['with markers keeps them and queues nothing', { intro: { startSeconds: 10, endSeconds: 70, source: 'fingerprint' as const } }, false],
+  ])('%s', async (_, markers, queued) => {
+    const fileId = await publishedFittingPrimary();
+    await t.run((ctx) => ctx.db.patch(fileId, { markers, missingSince: Date.now() }));
+    await runCheckAsTheWorker();
+    await settleSearches(t);
+    expect((await file(fileId))!.markers).toEqual(markers);
+    expect((await waitingMarkersPayloads(t)).map(({ files }) => files.map((asked) => asked.fileId))).toEqual(queued ? [[fileId]] : []);
+  });
+
+  test('gone and back while a detection job that lists it runs, and left out of the report, it gets one more job', async () => {
+    const fileId = await publishedFittingPrimary();
+    await t.run((ctx) => checkSeasonsOf(ctx, [fileId]));
+    await settleSearches(t);
+    const detection = markersWorker(t, sessionId);
+    const running = await detection.claim();
+    expect(running.payload.files).toMatchObject([{ fileId }]);
+
+    await runCheckAsTheWorker({ missing: [WEBDL_PATH] });
+    await moveFirstMissAnHourBack(fileId);
+    await runCheckAsTheWorker({ missing: [WEBDL_PATH] });
+    expect((await file(fileId))!.missingSince).toBeTypeOf('number');
+    await runCheckAsTheWorker();
+    await settleSearches(t);
+    expect(await waitingMarkersPayloads(t)).toEqual([]);
+
+    await detection.report(running, []);
+    await settleSearches(t);
+    expect(await waitingMarkersPayloads(t)).toMatchObject([{ files: [{ fileId, needsMarkers: true }] }]);
+
+    await detection.report(await detection.claim(), []);
+    await settleSearches(t);
+    expect(await waitingMarkersPayloads(t)).toEqual([]);
   });
 });
 

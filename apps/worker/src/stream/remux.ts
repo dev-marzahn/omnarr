@@ -1,4 +1,6 @@
-import { type ChildProcess, execFile, spawn, type SpawnOptions } from 'node:child_process';
+import { type ChildProcess, spawn, type SpawnOptions } from 'node:child_process';
+
+import { childOutput } from '../runtime/child.ts';
 
 export type Spawn = (command: string, args: readonly string[], options: SpawnOptions) => ChildProcess;
 
@@ -46,14 +48,13 @@ export function firstPresentationSeconds(framemd5: string): number | undefined {
 export function ffmpegRemux(run: Spawn = spawn): Remux {
   return {
     startSeconds: (path, at, signal) =>
-      new Promise((resolve) => {
-        execFile(
-          'ffmpeg',
-          [...seekInput(path, at), '-map', MAIN_VIDEO, '-c', 'copy', '-copyts', '-frames:v', '1', '-f', 'framemd5', 'pipe:1'],
-          { timeout: START_TIMEOUT_MS, signal, killSignal: 'SIGKILL' },
-          (error, stdout) => resolve(error ? undefined : firstPresentationSeconds(stdout)),
-        );
-      }),
+      childOutput('ffmpeg', [...seekInput(path, at), '-map', MAIN_VIDEO, '-c', 'copy', '-copyts', '-frames:v', '1', '-f', 'framemd5', 'pipe:1'], {
+        signal,
+        timeoutMs: START_TIMEOUT_MS,
+      }).then(
+        ({ exitCode, stdout }) => (exitCode === 0 ? firstPresentationSeconds(stdout.toString()) : undefined),
+        () => undefined,
+      ),
     stream: (path, audio, at) =>
       run(
         'ffmpeg',

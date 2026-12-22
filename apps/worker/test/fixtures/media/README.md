@@ -4,7 +4,7 @@ Media and ffprobe output for the worker's tests and the `scan` e2e scenario. See
 
 ## Generated media
 
-[The generator](../../../../../scripts/make-media-fixtures.ts) uses `testsrc2` and `sine` with Homebrew ffmpeg 8.0.1 for these recordings.
+[The generator](../../../../../scripts/make-media-fixtures.ts) uses `testsrc2` and `sine` with Homebrew ffmpeg 8.0.1 for the recordings in this table.
 
 | File              | What it is                                                                                                                                                           | For                                                                                      |
 | ----------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------- |
@@ -21,6 +21,14 @@ The HDR10 file is encoded twice: the first libx265 pass writes the mastering and
 **PGS and VobSub.** ffmpeg has no PGS encoder and can't turn text into bitmaps, so the generator writes a two-event PGS stream byte by byte (`pgs()`: each event a white 100×20 box) and muxes it with `-c:s copy`. The VobSub track is ffmpeg's `dvdsub` encoder run on that PGS stream, with `-fix_sub_duration` so its clearing events end.
 
 The duration mismatch in `cut-short.mkv` exceeds the output check's 2 s tolerance (`durationToleranceMs`).
+
+**A season (`season/`).** `node scripts/make-media-fixtures.ts --season` makes only these three episodes, each 160 s of a black 64×36 picture with mono Opus at 16 kbit/s. The sound is a different random tune in each, except for the same 20 s opening and the same 20 s ending. The tests that fingerprint them need an ffmpeg with the `chromaprint` muxer, such as the worker image's; Homebrew's has none, so they are skipped there.
+
+| File            | Opening                               | Ending       |
+| --------------- | ------------------------------------- | ------------ |
+| `episode-1.mkv` | 3 to 23 s                             | 132 to 152 s |
+| `episode-2.mkv` | 9 to 29 s                             | 126 to 146 s |
+| `episode-3.mkv` | 17.5 to 37.5 s, a cold open before it | 137 to 157 s |
 
 **A 10-minute file** (not committed): `node scripts/make-media-fixtures.ts --long <dir>` also writes `<dir>/hevc-10min.mkv`, 10 minutes of 1920×1080 HEVC Main 10 (libx265 `ultrafast`, 1 Mbit/s) with E-AC-3 5.1 at 384 kbit/s, about 104 MB. For the e2e transcode source, see [Sample media](../../../../../e2e/fakes/usenet/media/README.md).
 

@@ -19,6 +19,7 @@ export type DataLayout = {
   movies: string;
   originals: string;
   ladder: string;
+  fingerprints: string;
 };
 
 export function dataLayout(root = '/data'): DataLayout {
@@ -34,6 +35,7 @@ export function dataLayout(root = '/data'): DataLayout {
     movies: join(root, 'library/movies'),
     originals: join(root, 'originals'),
     ladder: join(root, 'ladder'),
+    fingerprints: join(root, 'fingerprints'),
   };
 }
 

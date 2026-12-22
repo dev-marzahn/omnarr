@@ -26,7 +26,7 @@ import { probe, summarize } from '../src/media/probe.ts';
 import { rungMismatch } from '../src/media/rungCheck.ts';
 import { JobFailure } from '../src/runtime/lease.ts';
 import { FakeBackend } from './fakeBackend.ts';
-import { MEDIA, mediaTools } from './fixtures/media/tools.ts';
+import { MEDIA, mediaTools, REAL_FFMPEG_ON_SHARED_CPU } from './fixtures/media/tools.ts';
 
 const WORK = 'Show (2019) [tmdbid-123]';
 const PRIMARY = 'Show (2019) - S01E02 - Pilot [WEBDL-1080p][h264]-GRP.mkv';
@@ -128,9 +128,8 @@ async function failure(promise: Promise<unknown>): Promise<JobFailure> {
 const ls = async (dir: string) => (await readdir(dir).catch(() => [])).sort((a, b) => a.localeCompare(b));
 const rungResult = (result: unknown) => result as RungResult;
 
-describe.runIf(mediaTools('ffmpeg', 'ffprobe'))('the rung job, with real ffmpeg', () => {
-  const realEncodeOnSharedCpu = { timeout: 20_000 };
-  test('encodes a 1080p Primary to a 720p Rung through staging and keeps both subtitles', realEncodeOnSharedCpu, async () => {
+describe.runIf(mediaTools('ffmpeg', 'ffprobe'))('the rung job, with real ffmpeg', REAL_FFMPEG_ON_SHARED_CPU, () => {
+  test('encodes a 1080p Primary to a 720p Rung through staging and keeps both subtitles', async () => {
     const primary = await placePrimary();
     const result = rungResult(await handler()(await job(primary), ctx()));
 

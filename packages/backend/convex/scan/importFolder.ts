@@ -17,8 +17,10 @@ import type { Doc, Id } from '../_generated/dataModel';
 import { internalMutation, internalQuery, type ActionCtx, type MutationCtx } from '../_generated/server';
 import { subscribeWork } from '../api/library';
 import { recomputeUnits } from '../lib/derivedState';
+import { linkUnits } from '../library/fileUnits';
 import { moveToLibraryNaming, workFolderOf } from '../library/naming';
 import { syncRungs } from '../pipeline/ladder';
+import { checkSeasonsOf } from '../pipeline/markers';
 import { startSearch } from '../pipeline/search';
 import { targetOf } from '../playback/target';
 import { hasPrimary, recount } from './match';
@@ -125,8 +127,8 @@ export async function importFolderOf(
     const moves = movesToLibraryNaming(item.match!, folder, workFolder);
     importedFiles.push(fileId);
     if (moves) moving.push(fileId);
-    for (const [i, unitId] of unitIds.entries()) {
-      await ctx.db.insert('fileUnits', { fileId, unitId, ...(unitIds.length > 1 ? { part: i + 1 } : {}) });
+    await linkUnits(ctx, fileId, unitIds);
+    for (const unitId of unitIds) {
       await ctx.db.insert('fileVersions', {
         unitId,
         fileId,
@@ -141,6 +143,7 @@ export async function importFolderOf(
   }
   for (const fileId of importedFiles) await syncRungs(ctx, fileId, 'import');
   for (const fileId of moving) await moveToLibraryNaming(ctx, fileId);
+  await checkSeasonsOf(ctx, importedFiles);
   await recomputeUnits(ctx, touched);
   await recount(ctx, scanRunId);
   return imported;

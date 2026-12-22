@@ -466,6 +466,38 @@ describe('watchImport backend API and rules', () => {
     expect(secondStatus.run?.viewers).toEqual([{ viewerId: anna.id, resumeImported: 0, watchedImported: 0, keptOmnarr: 6 }]);
   });
 
+  test('a position imported from inside the credits is watched with no resume, except for an earlier episode in the same file', async () => {
+    const showId = await seedShow(t, libraries, { title: 'Harbor Lights' });
+    const first = await seedUnit(t, showId, 1);
+    const last = await seedUnit(t, showId, 2);
+    const path = '/data/library/series/Harbor Lights/Season 01/S01E01-E02.mkv';
+    const { fileId } = await seedFile(t, { unitIds: [first, last], path, probe: PROBE_1000S });
+    await t.run((ctx) => ctx.db.patch(fileId, { markers: { credits: { startSeconds: 800, endSeconds: 990, source: 'chapters' } } }));
+    await settleUnitStates(t);
+    await completeInspect([{ id: 'jf-anna', username: 'Anna', isAdmin: false, resumeCount: 1, watchedCount: 0 }]);
+
+    await runImport({ 'jf-anna': anna.id }, [
+      {
+        viewerId: anna.id,
+        jellyfinUserId: 'jf-anna',
+        jellyfinUsername: 'Anna',
+        kind: 'episode',
+        title: 'Harbor Lights — Double',
+        season: 1,
+        episode: 1,
+        path,
+        fileExists: true,
+        positionSeconds: 850,
+        watched: false,
+        lastPlayedAt: Date.UTC(2026, 0, 10),
+      },
+    ]);
+
+    const watchOf = async (unitId: Id<'units'>) => (await anna.as.query(api.api.player.unit, { unitId }))!.watch;
+    expect(await watchOf(last)).toEqual({ watched: true, resumeSeconds: null });
+    expect(await watchOf(first)).toEqual({ watched: false, resumeSeconds: 850 });
+  });
+
   test('dismiss refuses while running and forgets Jellyfin once finished', async () => {
     await completeInspect([{ id: 'jf-anna', username: 'Anna', isAdmin: false, resumeCount: 1, watchedCount: 0 }]);
     const started = await admin.as.mutation(api.api.watchImport.start, { mapping: { 'jf-anna': anna.id } });

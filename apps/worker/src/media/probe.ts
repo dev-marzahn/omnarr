@@ -1,8 +1,6 @@
 // ffprobe, summarised as the ProbeSummary contract: what the
 // comparison, the file names and the output check read from a file.
-import { execFile } from 'node:child_process';
 import { extname } from 'node:path';
-import { promisify } from 'node:util';
 
 import {
   DEFAULT_LIMITS,
@@ -15,10 +13,8 @@ import {
   TEXT_SUBTITLE_CODECS,
 } from '@omnarr/contracts';
 
+import { childOutput } from '../runtime/child.ts';
 import { JobFailure } from '../runtime/lease.ts';
-import { withTimeout } from '../runtime/timeout.ts';
-
-const run = promisify(execFile);
 
 /** One entry of ffprobe's `side_data_list`, on a stream or a frame. */
 export type FfprobeSideData = { side_data_type?: string } & Record<string, unknown>;
@@ -53,7 +49,7 @@ export type FfprobeOutput = {
   streams?: FfprobeStream[];
 };
 
-const STREAM_ARGS = ['-v', 'error', '-print_format', 'json', '-show_format', '-show_streams'];
+export const STREAM_ARGS = ['-v', 'error', '-print_format', 'json', '-show_format', '-show_streams'];
 const FRAME_ARGS = [
   '-v',
   'error',
@@ -218,24 +214,25 @@ export function summarize(output: FfprobeOutput, frameSideData?: FfprobeSideData
  * path, never a URL.
  */
 export async function probe(path: string, signal: AbortSignal, options: { timeoutMs?: number } = {}): Promise<ProbeSummary> {
-  const ffprobe = async (args: string[]) =>
-    withTimeout(signal, options.timeoutMs ?? DEFAULT_LIMITS.ffprobeTimeoutMs, async (combined) => {
-      const { stdout } = await run('ffprobe', [...args, path], {
-        signal: combined,
-        killSignal: 'SIGKILL',
-        maxBuffer: 16 * 1024 * 1024,
-      });
-      return JSON.parse(stdout) as unknown;
-    });
+  const output = await ffprobe<FfprobeOutput>(STREAM_ARGS, path, signal, options.timeoutMs);
+  const video = output.streams?.find((stream) => stream.codec_type === 'video' && stream.disposition?.attached_pic !== 1);
+  if (video?.color_transfer !== 'smpte2084') return summarize(output);
+  const { frames } = await ffprobe<{ frames?: { side_data_list?: FfprobeSideData[] }[] }>(FRAME_ARGS, path, signal, options.timeoutMs);
+  return summarize(output, frames?.[0]?.side_data_list ?? []);
+}
+
+export async function ffprobe<Output>(
+  args: readonly string[],
+  path: string,
+  signal: AbortSignal,
+  timeoutMs: number = DEFAULT_LIMITS.ffprobeTimeoutMs,
+): Promise<Output> {
+  const unreadable = () => new JobFailure('fakeOrWrongContent', `ffprobe can't read ${path}.`);
+  const { exitCode, stdout } = await childOutput('ffprobe', [...args, path], { signal, timeoutMs });
+  if (exitCode !== 0) throw unreadable();
   try {
-    const output = (await ffprobe(STREAM_ARGS)) as FfprobeOutput;
-    const video = output.streams?.find((stream) => stream.codec_type === 'video' && stream.disposition?.attached_pic !== 1);
-    if (video?.color_transfer !== 'smpte2084') return summarize(output);
-    const frames = (await ffprobe(FRAME_ARGS)) as { frames?: { side_data_list?: FfprobeSideData[] }[] };
-    return summarize(output, frames.frames?.[0]?.side_data_list ?? []);
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === 'ENOENT') throw new JobFailure('pipelineError', 'ffprobe is not installed in the worker.');
-    if (signal.aborted) throw error;
-    throw new JobFailure('fakeOrWrongContent', `ffprobe can't read ${path}.`);
+    return JSON.parse(stdout.toString()) as Output;
+  } catch {
+    throw unreadable();
   }
 }
