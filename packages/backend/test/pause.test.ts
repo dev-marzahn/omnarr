@@ -1,8 +1,9 @@
 // A run that can't replay pauses instead of failing. The
 // pause is real: the run's record lists a migration the code doesn't have.
+import type { WorkflowId } from '@dev-marzahn/convex-workflow-migrations';
 import { beforeEach, describe, expect, test } from 'vite-plus/test';
 
-import { internal } from '../convex/_generated/api';
+import { components, internal } from '../convex/_generated/api';
 import type { Id } from '../convex/_generated/dataModel';
 import { WEBDL_PROBE } from './fakePrepare';
 import type { FakeWorker } from './fakeWorker';
@@ -28,6 +29,29 @@ async function pause() {
   await w.completed(await h.activeDownload());
   await h.settle();
 }
+
+async function pausedGrabs(count: number): Promise<Id<'grabs'>[]> {
+  const { _id, _creationTime, ...fields } = await grab();
+  return h.t.run(async (ctx) => {
+    const ids: Id<'grabs'>[] = [];
+    for (let n = 0; n < count; n++) {
+      const workflowId = `paused-run-${n}` as WorkflowId;
+      ids.push(await ctx.db.insert('grabs', { ...fields, workflowId, pausedAt: Date.now() }));
+      await ctx.runMutation(components.workflowMigrations.runs.save, { workflowId, applied: [], overlay: [] });
+      await ctx.runMutation(components.workflowMigrations.runs.pause, {
+        workflowId,
+        workflow: 'pipeline/workflow:pipelineRun',
+        reason: 'mismatch',
+        detail: 'A call does not match its recorded step.',
+        handle: 'unused',
+        generationNumber: 0,
+      });
+    }
+    return ids;
+  });
+}
+
+const grabsWithPausedAt = async () => new Set((await h.all('grabs')).filter((row) => row.pausedAt !== undefined).map((row) => row._id));
 
 async function playable() {
   const unitId = (await h.unit(workId, 1, 1))._id;
@@ -84,5 +108,18 @@ describe('a paused run', () => {
     expect((await grab()).pausedAt).toBeUndefined();
     expect((await h.all('issues'))[0]!.state).toBe('resolved');
     expect((await h.unit(workId, 1, 1)).derivedState).toBe('importing');
+  });
+
+  test('among more than a hundred paused runs, supervision resumes only the Grabs whose pause has ended', async () => {
+    const stillPaused = await pausedGrabs(150);
+    await pause();
+    const newest = await grab();
+    await h.t.mutation(internal.jobs.queue.supervise, {});
+    expect(await grabsWithPausedAt()).toEqual(new Set([...stillPaused, newest._id]));
+
+    await h.fixReplay(newest.workflowId!);
+    await h.fixReplay((await h.get(stillPaused[0]!))!.workflowId!);
+    await h.t.mutation(internal.jobs.queue.supervise, {});
+    expect(await grabsWithPausedAt()).toEqual(new Set(stillPaused.slice(1)));
   });
 });
