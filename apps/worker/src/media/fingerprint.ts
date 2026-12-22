@@ -9,6 +9,7 @@ export type Fingerprint = Uint32Array<ArrayBuffer>;
 export const POINT_SECONDS = 1365 / 11025;
 const SECONDS_BEFORE_FIRST_POINT = 2.6;
 const TOLERATED_LOSS_SECONDS = 2;
+const ONLY_FFMPEG_8_FALSE_ALARM_AFTER_THE_LAST_OPUS_PACKET = /^\[opus @ \S+\] Error parsing Opus packet header\.\n$/;
 
 export const fingerprintFrom = (bytes: Buffer): Fingerprint => new Uint32Array(new Uint8Array(bytes).buffer);
 
@@ -18,6 +19,8 @@ function coversWindow(print: Fingerprint, { lengthSeconds }: Window): boolean {
   const heardSeconds = SECONDS_BEFORE_FIRST_POINT + print.length * POINT_SECONDS;
   return heardSeconds >= lengthSeconds - TOLERATED_LOSS_SECONDS;
 }
+
+const reportsAnError = (stderr: string): boolean => stderr !== '' && !ONLY_FFMPEG_8_FALSE_ALARM_AFTER_THE_LAST_OPUS_PACKET.test(stderr);
 
 export async function fingerprint(path: string, audioStream: number, window: Window, signal: AbortSignal): Promise<Fingerprint> {
   const unreadable = () => new JobFailure('fakeOrWrongContent', `ffmpeg can't fingerprint ${path}.`);
@@ -29,7 +32,7 @@ export async function fingerprint(path: string, audioStream: number, window: Win
   const { exitCode, stdout, stderr } = await childOutput('ffmpeg', args, { signal, timeoutMs: DEFAULT_LIMITS.fingerprintTimeoutMs, nice: true });
   if (exitCode !== 0) throw unreadable();
   const print = fingerprintFrom(stdout);
-  const cutShortByAnError = stderr !== '' && !coversWindow(print, window);
+  const cutShortByAnError = reportsAnError(stderr) && !coversWindow(print, window);
   if (cutShortByAnError) throw unreadable();
   return print;
 }

@@ -18,7 +18,7 @@ import { JobFailure } from '../src/runtime/lease.ts';
 import { expectMarker, expectThemeAt } from './expectMarker.ts';
 import { FakeBackend } from './fakeBackend.ts';
 import { SEASON } from './fixtures/media/season.ts';
-import { ffmpegMuxer, MEDIA, mediaTools } from './fixtures/media/tools.ts';
+import { ffmpegMuxer, MEDIA, mediaTools, REAL_FFMPEG_ON_SHARED_CPU } from './fixtures/media/tools.ts';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
@@ -57,7 +57,9 @@ async function libraryListing(): Promise<string[]> {
   return await Promise.all(names.sort().map(async (name) => `${name} ${(await stat(join(layout.library, name))).mtimeMs}`));
 }
 
-describe.runIf(mediaTools('ffmpeg', 'ffprobe') && ffmpegMuxer('chromaprint'))('the markers job, with real ffmpeg', () => {
+const ffmpeg = (...args: string[]) => promisify(execFile)('ffmpeg', ['-v', 'error', ...args]);
+
+describe.runIf(mediaTools('ffmpeg', 'ffprobe') && ffmpegMuxer('chromaprint'))('the markers job, with real ffmpeg', REAL_FFMPEG_ON_SHARED_CPU, () => {
   const real = { deps: { readTimeline, fingerprint } };
   const EPISODES = ['episode-1.mkv', 'episode-2.mkv', 'episode-3.mkv'];
   const [FIRST, SECOND, THIRD] = SEASON;
@@ -87,7 +89,7 @@ describe.runIf(mediaTools('ffmpeg', 'ffprobe') && ffmpegMuxer('chromaprint'))('t
       ';FFMETADATA1\n[CHAPTER]\nTIMEBASE=1/1\nSTART=2\nEND=22\ntitle=Opening\n[CHAPTER]\nTIMEBASE=1/1\nSTART=22\nEND=160\ntitle=Episode\n',
     );
     const [plain, titled] = [join(MEDIA, 'season', 'episode-1.mkv'), join(season(), 'titled.mkv')];
-    await promisify(execFile)('ffmpeg', ['-v', 'error', '-i', plain, '-i', chapters, '-map', '0', '-map_chapters', '1', '-c', 'copy', titled]);
+    await ffmpeg('-i', plain, '-i', chapters, '-map', '0', '-map_chapters', '1', '-c', 'copy', titled);
     const markers = await markersByFile([await libraryFile('titled.mkv'), ...files.slice(1)], real);
     expect(markers['titled.mkv']?.intro).toEqual({ startSeconds: 2, endSeconds: 22, source: 'chapters' });
     expectThemeAt(markers['titled.mkv']?.credits, FIRST.endingAt);
@@ -97,7 +99,7 @@ describe.runIf(mediaTools('ffmpeg', 'ffprobe') && ffmpegMuxer('chromaprint'))('t
     const files = await placeSeason();
     await writeFile(join(season(), 'broken.mkv'), 'not a video');
     const silent = join(season(), 'silent.mkv');
-    await promisify(execFile)('ffmpeg', ['-v', 'error', '-i', join(MEDIA, 'season', 'episode-1.mkv'), '-an', '-c', 'copy', silent]);
+    await ffmpeg('-i', join(MEDIA, 'season', 'episode-1.mkv'), '-an', '-c', 'copy', silent);
     const markers = await markersByFile([await libraryFile('broken.mkv'), await libraryFile('silent.mkv'), ...files], real);
     expect(Object.keys(markers)).toEqual(EPISODES);
     expectThemeAt(markers['episode-1.mkv']?.intro, FIRST.openingAt);
@@ -119,11 +121,21 @@ describe.runIf(mediaTools('ffmpeg', 'ffprobe') && ffmpegMuxer('chromaprint'))('t
     expect(await readdir(layout.fingerprints)).toHaveLength(printsOfWholeEpisodes);
   });
 
+  test('an episode with damaged sound near its end is left out, and the others are still marked', async () => {
+    const damage = "noise=amount='if(between(pts*tb,100,131),8,0)'";
+    const source = join(MEDIA, 'season', 'episode-1.mkv');
+    await ffmpeg('-i', source, '-c', 'copy', '-bsf:a', damage, join(season(), 'damaged.mkv'));
+    const whole = await Promise.all(EPISODES.slice(1).map(placeEpisode));
+    const markers = await markersByFile([await libraryFile('damaged.mkv'), ...whole], real);
+    expect(Object.keys(markers)).toEqual(EPISODES.slice(1));
+    expectThemeAt(markers['episode-2.mkv']?.credits, SECOND.endingAt);
+  });
+
   test('episodes whose sound ends before the picture are reported with what was heard, and an empty print is not kept', async () => {
     const withSoundUntil = async (name: string, seconds: number) => {
       const source = join(MEDIA, 'season', name);
       const inputs = ['-i', source, '-t', `${seconds}`, '-i', source];
-      await promisify(execFile)('ffmpeg', ['-v', 'error', ...inputs, '-map', '0:v', '-map', '1:a', '-c', 'copy', join(season(), name)]);
+      await ffmpeg(...inputs, '-map', '0:v', '-map', '1:a', '-c', 'copy', join(season(), name));
       return await libraryFile(name);
     };
     const files = [await withSoundUntil('episode-1.mkv', 150), await withSoundUntil('episode-2.mkv', 60), await placeEpisode('episode-3.mkv')];
@@ -141,7 +153,7 @@ describe.runIf(mediaTools('ffmpeg', 'ffprobe') && ffmpegMuxer('chromaprint'))('t
     const silencedAt = async (name: string, silentAt: number) => {
       const silence = `volume=0:enable='between(t,${silentAt},${silentAt + 19})'`;
       const source = join(MEDIA, 'season', name);
-      await promisify(execFile)('ffmpeg', ['-v', 'error', ...storyOnly, '-i', source, '-vn', '-af', silence, '-c:a', 'libopus', join(season(), name)]);
+      await ffmpeg(...storyOnly, '-i', source, '-vn', '-af', silence, '-c:a', 'libopus', join(season(), name));
       return await libraryFile(name);
     };
     const files = [await silencedAt('episode-1.mkv', 1), await silencedAt('episode-2.mkv', 3)];
