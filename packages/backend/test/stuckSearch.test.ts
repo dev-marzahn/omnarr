@@ -1,9 +1,12 @@
 import { createNyaaHandler, type NyaaHandler } from '@omnarr/e2e/fakes/nyaa';
 import { jojoParts, SERIES } from '@omnarr/e2e/fakes/tmdb/fixtures';
+import { v } from 'convex/values';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vite-plus/test';
 
 import { api, internal } from '../convex/_generated/api';
 import type { Doc, Id } from '../convex/_generated/dataModel';
+import { internalMutation } from '../convex/_generated/server';
+import * as pacing from '../convex/indexers/pacing';
 import { CONVEX_ACTION_LIMIT_MS } from '../convex/lib/limits';
 import { type SearchTrigger, startSearch } from '../convex/pipeline/search';
 import { WEBDL_PROBE } from './fakePrepare';
@@ -26,14 +29,28 @@ import {
 } from './setup';
 
 const MINUTE = 60_000;
+const OTHER_NYAA = 'other-nyaa.fake';
+const WRITE_CONFLICT =
+  'Documents read from or written to the "indexerPacing" table changed while this mutation was being run and on every subsequent retry. See https://docs.convex.dev/error#1';
 
 let t: Backend;
 let admin: Awaited<ReturnType<typeof asAdmin>>;
 let libraries: Libraries;
+let reservationError: (indexerId: Id<'indexers'>) => string | undefined;
+
+const reserveUnlessItFails = internalMutation({
+  args: { indexerId: v.id('indexers'), intervalMs: v.number(), longestWaitMs: v.number() },
+  handler: async (ctx, { indexerId, intervalMs, longestWaitMs }) => {
+    const message = reservationError(indexerId);
+    if (message) throw new Error(message);
+    return await pacing.reserveSlot(ctx, indexerId, intervalMs, longestWaitMs);
+  },
+});
 
 beforeEach(async () => {
   vi.useFakeTimers();
-  t = setup();
+  reservationError = () => undefined;
+  t = setup({ '../convex/indexers/pacing.ts': async () => ({ ...pacing, reserve: reserveUnlessItFails }) });
   admin = await asAdmin(t);
   libraries = await seedLibraries(t);
 });
@@ -91,27 +108,33 @@ const bookNyaaSlotsAhead = (ms: number) =>
 
 type SteelBallRun = {
   fake: NyaaHandler;
+  otherNyaa: NyaaHandler;
   s6e2: Doc<'units'>;
   otherSearchesKeepNyaaSlotsBookedFor: (slotWaitMs: number) => Promise<void>;
+  whenNyaaIsAsked: (effect: () => Promise<unknown>) => void;
   nyaaStopsAnswering: () => void;
 };
 
 async function steelBallRunWhoseEpisodeSearchSendsThreeNyaaRequests(): Promise<SteelBallRun> {
-  let otherSearchesBookAheadMs = 0;
+  let effectOfAsking: () => Promise<unknown> = async () => undefined;
   let answering = true;
   const fake = createNyaaHandler({ items: [], origin: 'https://nyaa.fake' });
+  const otherNyaa = createNyaaHandler({ items: [], origin: `https://${OTHER_NYAA}` });
   const nyaaWithOtherSearches = async (request: Request) => {
     if (!answering) return new Promise<Response>(() => {});
     const response = await fake.handle(request);
-    if (otherSearchesBookAheadMs > 0) await bookNyaaSlotsAhead(otherSearchesBookAheadMs);
+    await effectOfAsking();
     return response;
+  };
+  const whenNyaaIsAsked = (effect: () => Promise<unknown>) => {
+    effectOfAsking = effect;
   };
   await seedAnimeLists(t);
   await seedXemList(t, [7700009]);
   useFetchFakes({
     series: [...SERIES, jojoParts()],
     xem: { shows: { 7700009: { all: jojoPartsShape, names: jojoPartsNames } } },
-    indexers: { 'nyaa.fake': nyaaWithOtherSearches },
+    indexers: { 'nyaa.fake': nyaaWithOtherSearches, [OTHER_NYAA]: otherNyaa.handle },
   });
   await fetchXem(t);
   await seedNyaa(t);
@@ -128,11 +151,13 @@ async function steelBallRunWhoseEpisodeSearchSendsThreeNyaaRequests(): Promise<S
   const s6e2 = (await unitsOf(workId)).find((u) => u.tmdbSeason === 6 && u.tmdbEpisode === 2)!;
   return {
     fake,
+    otherNyaa,
     s6e2,
     otherSearchesKeepNyaaSlotsBookedFor: async (slotWaitMs) => {
-      otherSearchesBookAheadMs = slotWaitMs;
+      whenNyaaIsAsked(() => bookNyaaSlotsAhead(slotWaitMs));
       await bookNyaaSlotsAhead(slotWaitMs);
     },
+    whenNyaaIsAsked,
     nyaaStopsAnswering: () => {
       answering = false;
     },
@@ -162,6 +187,71 @@ describe('an anime episode search behind a full Nyaa queue', () => {
     await t.mutation(internal.pipeline.search.start, { unitIds: [s6e2._id], trigger: 'manual' });
     await settleSearches(t);
     expect(fake.requests.length - asked).toBe(3);
+  });
+});
+
+describe('episode searches that start together on Nyaa', () => {
+  test('all finish with every request sent an interval apart, though their slot reservations lose write conflicts', async () => {
+    const { fake, s6e2 } = await steelBallRunWhoseEpisodeSearchSendsThreeNyaaRequests();
+    const intervalMs = 2_000;
+    process.env.OMNARR_TEST_LIMITS = JSON.stringify({ nyaaIntervalMs: intervalMs });
+    const season = (await unitsOf(s6e2.workId)).filter((u) => u.tmdbSeason === 6).map((u) => u._id);
+    const asked = fake.requests.length;
+    let conflictsLeft = 2 * season.length;
+    reservationError = () => (conflictsLeft-- > 0 ? WRITE_CONFLICT : undefined);
+
+    const { attemptIds } = await t.run((ctx) => startSearch(ctx, season, 'manual', { perUnit: true }));
+    await settleSearches(t);
+
+    expect(attemptIds).toHaveLength(3);
+    for (const attemptId of attemptIds) expect(await attempt(attemptId)).toMatchObject({ state: 'noAcceptable', indexerResults: [{ status: 'ok', pages: 3 }] });
+    const sentAt = fake.requests.slice(asked).map((request) => request.at);
+    expect(sentAt).toHaveLength(9);
+    for (const [i, at] of sentAt.slice(1).entries()) expect(at - sentAt[i]!).toBeGreaterThanOrEqual(intervalMs);
+  });
+});
+
+describe('a search that hits an unexpected error', () => {
+  test("on one indexer, picks from the others' results and records that indexer as failed", async () => {
+    const { otherNyaa, s6e2 } = await steelBallRunWhoseEpisodeSearchSendsThreeNyaaRequests();
+    otherNyaa.setItems([
+      {
+        id: 1,
+        title: "[SubsPlease] STEEL BALL RUN JoJo's Bizarre Adventure - 02 (1080p) [ABCD0001].mkv",
+        infoHash: '1'.repeat(40),
+        size: '1.4 GiB',
+        publishedAt: '2026-03-14T18:30:00Z',
+        seeders: 20,
+        leechers: 2,
+      },
+    ]);
+    const nyaaId = await t.run(async (ctx) => (await ctx.db.query('indexers').first())!._id);
+    const otherId = await seedNyaa(t, { host: OTHER_NYAA, name: 'Other' });
+    reservationError = (indexerId) => (indexerId === nyaaId ? 'unexpected' : undefined);
+
+    const [attemptId] = await t.mutation(internal.pipeline.search.start, { unitIds: [s6e2._id], trigger: 'manual' });
+    await settleSearches(t);
+
+    const ended = await attempt(attemptId!);
+    expect(ended.state).toBe('picked');
+    expect(ended.indexerResults).toHaveLength(2);
+    expect(ended.indexerResults).toContainEqual({ indexerId: nyaaId, status: 'error', count: 0, pages: 0, failureCode: 'indexerError' });
+    expect(ended.indexerResults).toContainEqual(expect.objectContaining({ indexerId: otherId, status: 'ok', count: 1 }));
+  });
+
+  test('in its pick, ends failed at once, and its Unit is Wanted again', async () => {
+    const { s6e2, whenNyaaIsAsked } = await steelBallRunWhoseEpisodeSearchSendsThreeNyaaRequests();
+    whenNyaaIsAsked(() =>
+      t.run(async (ctx) => {
+        const work = (await ctx.db.get(s6e2.workId))!;
+        if (await ctx.db.get(work.releaseProfileId)) await ctx.db.delete(work.releaseProfileId);
+      }),
+    );
+    const [attemptId] = await t.mutation(internal.pipeline.search.start, { unitIds: [s6e2._id], trigger: 'manual' });
+    await settleSearches(t);
+
+    expect((await attempt(attemptId!)).state).toBe('failed');
+    expect((await unit(s6e2._id)).derivedState).toBe('wanted');
   });
 });
 
