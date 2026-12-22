@@ -7,6 +7,8 @@ import { fileURLToPath } from 'node:url';
 
 export const MEDIA = fileURLToPath(new URL('.', import.meta.url));
 
+export const REAL_FFMPEG_ON_SHARED_CPU = { timeout: 20_000 };
+
 /** True when every named tool runs; false (with a notice) or a throw when one is missing. */
 export function mediaTools(...names: string[]): boolean {
   return allPresent(names.filter((name) => (spawnSync(name, ['-h'], { stdio: 'ignore' }).error as NodeJS.ErrnoException | undefined)?.code === 'ENOENT'));
