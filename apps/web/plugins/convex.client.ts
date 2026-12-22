@@ -6,12 +6,16 @@ import { ConvexClient } from 'convex/browser';
 import { useUrls } from '~/composables/useShell';
 import { makeAuthClient } from '~/lib/authClient';
 import { connectConvexAuth, type SessionAuth } from '~/lib/convexAuth';
+import { createConvexConnection } from '~/lib/convexConnection';
 
 export default defineNuxtPlugin(() => {
   // Read at the web container's start, or built from this page's address.
   const urls = useUrls();
   const auth = makeAuthClient(urls.convexSite);
-  const convex = new ConvexClient(urls.convex);
+  const convex = createConvexConnection(() => new ConvexClient(urls.convex, { unsavedChangesWarning: false }));
+  window.addEventListener('beforeunload', (event) => {
+    if (convex.connectionState().hasInflightRequests) event.preventDefault();
+  });
   connectConvexAuth(convex, auth as unknown as SessionAuth);
   return { provide: { auth, convex } };
 });

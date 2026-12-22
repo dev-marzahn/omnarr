@@ -27,7 +27,17 @@ import {
   writeBackup,
   type Deployment,
 } from './stack.ts';
-import { adminCalls, approveOnPhone, PAGE_MS, readDeviceCode, saveShot, signedInAdmin, subscribeToSeasonOne, type Viewer } from './viewer.ts';
+import {
+  adminCalls,
+  approveOnPhone,
+  PAGE_MS,
+  readDeviceCode,
+  saveShot,
+  signedInAdmin,
+  subscribeToSeasonOne,
+  switchableBackend,
+  type Viewer,
+} from './viewer.ts';
 
 const TV_FROM_COMMIT = '9d9ec897';
 const TV_USER_AGENT = 'Mozilla/5.0 (Linux; Android 11) AppleWebKit/537.36 Chrome/131.0.0.0 OmnarrTV/1.0';
@@ -296,3 +306,108 @@ test('keys alone set a PIN, add a second Viewer, and drive the picker and PIN sc
   await tvPage.keyboard.press('Enter');
   await waitForTvHomeAs(tvPage, VIEWER_TWO.username);
 }, 180_000);
+
+const unreachableDialog = (page: Page) => page.getByRole('dialog', { name: "Can't reach omnarr", exact: true });
+const unreachableAlert = (page: Page) => page.getByRole('alert').filter({ hasText: "Can't reach omnarr" });
+const focusedText = (page: Page) => page.evaluate(() => document.activeElement?.textContent?.trim() ?? '');
+
+test('a TV that opens without its server says so, and Try again opens the page with the same Viewer', async (ctx) => {
+  after(ctx, 'keys alone set a PIN');
+
+  const backend = await switchableBackend(tvPage, d);
+  await tvPage.addInitScript(() => {
+    const shell = window as Window & { OmnarrTV?: { changeServer(): void }; changeServerCalls?: number };
+    shell.changeServerCalls = 0;
+    shell.OmnarrTV = { changeServer: () => void (shell.changeServerCalls! += 1) };
+  });
+
+  backend.fail('refused');
+  await tvPage.reload();
+  await tvPage.getByText('Connecting to omnarr…', { exact: true }).waitFor();
+  await saveShot(tvPage, 'tv', '08-tv-connecting.png');
+  await unreachableDialog(tvPage).waitFor();
+  await expect.poll(() => focusedText(tvPage)).toBe('Try again');
+  await saveShot(tvPage, 'tv', '09-tv-unreachable.png');
+
+  await tvPage.keyboard.press('ArrowRight');
+  expect(await focusedText(tvPage)).toBe('Change server');
+  await tvPage.keyboard.press('Enter');
+  expect(await tvPage.evaluate(() => (window as Window & { changeServerCalls?: number }).changeServerCalls)).toBe(1);
+
+  await tvPage.keyboard.press('ArrowLeft');
+  await tvPage.keyboard.press('Enter');
+  expect(await focusedText(tvPage)).toBe('Trying…');
+  await tvPage.getByText("still doesn't answer").waitFor();
+  expect(await focusedText(tvPage)).toBe('Try again');
+
+  backend.recover();
+  await tvPage.keyboard.press('Enter');
+  await waitForTvHomeAs(tvPage, VIEWER_TWO.username);
+  expect(await unreachableDialog(tvPage).count()).toBe(0);
+}, 120_000);
+
+test('a TV whose server stops answering during the start gets the message, never the code screen', async (ctx) => {
+  after(ctx, 'keys alone set a PIN');
+
+  const [launchPage, codePage] = [await tvContext.newPage(), await tvContext.newPage()];
+  const [launchBackend, codeBackend] = [await switchableBackend(launchPage, d), await switchableBackend(codePage, d)];
+  launchBackend.fail('viewerCheckSilent');
+  codeBackend.fail('refused');
+  await Promise.all([launchPage.goto('/watch'), codePage.goto('/tv/code')]);
+
+  await Promise.all([unreachableDialog(launchPage).waitFor(), unreachableDialog(codePage).waitFor()]);
+  expect(new URL(launchPage.url()).pathname).toBe('/watch');
+  expect(await codePage.getByRole('dialog').count()).toBe(1);
+  await expect.poll(() => focusedText(codePage)).toBe('Try again');
+  expect(await launchPage.getByRole('button', { name: 'Change server' }).count()).toBe(0);
+
+  launchBackend.recover();
+  codeBackend.recover();
+  await launchPage.keyboard.press('Enter');
+  await launchPage.waitForURL((url) => url.pathname === '/tv/who');
+  await launchPage.locator('button.tv-tile', { hasText: VIEWER_TWO.username }).waitFor();
+  await readDeviceCode(codePage);
+  expect(await codePage.getByRole('dialog').count()).toBe(0);
+  await Promise.all([launchPage.close(), codePage.close()]);
+}, 120_000);
+
+test('a desktop browser says it cannot reach the server however it is missing, and opens the page once it answers', async (ctx) => {
+  after(ctx, 'a pre-epic profile ticking Jellyfin Android and Fire TV');
+
+  await Promise.all(
+    (['refused', 'websocketClosed', 'silent'] as const).map(async (outage) => {
+      const page = await browser.newPage({ baseURL: d.webUrl });
+      const backend = await switchableBackend(page, d);
+      backend.fail(outage);
+      await page.goto('/login');
+      await unreachableAlert(page).waitFor();
+      backend.recover();
+      await page.getByRole('button', { name: 'Sign in', exact: true }).waitFor({ timeout: PAGE_MS });
+      expect(await unreachableAlert(page).count()).toBe(0);
+      await page.close();
+    }),
+  );
+
+  const page = await signedInAdmin(browser, d, { width: 1440, height: 900 });
+  const backend = await switchableBackend(page, d);
+  backend.fail('refused');
+  await page.goto('/settings/playback/movies');
+  await unreachableAlert(page).waitFor();
+  await saveShot(page, 'tv', '10-desktop-unreachable.png');
+  await page.setViewportSize({ width: 390, height: 844 });
+  await saveShot(page, 'tv', '11-phone-unreachable.png');
+
+  await page.keyboard.press('Tab');
+  expect(await focusedText(page)).toBe('Try again');
+  await page.keyboard.press('Enter');
+  expect(await focusedText(page)).toBe('Trying…');
+  await saveShot(page, 'tv', '12-phone-trying.png');
+  await page.getByText("still doesn't answer").waitFor();
+  expect(await focusedText(page)).toBe('Try again');
+
+  backend.recover();
+  await page.keyboard.press('Enter');
+  await page.getByText('Devices you watch on', { exact: true }).waitFor();
+  expect(new URL(page.url()).pathname).toBe('/settings/playback/movies');
+  await page.close();
+}, 120_000);
