@@ -108,12 +108,12 @@ describe('createRouteInputs', () => {
     expect((await inputs.read()).role).toBeNull();
   });
 
-  test('a failed session check counts as signed out and is asked again next time', async () => {
+  test('a failed session check is no answer, not signed out, and is asked again next time', async () => {
     const { session, answer } = fakeSession(new Error('backend away'));
     const { setup } = fakeState(DONE);
     const inputs = createRouteInputs(session, setup);
 
-    expect((await inputs.read()).role).toBeNull();
+    await expect(inputs.read()).rejects.toThrow('backend away');
     answer('admin');
     expect((await inputs.read()).role).toBe('admin');
   });
