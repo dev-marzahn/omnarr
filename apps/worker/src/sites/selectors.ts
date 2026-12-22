@@ -12,9 +12,17 @@
 import { type Cheerio, type CheerioAPI, load } from 'cheerio';
 import type { AnyNode, Element } from 'domhandler';
 
-export type Dom = { $: CheerioAPI; xml: boolean };
+export type Dom = { $: CheerioAPI };
 
-export const parseDom = (body: string, xml: boolean): Dom => ({ $: load(body, xml ? { xml: { xmlMode: true, decodeEntities: true } } : {}), xml });
+const localName = (name: string) => name.slice(name.indexOf(':') + 1);
+
+function loadXmlWithLocalNames(body: string): CheerioAPI {
+  const $ = load(body, { xml: { xmlMode: true, decodeEntities: true } });
+  for (const element of $.root().find('*')) element.name = localName(element.name);
+  return $;
+}
+
+export const parseDom = (body: string, xml: boolean): Dom => ({ $: xml ? loadXmlWithLocalNames(body) : load(body) });
 
 /** The first element `selector` matches at or under `element`, or undefined. */
 export function querySelector(dom: Dom, element: Cheerio<AnyNode>, selector: string): Cheerio<Element> | undefined {

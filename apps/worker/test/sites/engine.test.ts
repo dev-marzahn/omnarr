@@ -262,6 +262,77 @@ describe('a JSON site', () => {
   });
 });
 
+const feedYml = (type: 'xml' | 'html') => `---
+id: feedsite
+name: Feed Site
+description: "A made-up feed for tests"
+language: en-US
+type: public
+encoding: UTF-8
+links:
+  - https://feed.test/
+caps:
+  categorymappings:
+    - {id: anime, cat: TV/Anime, desc: "Anime"}
+  modes:
+    search: [q]
+search:
+  paths:
+    - path: feed
+      response:
+        type: ${type}
+  rows:
+    selector: item:has(size)
+  fields:
+    title:
+      selector: raw_title
+    category:
+      selector: type
+      optional: true
+    download:
+      selector: enclosure
+      attribute: url
+    size:
+      selector: item > size
+    seeders:
+      selector: "[name=seeders]"
+      attribute: value
+    leechers:
+      text: 0
+`;
+
+const FEED = `<rss xmlns:tv="https://feed.test/tv"><channel>
+<item><tv:raw_title>Prefixed</tv:raw_title><raw_title>Second</raw_title><tv:type>anime</tv:type><tv:size>1 GiB</tv:size>
+<tv:attr name="seeders" value="5"/><enclosure url="https://feed.test/1.torrent"></enclosure></item>
+<item><raw_title>Unprefixed</raw_title><tv:raw_title>Second</tv:raw_title><size>2 GiB</size><tv:size>3 GiB</tv:size>
+<attr name="seeders" value="6"/><enclosure url="https://feed.test/2.torrent"></enclosure></item>
+</channel></rss>`;
+
+describe('elements with a namespace prefix', () => {
+  const releasesOf = async (type: 'xml' | 'html') => {
+    const site = fakeSite(() => html(FEED));
+    const result = await search(
+      indexer({}, 'https://feed.test/'),
+      load(feedYml(type)),
+      { fn: 'search', q: 'x', categories: [], limit: 100, offset: 0 },
+      site.deps,
+    );
+    if (!result.ok) throw new Error('the search failed');
+    return result.value.items.map(({ title, sizeBytes, categories, torrent }) => ({ title, sizeBytes, categories, seeders: torrent?.seeders }));
+  };
+
+  test('are found by their local name in an XML answer, the first in the document winning', async () => {
+    expect(await releasesOf('xml')).toEqual([
+      { title: 'Prefixed', sizeBytes: 1_073_741_824, categories: [5070, 5000], seeders: 5 },
+      { title: 'Unprefixed', sizeBytes: 2_147_483_648, categories: [], seeders: 6 },
+    ]);
+  });
+
+  test('are not found by their local name in an HTML answer', async () => {
+    expect(await releasesOf('html')).toEqual([{ title: 'Unprefixed', sizeBytes: 2_147_483_648, categories: [], seeders: 6 }]);
+  });
+});
+
 describe('test', () => {
   test('passes when the RSS search finds rows, with the caps built from the definition', async () => {
     const site = fakeSite(() => html(LANTERN_PAGE));
