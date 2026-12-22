@@ -108,6 +108,12 @@ describe('the adapter shapes', () => {
     expect(IndexerTestInput.safeParse({ url: 'https://indexer.example' }).success).toBe(false);
   });
 
+  test("a rejected login's site message is refused past 200 characters", () => {
+    const rejected = (siteMessage: string) => ({ kind: 'authRejected', code: 'indexerError', siteMessage, host: 'site.example', path: '/login' });
+    expect(IndexerFailure.safeParse(rejected('x'.repeat(200))).success).toBe(true);
+    expect(IndexerFailure.safeParse(rejected('x'.repeat(201))).success).toBe(false);
+  });
+
   test('an IndexerFailure has no field for a URL', () => {
     expect(IndexerFailure.safeParse({ kind: 'timeout', code: 'indexerTimeout', host: 'h', path: '/api', url: 'https://h/api?apikey=k' }).success).toBe(false);
   });

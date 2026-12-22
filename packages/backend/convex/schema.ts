@@ -18,7 +18,7 @@ import {
   IndexerSite,
   DefinitionMeta,
   DefinitionSource,
-  DefinitionSupport,
+  StoredDefinitionSupport,
   DefinitionSyncStatus,
   PendingUpdate,
   IndexerPageResult,
@@ -461,6 +461,7 @@ export default defineSchema({
   workerSessions: defineTable({
     workerId: v.string(),
     protocolVersion: v.number(),
+    backendRelease: v.optional(v.string()),
     // Omitted on a rejected session: another release's shape isn't parsed.
     capabilities: v.optional(zodToConvex(StoredCapabilities)),
     connectedAt: v.number(),
@@ -534,7 +535,7 @@ export default defineSchema({
     sha256: v.string(),
     yaml: v.optional(v.string()),
     meta: v.optional(zodToConvex(DefinitionMeta)),
-    support: zodToConvex(DefinitionSupport),
+    support: zodToConvex(StoredDefinitionSupport),
     supported: v.boolean(),
     pendingUpdate: v.optional(zodToConvex(PendingUpdate)),
     removedUpstream: v.optional(v.boolean()),
@@ -548,7 +549,7 @@ export default defineSchema({
     yaml: v.string(),
   }).index('by_definition_id', ['definitionId']),
   // The last site-definition sync, one row.
-  definitionSync: defineTable(zodToConvex(DefinitionSyncStatus).fields),
+  definitionSync: defineTable({ ...zodToConvex(DefinitionSyncStatus).fields, checkedByRelease: v.optional(v.string()) }),
   // A site indexer's next free request slot, outside `indexers` so its frequent writes don't wake the indexer subscriptions.
   // A row holds `indexerId`, or `site` for a site not yet saved (its pre-save test); `createSite` moves the `site` row onto the new indexer.
   indexerPacing: defineTable({

@@ -19,7 +19,7 @@ omnarr replaces Prowlarr, Sonarr, Radarr and Jellyfin, and the wiring between th
 ## Major features
 
 - **One library.** Series, movies and anime in one place. Add a title from TMDB, choose the seasons and episodes to follow, and see each episode's state at a glance.
-- **Indexers built in.** Newznab and Torznab indexers, Nyaa, and public sites from Prowlarr's indexer definitions, with health and rate limits on one page. No Prowlarr or Jackett needed.
+- **Indexers built in.** Newznab and Torznab indexers, Nyaa, and public sites and private trackers from Prowlarr's indexer definitions, with health and rate limits on one page. No Prowlarr or Jackett needed. Private trackers work with a username and password, an API key or a cookie from your browser. Trackers that need FlareSolverr, a captcha at login or an exception for an invalid HTTPS certificate don't. See [adding a tracker](docs/install.md#private-trackers).
 - **Download clients you never open.** omnarr runs and configures NZBGet for Usenet and qBittorrent for torrents, seeds to your goal, and can route torrents through a VPN (gluetun) that stops traffic when the tunnel drops.
 - **Release choices.** Compare scores and rejection reasons in search results, pick by hand or let a release profile choose. See [when omnarr tries another release](ARCHITECTURE.md#jobs-and-failures).
 - **Quality upgrades.** omnarr checks RSS and runs a weekly search for better releases. The upgrade plays by default. The old primary file and its original each stay on disk if you scanned that file or anyone has played it. omnarr can delete an unplayed download or an unplayed prepared copy, even one made from a scanned original.

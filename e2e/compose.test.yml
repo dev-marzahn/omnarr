@@ -128,7 +128,6 @@ services:
       - ${E2E_FAKES:?}:/fakes:ro
     # Internal only: the backend reaches it as http://nyaa:4140.
     expose: ['4140']
-  # The fake definitions server (the worker's OMNARR_DEFINITIONS_URL) and the fake Star Site its package names.
   sites:
     profiles: [test]
     image: node:24-bookworm-slim
@@ -137,6 +136,10 @@ services:
     environment:
       SITES_FAKE_PORT: '4160'
       SITES_ORIGIN: http://sites:4160
+      SITES_FILES_ORIGIN: http://site-files:4160
+    networks:
+      default:
+        aliases: [site-files]
     volumes:
       - ${E2E_FAKES:?}:/fakes:ro
     # Internal only: the worker reaches it as http://sites:4160.

@@ -60,8 +60,83 @@ describe('fromTimeAgo and fromUnknown', () => {
     expect(fromUnknown('11-05 10:00', NOW)).toBe(utc(2026, 11, 5, 10));
   });
 
-  test('a date nothing reads is undefined', () => {
-    expect(fromUnknown('soon', NOW)).toBeUndefined();
+  test.each([
+    ['Today at 00:48', utc(2026, 11, 20, 0, 48)],
+    ['Today12:34:56 +01:00', utc(2026, 11, 20, 11, 34, 56)],
+    ['Yesterday 22:50 +08:00', utc(2026, 11, 19, 14, 50)],
+    ['Friday at 05:11', utc(2026, 11, 20, 5, 11)],
+    ['Saturday at 05:11', utc(2026, 11, 14, 5, 11)],
+    ['08.10.2022 12:34', utc(2022, 8, 10, 12, 34)],
+    ['08.25.2022 12:34:56', utc(2022, 8, 25, 12, 34, 56)],
+    ['08/09/2022 17:37:03', utc(2022, 8, 9, 17, 37, 3)],
+    ['2022-08-09 17:37', utc(2022, 8, 9, 17, 37)],
+    ['2022-08-07T20:56:06+0200', utc(2022, 8, 7, 18, 56, 6)],
+    ['Sun, 07 Aug 2022 20:56:06 +0000', utc(2022, 8, 7, 20, 56, 6)],
+    ['10 August 2022 09:05', utc(2022, 8, 10, 9, 5)],
+  ])('a definition feeds "%s"', (text, expected) => {
+    expect(fromUnknown(text, NOW)).toBe(expected);
+  });
+
+  test("today is the site's day when the text carries its offset", () => {
+    const lateEvening = utc(2026, 11, 20, 20);
+    expect(fromUnknown('Today 00:35 +08:00', lateEvening)).toBe(utc(2026, 11, 20, 16, 35));
+  });
+
+  test.each([
+    ['Member since:  \t10-Feb-2008', utc(2008, 2, 10)],
+    ["Last Update: 18:16 11 Feb '08 ", utc(2008, 2, 11, 18, 16)],
+    ['date\tTue, Feb 10, 2008 at 11:06 AM', utc(2008, 2, 10, 11, 6)],
+    ['see at 12/31/2007 14:16:32', utc(2007, 12, 31, 14, 16, 32)],
+    ['sack finish 14:16:32 November 15 2008, 1-144 app', utc(2008, 11, 15, 14, 16, 32)],
+    ['Genesis Message - Wed 04 Feb 08 - 19:40', utc(2008, 2, 4, 19, 40)],
+    ['The day 07/31/07 14:16:32 is ', utc(2007, 7, 31, 14, 16, 32)],
+    [' 2008 within the U.S. at 14:16:32', utc(2026, 11, 20, 14, 16, 32)],
+    ['5th November, 1994, 8:15:30 pm', utc(1994, 11, 5, 20, 15, 30)],
+    ['7 boxes January 31 , 14:16:32.', utc(2026, 1, 31, 14, 16, 32)],
+    ['the blue sky of Sept  30th  2008 14:16:32', utc(2008, 9, 30, 14, 16, 32)],
+    [' e.g. 1997-07-16T19:20:30+01:00', utc(1997, 7, 16, 18, 20, 30)],
+    ['later 12.31.08 and before 1.01.09', utc(2008, 12, 31)],
+    ['Expires  14:16:32 January 31-st.', utc(2026, 1, 31, 14, 16, 32)],
+    ['Expires DEC 22, 2010.', utc(2010, 12, 22)],
+    ['2008 Feb 10', utc(2008, 2, 10)],
+    ['Version: 1.0.0.692 04/21/11 12:30am ', utc(2011, 4, 21, 0, 30)],
+    ['Version: Thu Aug 06 22:32:15 MDT 2009 ', utc(2009, 8, 7, 4, 32, 15)],
+  ])('DateTimeRoutines documents "%s"', (text, expected) => {
+    expect(fromUnknown(text, NOW)).toBe(expected);
+  });
+
+  test.each([
+    ['25.12.2025 10:30', utc(2025, 12, 25, 10, 30)],
+    ['2024/05/10', utc(2024, 5, 10)],
+    ['03-04-2025', utc(2025, 3, 4)],
+    ['22-08-09', utc(2022, 8, 9)],
+    ['12/31/49', utc(2049, 12, 31)],
+    ['12/31/50', utc(1950, 12, 31)],
+    ['4 mar 2025 12:05 p.m.', utc(2025, 3, 4, 12, 5)],
+    ['Mar. 4, 2025, 5 PM', utc(2025, 3, 4, 17)],
+    ['2:30 PM', utc(2026, 11, 20, 14, 30)],
+    ['2025-03-04 23:06 EST', utc(2025, 3, 5, 4, 6)],
+  ])('the neighbour form "%s"', (text, expected) => {
+    expect(fromUnknown(text, NOW)).toBe(expected);
+  });
+
+  test.each([
+    'soon',
+    'The Show S01E02 1080p WEB-DL DDP5.1 H.264-GRP',
+    'Show.2024.05.10.1080p.WEB',
+    '2024.05.10 Show',
+    'The March 2011',
+    'you may 10 times',
+    '3 AM Club',
+    '1.46 GB',
+    '12.345.678',
+    '1,234,567',
+    '31.5',
+    '25/12/2025 10:30',
+    'Feb 30 2024',
+    '03-13-25',
+  ])('"%s" is no date', (text) => {
+    expect(fromUnknown(text, NOW)).toBeUndefined();
   });
 });
 

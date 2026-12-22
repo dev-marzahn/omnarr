@@ -151,6 +151,8 @@ describe('SitePacing', () => {
 });
 
 describe('siteRequest pacing boundaries', () => {
+  const LANTERN_HTTP = { siteHosts: new Set(['lantern.test']), secrets: [], userAgent: 'lantern-test', encoding: 'UTF-8', timeoutMs: 1000 };
+
   test('a rejected reservation propagates without sending an HTTP request', async () => {
     const pacing = new SitePacing(0);
     const signal = new AbortController().signal;
@@ -169,8 +171,7 @@ describe('siteRequest pacing boundaries', () => {
             throw boom;
           }, signal)('ix1', 0),
           jar: new CookieJar(),
-          encoding: 'UTF-8',
-          timeoutMs: 1000,
+          ...LANTERN_HTTP,
         },
       ),
     ).rejects.toBe(boom);
@@ -197,11 +198,11 @@ describe('siteRequest pacing boundaries', () => {
 
     const req1 = siteRequest(
       { url: 'https://lantern.test/one', method: 'GET' },
-      { fetch, pace: pacing.forJob(immediateSlot, signal)('ix1', 0), jar, encoding: 'UTF-8', timeoutMs: 1000 },
+      { fetch, pace: pacing.forJob(immediateSlot, signal)('ix1', 0), jar, ...LANTERN_HTTP },
     );
     const req2 = siteRequest(
       { url: 'https://lantern.test/two', method: 'GET' },
-      { fetch, pace: pacing.forJob(immediateSlot, signal)('ix1', 0), jar, encoding: 'UTF-8', timeoutMs: 1000 },
+      { fetch, pace: pacing.forJob(immediateSlot, signal)('ix1', 0), jar, ...LANTERN_HTTP },
     );
 
     firstGate.resolve();

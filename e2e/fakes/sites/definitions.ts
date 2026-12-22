@@ -1,11 +1,41 @@
 // The fake definitions server's package: definitions written for
 // omnarr's e2e in the Cardigann format. None is copied from Prowlarr's or
 // Jackett's files, so the package's licence stays clean.
-//
-//   starsite     a public anime tracker (the fake site in server.ts): HTML rows
-//                without magnets, so a grab goes through the download block;
-//   privy        a private site: listed, unsupported (privateInP2);
-//   nyaasi       listed, unsupported (builtIn): Nyaa is added from the Site list.
+
+const torrentTable = (category: string) => `  rows:
+    selector: "table#torrents > tbody > tr"
+  fields:
+    category:
+      text: ${category}
+    title:
+      selector: td.name a
+      filters:
+        - name: trim
+    details:
+      selector: td.name a
+      attribute: href
+    download:
+      selector: td.name a
+      attribute: href
+    size:
+      selector: td.size
+    seeders:
+      selector: td.seeders
+    leechers:
+      selector: td.leechers
+    date:
+      selector: td.added
+      filters:
+        - name: append
+          args: " +00:00"
+        - name: dateparse
+          args: "yyyy-MM-dd HH:mm:ss zzz"
+
+download:
+  selectors:
+    - selector: a.download
+      attribute: href
+`;
 
 export const STAR_SITE = (origin: string) => `---
 id: starsite
@@ -43,42 +73,9 @@ search:
   inputs:
     q: "{{ .Keywords }}"
     sort: "{{ .Config.sort }}"
-  rows:
-    selector: "table#torrents > tbody > tr"
-  fields:
-    category:
-      text: anime
-    title:
-      selector: td.name a
-      filters:
-        - name: trim
-    details:
-      selector: td.name a
-      attribute: href
-    download:
-      selector: td.name a
-      attribute: href
-    size:
-      selector: td.size
-    seeders:
-      selector: td.seeders
-    leechers:
-      selector: td.leechers
-    date:
-      selector: td.added
-      filters:
-        - name: append
-          args: " +00:00"
-        - name: dateparse
-          args: "yyyy-MM-dd HH:mm:ss zzz"
+${torrentTable('anime')}`;
 
-download:
-  selectors:
-    - selector: a.download
-      attribute: href
-`;
-
-const PRIVY = `---
+const PRIVY = (origin: string) => `---
 id: privy
 name: Privy
 description: "A made-up private tracker"
@@ -86,23 +83,42 @@ language: en-US
 type: private
 encoding: UTF-8
 links:
-  - https://privy.invalid/
+  - ${origin}/privy/
+
 caps:
+  categorymappings:
+    - {id: tv, cat: TV, desc: "TV"}
   modes:
     search: [q]
+    tv-search: [q, season, ep]
+
 settings:
   - name: username
     type: text
     label: Username
+  - name: password
+    type: password
+    label: Password
+
+login:
+  path: login
+  method: form
+  form: form#login
+  inputs:
+    username: "{{ .Config.username }}"
+    password: "{{ .Config.password }}"
+  error:
+    - selector: div.error
+  test:
+    path: browse
+    selector: a.logout
+
 search:
   paths:
     - path: browse
-  rows:
-    selector: tr
-  fields:
-    title:
-      selector: a
-`;
+  inputs:
+    q: "{{ .Keywords }}"
+${torrentTable('tv')}`;
 
 const NYAA_LIKE = `---
 id: nyaasi
@@ -129,6 +145,6 @@ search:
 
 export const packageFiles = (origin: string): Record<string, string> => ({
   'starsite.yml': STAR_SITE(origin),
-  'privy.yml': PRIVY,
+  'privy.yml': PRIVY(origin),
   'nyaasi.yml': NYAA_LIKE,
 });

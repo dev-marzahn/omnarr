@@ -4,7 +4,7 @@ import { zid } from 'convex-helpers/server/zod4';
 import { z } from 'zod';
 
 import { ClientConfigState, ConnectionStatus } from '../downloadClients.ts';
-import { FailureCode, IndexerFailureKind, SiteChallenge } from '../failures.ts';
+import { FailureCode, IndexerFailureDetail } from '../failures.ts';
 import { ClientKind, JobClass, StorageArea } from '../kinds.ts';
 import { VpnRuntime } from '../vpn.ts';
 
@@ -17,16 +17,7 @@ export const IndexerHealth = z.object({
   status: z.union([IndexerCallStatus, z.literal('unknown')]),
   checkedAt: z.number().optional(),
   failureCode: FailureCode.optional(),
-  detail: z
-    .object({
-      kind: IndexerFailureKind,
-      httpStatus: z.number().optional(),
-      errorCode: z.number().optional(),
-      challenge: SiteChallenge.optional(),
-      /** A site search that was redirected: the host it was sent to. */
-      redirectHost: z.string().optional(),
-    })
-    .optional(),
+  detail: IndexerFailureDetail.optional(),
   latencyMs: z.number().optional(),
   lastSearch: z.object({ at: z.number(), status: IndexerCallStatus, count: z.number() }).optional(),
   lastRss: z.object({ at: z.number(), newItems: z.number(), matched: z.number() }).optional(),

@@ -5,13 +5,17 @@
 // Prowlarr parses them. A time without an offset is UTC. Every date is epoch
 // milliseconds; between filters it travels as RFC 1123 text, as in Prowlarr.
 //
-// Ported from Prowlarr's src/NzbDrone.Core/Parser/DateTimeUtil.cs at commit
+// Ported from Prowlarr's src/NzbDrone.Core/Parser/DateTimeUtil.cs and
+// DateTimeRoutines.cs beside it (by Sergey Stoyan, public domain) at commit
 // 46c468c443ff3ebb86fc99347d3a15885d41d1e1.
 // Copyright (c) Team Prowlarr and contributors. Licensed under the GNU General
 // Public License v3.0 (https://www.gnu.org/licenses/gpl-3.0.html).
 // Modified: ported to TypeScript for omnarr; DateTime.ParseExact is
-// re-implemented for the specifiers below, and DateTimeRoutines' fuzzy parser
-// is replaced by a smaller reader of the common numeric and English forms.
+// re-implemented for the specifiers below; the fuzzy reader applies a
+// written offset or zone, reads only the years 1900 to 2099, puts two-digit
+// years up to 49 in the 2000s, and reads more forms when the date starts the
+// text: year first with dots or slashes, day first with dots, and month first
+// with dashes.
 import { coerceDouble } from './sizes.ts';
 
 const MONTHS = ['january', 'february', 'march', 'april', 'may', 'june', 'july', 'august', 'september', 'october', 'november', 'december'];
@@ -118,6 +122,8 @@ function readName(rest: string, names: string[]): { index: number; length: numbe
   return best;
 }
 
+const fromTwoDigitYear = (year: number) => (year <= 49 ? 2000 + year : 1900 + year);
+
 /**
  * DateTime.ParseExact with the invariant culture and no styles: the value
  * must fit the layout exactly. Undefined when it doesn't, or when a day name
@@ -192,7 +198,7 @@ export function parseLayout(value: string, layout: string): number | undefined {
     if (c === 'y') {
       read = n === 1 ? digits(1, 2) : n === 2 ? digits(2, 2) : digits(n, Math.max(n, 4));
       if (read === undefined) return undefined;
-      year = n <= 2 ? (read <= 49 ? 2000 + read : 1900 + read) : read;
+      year = n <= 2 ? fromTwoDigitYear(read) : read;
       continue;
     }
     read = n === 1 ? digits(1, 2) : digits(2, 2);
@@ -252,49 +258,144 @@ export function fromTimeAgo(text: string, now: number): number | undefined {
   return Math.round(now - ago);
 }
 
-/** DateTime.Parse(time).TimeOfDay for "14:22", "2:30 pm" and "14:22:05": ms since midnight. */
-function timeOfDay(text: string): number | undefined {
-  const trimmed = text.trim();
-  if (!trimmed) return 0;
-  const match = /^(\d{1,2})(?::(\d{2}))?(?::(\d{2})(?:[.,](\d{1,7}))?)?\s*(am|pm|a\.m\.|p\.m\.)?$/i.exec(trimmed);
-  if (!match || (match[2] === undefined && match[5] === undefined)) return undefined;
-  let hour = Number(match[1]);
-  if (match[5]) hour = (hour % 12) + (match[5][0]!.toLowerCase() === 'p' ? 12 : 0);
-  const fraction = match[4] ? Math.round(Number(`0.${match[4]}`) * 1000) : 0;
-  return ((hour * 60 + Number(match[2] ?? 0)) * 60 + Number(match[3] ?? 0)) * 1000 + fraction;
+const HOUR_MS = 3_600_000;
+const DAY_MS = 24 * HOUR_MS;
+
+const NAMED_ZONE_HOURS: Record<string, number> = { Z: 0, UTC: 0, GMT: 0, CST: -6, EST: -5, MDT: -6 };
+const ZONE = `${Object.keys(NAMED_ZONE_HOURS).join('|')}|[+-](?:0\\d|1[0-4]):?[0-5]\\d`;
+const HALF_DAY = '[AaPp]\\.?[Mm]\\.?';
+const HOUR = '(?<hour>\\d{1,2})';
+const MINUTES = '\\s*:\\s*(?<minute>\\d{2})(?:\\s*:\\s*(?<second>\\d{2})(?:[.,](?<fraction>\\d+))?)?';
+const HALF = `\\s*(?<half>${HALF_DAY})`;
+const OPTIONAL_ZONE = `(?:\\s*(?<zone>${ZONE}))?`;
+const CLOCK_WITH_MINUTES = `${HOUR}${MINUTES}(?:${HALF})?${OPTIONAL_ZONE}`;
+const CLOCK_WITH_HOUR_ONLY = `${HOUR}${HALF}${OPTIONAL_ZONE}`;
+const ANY_CLOCK = [CLOCK_WITH_MINUTES, CLOCK_WITH_HOUR_ONLY];
+const WORD_START = '(?<![\\p{L}\\p{N}_])';
+const WORD_END = '(?![\\p{L}\\p{N}_])';
+
+const WHOLE_CLOCK = ANY_CLOCK.map((clock) => new RegExp(`^${clock}$`, 'i'));
+const CLOCK_AFTER_DATE = ANY_CLOCK.map((clock) => new RegExp(`^(?:[\\sT,-]+|\\s*at\\s*)${clock}${WORD_END}`, 'u'));
+const CLOCK_BEFORE_DATE = [new RegExp(`(?<!\\d)${CLOCK_WITH_MINUTES}(?=$|[\\s,])`, 'u')];
+const CLOCK_WITHOUT_DATE = [new RegExp(`(?<=^|\\s|T)${CLOCK_WITH_MINUTES}${WORD_END}`, 'u')];
+
+type ClockParts = Partial<Record<string, string>>;
+type Clock = { sinceMidnight: number; zoneOffset: number };
+
+const MIDNIGHT: Clock = { sinceMidnight: 0, zoneOffset: 0 };
+
+function zoneOffsetOf(zone: string): number {
+  const named = NAMED_ZONE_HOURS[zone.toUpperCase()];
+  if (named !== undefined) return named * HOUR_MS;
+  const ahead = Number(zone.slice(1, 3)) * HOUR_MS + Number(zone.slice(-2)) * 60_000;
+  return zone.startsWith('-') ? -ahead : ahead;
 }
 
-const startOfDay = (ms: number) => Math.floor(ms / 86_400_000) * 86_400_000;
+function hourOfDay(hour: number, half: string | undefined): number {
+  const isPm = half?.toLowerCase().startsWith('p');
+  if (isPm && hour < 12) return hour + 12;
+  return half && !isPm && hour === 12 ? 0 : hour;
+}
 
-/** A fuzzy date (stand-in for DateTimeRoutines, US order): the numeric and English forms sites use. */
-export function fromFuzzy(text: string): number | undefined {
-  const str = text.trim().replace(/\s+/g, ' ');
-  const time = (rest: string | undefined) => (rest === undefined ? 0 : timeOfDay(rest.replace(/^[\sT,-]+/, '')));
-  const offset = (rest: string | undefined): { rest: string | undefined; minutes: number } => {
-    const match = /\s*(Z|UTC|GMT|[+-]\d{2}:?\d{2})$/i.exec(rest ?? '');
-    if (!match) return { rest, minutes: 0 };
-    const zone = match[1]!.toUpperCase();
-    const minutes = /^[+-]/.test(zone) ? (zone[0] === '-' ? -1 : 1) * (Number(zone.slice(1, 3)) * 60 + Number(zone.slice(-2))) : 0;
-    return { rest: rest!.slice(0, -match[0].length), minutes };
-  };
-  const build = (y: number, m: number, d: number, rest: string | undefined) => {
-    const zone = offset(rest);
-    const t = time(zone.rest);
-    if (t === undefined || m < 1 || m > 12 || d < 1 || d > 31) return undefined;
-    return Date.UTC(y < 100 ? (y <= 49 ? 2000 + y : 1900 + y) : y, m - 1, d) + t - zone.minutes * 60_000;
-  };
-  let match = /^(\d{4})[-/.](\d{1,2})[-/.](\d{1,2})(.*)$/.exec(str);
-  if (match) return build(Number(match[1]), Number(match[2]), Number(match[3]), match[4]);
-  match = /^(\d{1,2})\.(\d{1,2})\.(\d{2,4})(.*)$/.exec(str);
-  if (match) return build(Number(match[3]), Number(match[2]), Number(match[1]), match[4]);
-  match = /^(\d{1,2})[/-](\d{1,2})[/-](\d{2,4})(.*)$/.exec(str);
-  if (match) return build(Number(match[3]), Number(match[1]), Number(match[2]), match[4]);
-  const monthOf = (name: string) => SHORT_MONTHS.indexOf(name.slice(0, 3).toLowerCase()) + 1;
-  match = /^(?:[A-Za-z]+,? )?(\d{1,2})(?:st|nd|rd|th)? ([A-Za-z]{3,})\.?,? (\d{2,4})(.*)$/.exec(str);
-  if (match && monthOf(match[2]!)) return build(Number(match[3]), monthOf(match[2]!), Number(match[1]), match[4]);
-  match = /^(?:[A-Za-z]+,? )?([A-Za-z]{3,})\.? (\d{1,2})(?:st|nd|rd|th)?,? (\d{4})(.*)$/.exec(str);
-  if (match && monthOf(match[1]!)) return build(Number(match[3]), monthOf(match[1]!), Number(match[2]), match[4]);
+function findClock(forms: RegExp[], text: string): ClockParts | undefined {
+  for (const form of forms) {
+    const parts = form.exec(text)?.groups;
+    if (parts) return parts;
+  }
   return undefined;
+}
+
+function readClock(text: string): Clock | undefined {
+  const trimmed = text.trim();
+  if (!trimmed) return MIDNIGHT;
+  const parts = findClock(WHOLE_CLOCK, trimmed);
+  return parts && clockOf(parts);
+}
+
+function clockOf(parts: ClockParts): Clock | undefined {
+  const hour = hourOfDay(Number(parts.hour), parts.half);
+  const minute = Number(parts.minute ?? 0);
+  const second = Number(parts.second ?? 0);
+  if (hour > 23 || minute > 59 || second > 59) return undefined;
+  const millis = Math.round(Number(`0.${parts.fraction ?? 0}`) * 1000);
+  return { sinceMidnight: hour * HOUR_MS + minute * 60_000 + second * 1000 + millis, zoneOffset: parts.zone ? zoneOffsetOf(parts.zone) : 0 };
+}
+
+const startOfDay = (ms: number) => Math.floor(ms / DAY_MS) * DAY_MS;
+
+const instantOf = (day: number, clock: Clock) => day + clock.sinceMidnight - clock.zoneOffset;
+
+const todayInZoneOf = (clock: Clock, now: number) => startOfDay(now + clock.zoneOffset);
+
+const MONTH_NAME = `(?<month>${SHORT_MONTHS.join('|')})[uarychilestmbro]*`;
+const ORDINAL = '-?(?:st|nd|rd|th)';
+
+const DATE_FORMS = [
+  /(?<!\d)(?<month>\d{1,2})\s*(?<separator>[\\/.])+\s*(?<day>\d{1,2})\s*\k<separator>+\s*(?<year>\d{4}|\d{2})(?!\d)/u,
+  /(?<!\d)(?<year>\d{4}|\d{2})\s*-\s*(?<month>\d{1,2})\s*-+\s*(?<day>\d{1,2})(?!\d)/u,
+  new RegExp(`${WORD_START}${MONTH_NAME}\\.?\\s+(?<day>\\d{1,2})(?:${ORDINAL})?\\s*,?\\s*(?<year>\\d{4})${WORD_END}`, 'iu'),
+  new RegExp(`(?<!:)${WORD_START}(?<day>\\d{1,2})(?:(?:${ORDINAL})?\\s+|-)${MONTH_NAME}(?:\\.?\\s*,?\\s*|-)'?(?<year>\\d{4}|\\d{2})${WORD_END}`, 'iu'),
+  new RegExp(`${WORD_START}(?<year>\\d{4})\\s+${MONTH_NAME}\\s+(?<day>\\d{1,2})(?:${ORDINAL})?${WORD_END}`, 'iu'),
+  new RegExp(`${WORD_START}${MONTH_NAME}\\s+(?<day>\\d{1,2})\\s+\\d{2}:\\d{2}:\\d{2}\\s+(?:${ZONE})\\s+(?<year>\\d{4})${WORD_END}`, 'iu'),
+  new RegExp(`${WORD_START}${MONTH_NAME}\\s+(?<day>\\d{1,2})(?:${ORDINAL})?${WORD_END}`, 'iu'),
+];
+
+const WHOLE_TEXT_DATE_FORMS = [
+  /^(?<year>\d{4})[/.](?<month>\d{1,2})[/.](?<day>\d{1,2})(?:[\sT,-]+(?<clock>.+))?$/,
+  /^(?<month>\d{1,2})-(?<day>\d{1,2})-(?<year>\d{4})(?:[\sT,-]+(?<clock>.+))?$/,
+  /^(?<day>\d{1,2})\.(?<month>\d{1,2})\.(?<year>\d{4}|\d{2})(?:[\sT,-]+(?<clock>.+))?$/,
+];
+
+const EARLIEST_YEAR = 1900;
+const LATEST_YEAR = 2099;
+
+type FoundDate = { day: number | undefined; clock: string | undefined; index: number; written: string };
+
+function findDate(forms: RegExp[], text: string, now: number): FoundDate | undefined {
+  for (const form of forms) {
+    const match = form.exec(text);
+    if (!match?.groups) continue;
+    const { year, month = '', day = '', clock } = match.groups;
+    return { day: dayOf(year, month, day, now), clock, index: match.index, written: match[0] };
+  }
+  return undefined;
+}
+
+function dayOf(year: string | undefined, month: string, day: string, now: number): number | undefined {
+  const isLowercaseWord = /^[a-z]/.test(month);
+  if (year === undefined && isLowercaseWord) return undefined;
+  const monthIndex = /^\d/.test(month) ? Number(month) - 1 : SHORT_MONTHS.indexOf(month.toLowerCase());
+  const written = year === undefined ? new Date(now).getUTCFullYear() : Number(year);
+  const fullYear = year?.length === 2 ? fromTwoDigitYear(written) : written;
+  if (fullYear < EARLIEST_YEAR || fullYear > LATEST_YEAR) return undefined;
+  const ms = Date.UTC(fullYear, monthIndex, Number(day));
+  const date = new Date(ms);
+  return date.getUTCMonth() === monthIndex && date.getUTCDate() === Number(day) ? ms : undefined;
+}
+
+function clockAround(text: string, { index, written }: FoundDate): Clock {
+  const parts =
+    findClock(CLOCK_AFTER_DATE, text.slice(index + written.length)) ??
+    findClock(CLOCK_BEFORE_DATE, text.slice(0, index)) ??
+    findClock(CLOCK_BEFORE_DATE, written);
+  return (parts && clockOf(parts)) ?? MIDNIGHT;
+}
+
+function fromFuzzy(text: string, now: number): number | undefined {
+  const str = text.trim().replace(/\s+/g, ' ');
+  const date = findDate(DATE_FORMS, str, now);
+  if (date?.day !== undefined) return instantOf(date.day, clockAround(str, date));
+
+  const wholeText = findDate(WHOLE_TEXT_DATE_FORMS, str, now);
+  if (wholeText) {
+    const clock = readClock(wholeText.clock ?? '');
+    return wholeText.day !== undefined && clock ? instantOf(wholeText.day, clock) : undefined;
+  }
+
+  const clockAlone = findClock(CLOCK_WITHOUT_DATE, str);
+  if (date || !clockAlone) return undefined;
+  const clock = clockOf(clockAlone);
+  return clock && instantOf(todayInZoneOf(clock, now), clock);
 }
 
 /**
@@ -319,23 +420,23 @@ export function fromUnknown(text: string, now: number): number | undefined {
   ] as const) {
     const match = new RegExp(`\\b${word}(?:[\\s,]+(?:at)?\\s*|[\\s,]*|$)`, 'i').exec(str);
     if (match) {
-      const t = timeOfDay(str.replace(match[0], ''));
-      return t === undefined ? undefined : startOfDay(now) + days * 86_400_000 + t;
+      const clock = readClock(str.replace(match[0], ''));
+      return clock && instantOf(todayInZoneOf(clock, now) + days * DAY_MS, clock);
     }
   }
   const weekday = /\b(monday|tuesday|wednesday|thursday|friday|saturday|sunday)\s+at\s+/i.exec(str);
   if (weekday) {
-    const t = timeOfDay(str.replace(weekday[0], ''));
-    if (t === undefined) return undefined;
-    let day = startOfDay(now);
+    const clock = readClock(str.replace(weekday[0], ''));
+    if (!clock) return undefined;
+    let day = todayInZoneOf(clock, now);
     const want = DAYS.indexOf(weekday[1]!.toLowerCase());
-    while (new Date(day).getUTCDay() !== want) day -= 86_400_000;
-    return day + t;
+    while (new Date(day).getUTCDay() !== want) day -= DAY_MS;
+    return instantOf(day, clock);
   }
   const year = new Date(now).getUTCFullYear();
   const missing = /^(\d{1,2}-\d{1,2})(\s|$)/.exec(str);
   if (missing) str = str.replace(missing[1]!, `${year}-${missing[1]}`);
   const missing2 = /^(\d{1,2}\s+[A-Za-z]{3})\s+(\d{1,2}:\d{1,2}.*)$/.exec(str);
   if (missing2) str = `${missing2[1]} ${year} ${missing2[2]}`;
-  return fromFuzzy(str);
+  return fromFuzzy(str, now);
 }

@@ -32,7 +32,7 @@ Every setting is optional. Save the release's `env.example` in the install folde
 | `OMNARR_UPDATE_CHECK` | `on` | The daily release check. |
 | `TMDB_API_TOKEN` | unset: built-in | Your own TMDB Read Access Token. |
 | `COMPOSE_FILE` | unset | `compose.yml:compose.vpn.yml` for the VPN layout. |
-| `OMNARR_DEFINITIONS_URL` | `https://indexers.prowlarr.com/master` | Where the worker downloads Prowlarr's site definitions, once a day (`<url>/12/package.zip`). Another server with the same layout works too. |
+| `OMNARR_DEFINITIONS_URL` | `https://indexers.prowlarr.com/master` | Where the worker downloads Prowlarr's site definitions (`<url>/12/package.zip`). Another server with the same layout works too. |
 | `CONVEX_RELEASE_SNAPSHOT` | unset | Restore and downgrade only. |
 
 **A configuration error** keeps the backend from starting, and the web app and the worker wait for it. `docker compose logs backend` names the variable and the rule, for example `[omnarr] pre-push failed: OMNARR_CONVEX_URL is not an http(s) URL without a path`. An `OMNARR_CONVEX_URL` or `OMNARR_CONVEX_SITE_URL` that isn't `http(s)` is refused by the Convex backend itself, whose line reads `Origin url should start with https:// or http://`. Fix `.env` and run `docker compose up -d`.
@@ -41,13 +41,29 @@ Every setting is optional. Save the release's `env.example` in the install folde
 
 **Weak hardware.** The backend allows each query or mutation 5 seconds instead of Convex's default of 1 second. If queries or mutations still time out on a NAS or a busy host, raise `DATABASE_UDF_USER_TIMEOUT_SECONDS` in `compose.yml`.
 
-**Site definitions.** Settings › Indexers › Add indexer › Site › Other site lists the sites of Prowlarr's definitions, which the worker downloads at its first start and once a day; System › Site definitions shows the last download and has "Check for definition updates". omnarr ships no definition file. omnarr runs public sites that need no login, captcha or FlareSolverr and whose definition uses only features it supports; the others are listed with the reason it can't run them. **Your own definitions** go in the `definitions` folder of the install, as Cardigann `.yml` files; a file with the `id` of one of Prowlarr's replaces it, unless omnarr can run the stored one and not yours. `setup` creates the folder, empty and owned by `PUID:PGID`, and leaves its files alone. The worker reads the folder after each successful definitions download.
+**Site definitions.** Settings › Indexers › Add indexer › Site › Other site lists the sites of Prowlarr's definitions, which the worker downloads at its first start, after an upgrade and once a day; System › Site definitions shows the last download and has "Check for definition updates". omnarr ships no definition file. It runs public sites and [private trackers](#private-trackers) whose definition uses only features it supports. The others are listed with the reason it can't run them: for example the site needs FlareSolverr, its login has a captcha, its definition makes an exception for an invalid HTTPS certificate, or Prowlarr runs it with its own code. **Your own definitions** go in the `definitions` folder of the install, as Cardigann `.yml` files; a file with the `id` of one of Prowlarr's replaces it, unless omnarr can run the stored one and not yours. `setup` creates the folder, empty and owned by `PUID:PGID`, and leaves its files alone. The worker reads the folder after each successful definitions download.
 
 **The VPN layout.** Choose a VPN in Settings › Downloads, add `COMPOSE_FILE=compose.yml:compose.vpn.yml` to `.env`, and run `docker compose up -d`. Gluetun reads its settings from `vpn/`, which the worker writes: a later VPN change in Settings › Downloads restarts gluetun inside its container within a few seconds, and needs no command. To recreate gluetun, recreate qBittorrent with it, or qBittorrent keeps a dead network:
 
 ```sh
 docker compose up -d --force-recreate gluetun qbittorrent
 ```
+
+### Private trackers
+
+Add a private or semi-private tracker from the [site definitions](#configuration) list. The list opens on public sites, so change its type filter first. Then pick the tracker and one of its links, and enter your login. omnarr saves the tracker only after it has signed in and read the latest releases. If you later change the link, the login or any other setting the tracker's definition asks for, omnarr signs in anew and saves the change only if the same test passes. A field for text or a password that you leave empty keeps its stored value.
+
+**Logins.** The tracker's definition decides what you enter: a username and password, an API key or passkey, or a cookie.
+
+**Getting a cookie.** In your browser, sign in to the tracker at the same link you pick in omnarr, because omnarr sends the cookie only to that link's host. Open the developer tools (F12), choose the Network tab and reload the page. Select the request for the page itself and copy the value of its `Cookie` request header, without the name: `uid=123; pass=abc`. If the tracker also asks for a User-Agent, copy that header's value from the same request. Signing out in the browser can end the session you copied.
+
+**When the tracker signs omnarr out,** omnarr signs in again and repeats the request once. A cookie can't be renewed that way: once the tracker ends its session, copy a new one.
+
+**When the tracker rejects the login,** Settings › Indexers shows the error on the tracker's row. Searches and new downloads from it fail without sending the login again. omnarr tries it again at the tracker's next RSS check, when you test the connection, when you change the login, and at the first search or download after the worker restarts.
+
+**2FA codes.** If a tracker asks for a 2FA code next to the password, the code you enter works for one session. Enter a new one after the worker restarts or the session expires, and whenever you change the link or another of the tracker's settings. If you turn 2FA off at the tracker, remove the tracker from omnarr and add it again, because an emptied field keeps the old code.
+
+**Where the login is stored.** The login is in the Convex data in plain text, so a [backup](#backups) of that volume and every export in `./backups` hold it. The session is only in the worker's memory: after a restart, the worker signs in again.
 
 ## Remote access
 
@@ -172,7 +188,7 @@ Download `omnarr-tv-<version>.apk` from the [latest release](https://github.com/
 
 ## Outside calls
 
-The backend calls TMDB (api.themoviedb.org, and image.tmdb.org for posters), thexem.info, raw.githubusercontent.com (Anime-Lists), services.sonarr.tv (Sonarr's scene mappings) and your indexers; once a day it checks GitHub for a new release, which `OMNARR_UPDATE_CHECK=off` turns off. The worker downloads Prowlarr's site definitions once a day from `OMNARR_DEFINITIONS_URL`, searches your site-definition indexers, and fetches each grabbed NZB or torrent file from its indexer. NZBGet connects to your Usenet provider, and qBittorrent to trackers and peers. Gluetun connects to your VPN provider and refreshes its server lists daily. With its default settings, it also looks up its public IP address (ipinfo.io first), checks GitHub for its own updates, resolves names through Cloudflare and downloads a blocklist of malicious hosts. omnarr sends no instance identifier or telemetry, and `compose.yml` turns off the Convex backend's.
+The backend calls TMDB (api.themoviedb.org, and image.tmdb.org for posters), thexem.info, raw.githubusercontent.com (Anime-Lists), services.sonarr.tv (Sonarr's scene mappings) and your indexers; once a day it checks GitHub for a new release, which `OMNARR_UPDATE_CHECK=off` turns off. The worker downloads Prowlarr's [site definitions](#configuration) from `OMNARR_DEFINITIONS_URL`, signs in to and searches your site-definition indexers, and fetches each grabbed NZB or torrent file from its indexer. NZBGet connects to your Usenet provider, and qBittorrent to trackers and peers. Gluetun connects to your VPN provider and refreshes its server lists daily. With its default settings, it also looks up its public IP address (ipinfo.io first), checks GitHub for its own updates, resolves names through Cloudflare and downloads a blocklist of malicious hosts. omnarr sends no instance identifier or telemetry, and `compose.yml` turns off the Convex backend's.
 
 ## Accepted risks
 

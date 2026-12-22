@@ -8,6 +8,7 @@ import {
   IndexerCaps,
   IndexerCategories,
   IndexerDetail,
+  IndexerFailureDetail,
   type IndexerHealth,
   IndexerKind,
   IndexerSite,
@@ -56,15 +57,7 @@ export async function recordCallsIn(ctx: MutationCtx, indexerId: Id<'indexers'>,
     checkedAt: last.at,
     latencyMs: last.latencyMs,
     failureCode: last.failure?.code,
-    detail: last.failure
-      ? {
-          kind: last.failure.kind,
-          ...(last.failure.httpStatus === undefined ? {} : { httpStatus: last.failure.httpStatus }),
-          ...(last.failure.errorCode === undefined ? {} : { errorCode: last.failure.errorCode }),
-          ...(last.failure.challenge === undefined ? {} : { challenge: last.failure.challenge }),
-          ...(last.failure.redirectHost === undefined ? {} : { redirectHost: last.failure.redirectHost }),
-        }
-      : undefined,
+    detail: last.failure && IndexerFailureDetail.parse(last.failure),
   };
   const lastSearch = calls.filter((call) => call.kind === 'search').at(-1);
   if (lastSearch) health.lastSearch = { at: lastSearch.at, status: statusOf(lastSearch), count: lastSearch.count ?? 0 };

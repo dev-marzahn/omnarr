@@ -77,7 +77,7 @@ describe('syncDefinitions', () => {
       ['jsonsite', 'upstream', 'ok'],
       ['lanternsite', 'upstream', 'ok'],
       ['nyaasi', 'upstream', 'builtIn'],
-      ['privy', 'upstream', 'privateInP2'],
+      ['privy', 'upstream', 'ok'],
     ]);
     const lantern = rows.find((row) => row.definitionId === 'lanternsite')!;
     expect(lantern.yaml).toBe(LANTERN_YML);

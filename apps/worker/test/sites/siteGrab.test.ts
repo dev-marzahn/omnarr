@@ -11,7 +11,8 @@ import { ClientRuntimeStore } from '../../src/runtime/clientRuntime.ts';
 import { JobFailure } from '../../src/runtime/lease.ts';
 import { SitePacing } from '../../src/sites/pacing.ts';
 import { FakeDownloadClient } from '../fakeDownloadClient.ts';
-import { LANTERN_YML } from './fixtures.ts';
+import { LANTERN_YML, variant } from './fixtures.ts';
+import { POST_LOGIN, privateYml } from './privateSite.ts';
 
 const INFO = 'd6:lengthi5e4:name5:a.mkv12:piece lengthi16384e6:pieces20:ABCDEFGHIJKLMNOPQRSTe';
 const TORRENT = `d4:info${INFO}e`;
@@ -61,6 +62,7 @@ let qbittorrent: FakeDownloadClient;
 let runtime: ClientRuntimeStore;
 let paced: number;
 let fetched: string[];
+let sentHeaders: Record<string, Record<string, string>>;
 let arrivals: number[];
 let pages: Record<string, () => Response>;
 
@@ -81,13 +83,16 @@ const sites = (slot: { waitMs: number } | { skip: true } = { waitMs: 0 }): Sites
   finishDefinitionSync: async () => ({ supported: 0, unsupported: 0, pending: 0 }),
 });
 
-const siteFetch = async (url: string) => {
+const siteFetch = async (url: string, init: RequestInit) => {
   fetched.push(url);
+  sentHeaders[url] = init.headers as Record<string, string>;
   arrivals.push(performance.now());
   const page = pages[url];
   if (!page) return new Response('not found', { status: 404 });
   return page();
 };
+
+const siteWith = (config: Partial<SiteConfig>): SitesBackend => ({ ...sites(), siteConfig: async () => ({ ...CONFIG, ...config }) });
 
 const handler = (backend = sites(), pacing = new SitePacing(0)) =>
   downloadSubmitHandler({
@@ -127,6 +132,7 @@ beforeEach(() => {
   runtime.markConfigured('qbittorrent');
   paced = 0;
   fetched = [];
+  sentHeaders = {};
   arrivals = [];
   pages = {
     'https://lantern.test/torrent/7': () => new Response('<a class="get" href="/files/7.torrent">get</a>'),
@@ -153,9 +159,9 @@ describe('download.submit with a siteUrl', () => {
     vi.useFakeTimers();
     const backend = slotsAsTheBackendHandsThemOut();
     const pacing = new SitePacing(0);
-    const slowToArrive = async (url: string) => {
+    const slowToArrive = async (url: string, init: RequestInit) => {
       await new Promise((resolve) => setTimeout(resolve, 149));
-      return await siteFetch(url);
+      return await siteFetch(url, init);
     };
     const searchJob: LeasedJob = {
       jobId: SEARCH_JOB_ID,
@@ -200,12 +206,64 @@ describe('download.submit with a siteUrl', () => {
     expect(fetched).toEqual(['https://lantern.test/torrent/7']);
   });
 
+  test("a .torrent on another host is fetched without the site's cookies or the user's settings", async () => {
+    vi.useFakeTimers();
+    const yaml = `${variant(LANTERN_YML, 'settings:\n', 'settings:\n  - name: apikey\n    type: text\n    label: API key\n')}
+download:
+  headers:
+    Authorization: ["Bearer {{ .Config.apikey }}"]
+    X-Client: ["lantern"]
+  selectors:
+    - selector: a.get
+      attribute: href
+`;
+    pages = {
+      'https://lantern.test/torrent/7': () =>
+        new Response('<a class="get" href="https://cache.test/7.torrent">get</a>', { headers: { 'set-cookie': 'sid=abc; Path=/' } }),
+      'https://cache.test/7.torrent': () => new Response(TORRENT),
+      'https://lantern.test/torrent/8': () => new Response('<a class="get" href="/files/8.torrent">get</a>'),
+      'https://lantern.test/files/8.torrent': () => new Response(TORRENT),
+    };
+    const grab = handler(
+      siteWith({ indexerId: 'ix-private' as SiteConfig['indexerId'], sha256: 'sha-private', yaml, settings: { apikey: 'k3y-of-the-user' } }),
+    );
+
+    expect(await settled(grab(job('https://lantern.test/torrent/7'), ctx))).toEqual({ class: 'download.submit', clientRef: HASH });
+    expect(sentHeaders['https://cache.test/7.torrent']).toEqual({ 'user-agent': expect.any(String), 'x-client': 'lantern' });
+
+    qbittorrent.items.length = 0;
+    await settled(grab(job('https://lantern.test/torrent/8'), ctx));
+    expect(sentHeaders['https://lantern.test/files/8.torrent']).toMatchObject({ cookie: 'sid=abc', authorization: 'Bearer k3y-of-the-user' });
+  });
+
+  test('a page cannot send the request before the download, with its inputs, to another host', async () => {
+    const yaml = `${DOWNLOAD_YML}  before:
+    pathselector:
+      selector: a.thanks
+      attribute: href
+    inputs:
+      id: "7"
+`;
+    pages['https://lantern.test/torrent/7'] = () =>
+      new Response('<a class="thanks" href="http://qbittorrent:8080/thanks">t</a><a class="get" href="/files/7.torrent">g</a>');
+    const error = await handler(siteWith({ sha256: 'sha-before', yaml }))(job('https://lantern.test/torrent/7'), ctx).catch((e: unknown) => e);
+    expect((error as JobFailure).code).toBe('releaseFileInvalid');
+    expect(fetched).toEqual(['https://lantern.test/torrent/7']);
+  });
+
   test('a site that times out or is challenged may pass on retry (releaseFetchFailed); a refused slot too', async () => {
     pages['https://lantern.test/torrent/7'] = () => new Response('<title>DDOS-GUARD</title>', { status: 503 });
     expect(((await handler()(job('https://lantern.test/torrent/7'), ctx).catch((e: unknown) => e)) as JobFailure).code).toBe('releaseFetchFailed');
     expect(((await handler(sites({ skip: true }))(job('https://lantern.test/torrent/7'), ctx).catch((e: unknown) => e)) as JobFailure).code).toBe(
       'releaseFetchFailed',
     );
+  });
+
+  test('a rejected login may pass on retry, since the release is not at fault', async () => {
+    pages['https://lantern.test/takelogin.php'] = () => new Response('<div class="error">Wrong password</div>');
+    const backend = siteWith({ sha256: 'sha-login', yaml: privateYml(POST_LOGIN), settings: { username: 'member', password: 'wrong' } });
+    expect(((await handler(backend)(job('https://lantern.test/get/7.torrent'), ctx).catch((e: unknown) => e)) as JobFailure).code).toBe('releaseFetchFailed');
+    expect(fetched).toEqual(['https://lantern.test/takelogin.php']);
   });
 
   test('a removed indexer fails the grab as a bad release', async () => {

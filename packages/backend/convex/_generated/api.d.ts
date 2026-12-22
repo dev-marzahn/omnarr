@@ -72,6 +72,7 @@ import type * as lib_fetchCappedText from "../lib/fetchCappedText.js";
 import type * as lib_functions from "../lib/functions.js";
 import type * as lib_issues from "../lib/issues.js";
 import type * as lib_limits from "../lib/limits.js";
+import type * as lib_release from "../lib/release.js";
 import type * as lib_renditions from "../lib/renditions.js";
 import type * as lib_sha256 from "../lib/sha256.js";
 import type * as lib_stateMachine from "../lib/stateMachine.js";
@@ -253,6 +254,7 @@ declare const fullApi: ApiFromModules<{
   "lib/functions": typeof lib_functions;
   "lib/issues": typeof lib_issues;
   "lib/limits": typeof lib_limits;
+  "lib/release": typeof lib_release;
   "lib/renditions": typeof lib_renditions;
   "lib/sha256": typeof lib_sha256;
   "lib/stateMachine": typeof lib_stateMachine;

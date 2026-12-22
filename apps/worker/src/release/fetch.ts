@@ -1,12 +1,10 @@
-// The worker's fetch of a release file: a GET of the
-// candidate's own download URL, with no credentials, at most 5 redirects over
-// http(s), never to a platform service or a loopback, link-local or 0.0.0.0
-// IP literal, within a timeout and a size cap. The answer is classified:
 // `releaseFetchFailed` may pass on retry (transient), `releaseFileInvalid` is
 // the release's fault (bad release). Indexer text and the URL never reach a
 // detail: it names the indexer and the endpoint path. Pure apart from the injected `fetch`. A torrent must be a
 // bencoded dict with an `info` dict, and its last hop may be a magnet, which
 // is not fetched.
+import { BlockList, isIP, isIPv6 } from 'node:net';
+
 import { DEFAULT_LIMITS, type DownloadProtocol } from '@omnarr/contracts';
 
 import { errorFailureCode } from '../failures.ts';
@@ -24,9 +22,9 @@ export type FetchedFile =
   | { kind: 'magnet'; uri: string; infoHash: string };
 
 /** The hostnames that name a platform service on the internal network. */
-export const REFUSED_HOSTS: ReadonlySet<string> = new Set(['backend', 'worker', 'web', 'setup', 'nzbget', 'qbittorrent', 'gluetun']);
+const REFUSED_HOSTS: ReadonlySet<string> = new Set(['backend', 'worker', 'web', 'setup', 'nzbget', 'qbittorrent', 'gluetun']);
 
-const MAX_REDIRECTS = 5;
+export const MAX_REDIRECTS = 5;
 
 export type FetchReleaseOptions = {
   protocol: DownloadProtocol;
@@ -39,23 +37,22 @@ export type FetchReleaseOptions = {
   maxBytes?: number;
 };
 
-/** Loopback (127/8, ::1), link-local (169.254/16, fe80::/10) and unspecified (0.0.0.0, ::) IP literals. */
-function refusedAddress(hostname: string): boolean {
-  const host = hostname.replace(/^\[|\]$/g, '').toLowerCase();
-  const v4 = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(host);
-  if (v4) {
-    const [a, b] = [Number(v4[1]), Number(v4[2])];
-    return a === 127 || (a === 169 && b === 254) || host === '0.0.0.0';
-  }
-  if (!host.includes(':')) return false;
-  if (host === '::' || host === '::1') return true;
-  const mapped = /^::ffff:(.+)$/.exec(host)?.[1];
-  if (mapped && refusedAddress(mapped)) return true;
-  return /^fe[89ab][0-9a-f]?:/.test(host);
+const REFUSED_ADDRESSES = new BlockList();
+REFUSED_ADDRESSES.addAddress('0.0.0.0');
+REFUSED_ADDRESSES.addSubnet('127.0.0.0', 8);
+REFUSED_ADDRESSES.addSubnet('169.254.0.0', 16);
+REFUSED_ADDRESSES.addAddress('::', 'ipv6');
+REFUSED_ADDRESSES.addAddress('::1', 'ipv6');
+REFUSED_ADDRESSES.addSubnet('fe80::', 10, 'ipv6');
+
+function isRefusedHost(host: string): boolean {
+  const address = host.replace(/^\[|\]$/g, '');
+  if (isIP(address)) return REFUSED_ADDRESSES.check(address, isIPv6(address) ? 'ipv6' : 'ipv4');
+  return REFUSED_HOSTS.has(host) || /(^|\.)localhost$/.test(host);
 }
 
 /** The URL if every rule of a hop holds, else undefined. */
-function allowed(url: string, base?: URL): URL | undefined {
+export function fetchableUrl(url: string, base?: URL): URL | undefined {
   let parsed: URL;
   try {
     parsed = new URL(url, base);
@@ -64,7 +61,7 @@ function allowed(url: string, base?: URL): URL | undefined {
   }
   if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return undefined;
   const host = parsed.hostname.replace(/\.$/, '').toLowerCase();
-  if (REFUSED_HOSTS.has(host) || refusedAddress(parsed.hostname)) return undefined;
+  if (isRefusedHost(host)) return undefined;
   return parsed;
 }
 
@@ -125,7 +122,7 @@ const MiB = 1024 * 1024;
 /** Fetches and validates a release file, or throws a JobFailure with `releaseFetchFailed` or `releaseFileInvalid`. */
 export async function fetchRelease(downloadUrl: string, options: FetchReleaseOptions): Promise<FetchedFile> {
   const { indexerName, signal } = options;
-  const first = allowed(downloadUrl);
+  const first = fetchableUrl(downloadUrl);
   // The endpoint path of the candidate's own URL, never its query (where the API key is).
   const where = `(GET ${first?.pathname ?? '/'})`;
   const transient = (detail: string) => new JobFailure('releaseFetchFailed', detail);
@@ -155,7 +152,7 @@ export async function fetchRelease(downloadUrl: string, options: FetchReleaseOpt
             if (!magnet) throw invalid(`${indexerName} linked a magnet without a hash ${where}.`);
             return { kind: 'magnet', uri: location, infoHash: magnet.infoHash };
           }
-          const next = allowed(location, url);
+          const next = fetchableUrl(location, url);
           if (!next) throw invalid(`${indexerName} redirected somewhere the worker doesn't fetch from ${where}.`);
           url = next;
           continue;

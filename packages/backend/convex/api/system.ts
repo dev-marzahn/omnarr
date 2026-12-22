@@ -20,6 +20,7 @@ import { configState } from '../downloadClients/store';
 import { enqueueJob } from '../jobs/queue';
 import { librarySameDevice } from '../jobs/worker';
 import { adminAction, adminMutation, adminQuery } from '../lib/functions';
+import { appliedRelease } from '../lib/release';
 import { librarySizeOf } from '../library/size';
 import { settingsRow } from '../setup/settings';
 import { updateCheckOf } from '../updates';
@@ -181,8 +182,7 @@ export async function systemStatusOf(ctx: QueryCtx): Promise<SystemStatus> {
     });
   const banner = await bannerOf(ctx);
   const supportBundle = await supportBundleOf(ctx);
-  // convex-release records the applied release; `convex-release deploy` doesn't.
-  const version = process.env.CONVEX_RELEASE_VERSION || '0.0.0-dev';
+  const version = appliedRelease();
   return {
     ...(banner ? { banner } : {}),
     ...(session

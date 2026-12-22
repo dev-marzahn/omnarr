@@ -259,6 +259,9 @@ describe('refused hosts', () => {
     'http://[::1]/x',
     'http://[fe80::1]/x',
     'http://[::]/x',
+    'http://[::ffff:127.0.0.1]/x',
+    'http://localhost:8080/x',
+    'http://api.localhost./x',
     'ftp://indexer.test/a.nzb',
     'not a url',
   ])('%s is refused without a request', async (url) => {

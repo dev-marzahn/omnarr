@@ -4,6 +4,7 @@ import { describe, expect, test } from 'vite-plus/test';
 
 import { checkDefinition } from '../../src/sites/check.ts';
 import { JSONSITE_YML, LANTERN_YML, variant } from './fixtures.ts';
+import { COOKIE_LOGIN, FORM_LOGIN, GET_LOGIN, POST_LOGIN, privateYml } from './privateSite.ts';
 
 const reason = (yml: string) => {
   const checked = checkDefinition(yml);
@@ -47,8 +48,27 @@ describe('checkDefinition', () => {
       'needsFlareSolverr',
       variant(LANTERN_YML, '  - name: info_note', '  - name: info_flaresolverr\n    type: info_flaresolverr\n    label: FS\n  - name: info_note'),
     ],
-    ['privateInP2', variant(LANTERN_YML, 'type: public', 'type: semi-private')],
-    ['privateInP2', variant(LANTERN_YML, '\nsearch:\n', '\nlogin:\n  path: login.php\n  method: post\n  inputs: {}\n\nsearch:\n')],
+    ['ok', variant(LANTERN_YML, 'type: public', 'type: semi-private')],
+    ['ok', privateYml(FORM_LOGIN)],
+    ['ok', privateYml(POST_LOGIN)],
+    ['ok', privateYml(GET_LOGIN)],
+    ['ok', privateYml(COOKIE_LOGIN)],
+    ['loginMethod', privateYml(variant(POST_LOGIN, 'method: post', 'method: oneurl'))],
+    ['invalidYaml', privateYml(variant(POST_LOGIN, '  path: takelogin.php\n', ''))],
+    ['templateConstruct', privateYml(variant(POST_LOGIN, '{{ .Config.password }}', '{{ printf .Config.password }}'))],
+    ['selector', privateYml(variant(POST_LOGIN, 'selector: div.error', 'selector: div.error[['))],
+    ['unknownFilter', privateYml(variant(FORM_LOGIN, '      attribute: content', '      attribute: content\n      filters:\n        - name: sparkle'))],
+    ['unknownKey', privateYml(variant(FORM_LOGIN, '      attribute: content', '      attribute: content\n      sparkle: 1'))],
+    [
+      'regex',
+      privateYml(
+        variant(
+          POST_LOGIN,
+          '    - selector: div.error',
+          '    - selector: div.error\n      message:\n        selector: b\n        filters:\n          - {name: regexp, args: "(?>a)"}',
+        ),
+      ),
+    ],
     [
       'captcha',
       variant(LANTERN_YML, '\nsearch:\n', '\nlogin:\n  path: login.php\n  captcha:\n    type: image\n    selector: img\n    input: code\n\nsearch:\n'),
