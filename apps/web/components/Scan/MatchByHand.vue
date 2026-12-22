@@ -10,6 +10,7 @@ import { api } from '@omnarr/backend/api';
 import type { Id } from '@omnarr/backend/dataModel';
 import { WORK_KIND_OF, type ScanGroup, type ScanSuggestion, type SeasonPreview } from '@omnarr/contracts';
 
+import { errorCode } from '~/lib/convexErrors';
 import { metadataErrorText } from '~/lib/metadata';
 import {
   type Assignment,

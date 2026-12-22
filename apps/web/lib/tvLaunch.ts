@@ -1,5 +1,6 @@
 import type { DeviceViewerDto, Role, SwitchDeviceViewerResult } from '@omnarr/contracts';
 
+import { isUnauthorized } from './convexErrors';
 import { isPlayerPath, isTvPath, PLAYER_HOME } from './shells';
 
 export const TV_CODE_PATH = '/tv/code';
@@ -19,7 +20,7 @@ export type KeyValueStorage = {
 export type DeviceStore = {
   getToken(): string | null;
   setToken(token: string): void;
-  clearToken(): void;
+  forgetDevice(): void;
   getLastViewerId(): string | null;
   setLastViewerId(viewerId: string): void;
   clearLastViewerId(): void;
@@ -32,7 +33,11 @@ export function createDeviceStore(local: KeyValueStorage, session: KeyValueStora
   return {
     getToken: () => local.getItem(DEVICE_TOKEN_KEY),
     setToken: (token) => local.setItem(DEVICE_TOKEN_KEY, token),
-    clearToken: () => local.removeItem(DEVICE_TOKEN_KEY),
+    forgetDevice: () => {
+      local.removeItem(DEVICE_TOKEN_KEY);
+      local.removeItem(LAST_VIEWER_KEY);
+      session.removeItem(LAUNCHED_SESSION_KEY);
+    },
     getLastViewerId: () => local.getItem(LAST_VIEWER_KEY),
     setLastViewerId: (viewerId) => local.setItem(LAST_VIEWER_KEY, viewerId),
     clearLastViewerId: () => local.removeItem(LAST_VIEWER_KEY),
@@ -117,25 +122,24 @@ export type TvLaunchDeps = {
 
 export async function resolveTvLaunch(path: string, role: Role | null, deps: TvLaunchDeps): Promise<string | undefined> {
   if (!isPlayerPath(path) && !isTvPath(path)) return undefined;
+  try {
+    return await deviceLaunchTarget(path, role, deps);
+  } catch (error) {
+    if (!isUnauthorized(error)) throw error;
+    deps.store.forgetDevice();
+    return path === TV_CODE_PATH ? undefined : TV_CODE_PATH;
+  }
+}
+
+async function deviceLaunchTarget(path: string, role: Role | null, deps: TvLaunchDeps): Promise<string | undefined> {
   const deviceToken = deps.store.getToken();
 
   if (deps.store.isLaunched() && role !== null && !isTvPath(path)) return undefined;
 
-  const activeViewerId = role !== null ? await deps.getActiveViewerId().catch(() => null) : null;
+  const activeViewerId = role !== null ? await deps.getActiveViewerId() : null;
 
-  let viewers: DeviceViewerDto[] = [];
-  if (deviceToken) {
-    try {
-      viewers = await deps.listViewers(deviceToken);
-    } catch {
-      return path === TV_CODE_PATH ? undefined : TV_CODE_PATH;
-    }
-    if (viewers.length === 0) {
-      deps.store.clearToken();
-      deps.store.clearLastViewerId();
-      deps.store.resetLaunched();
-    }
-  }
+  const viewers = deviceToken ? await deps.listViewers(deviceToken) : [];
+  if (deviceToken && viewers.length === 0) deps.store.forgetDevice();
 
   const decision = tvLaunchDecision({
     hasDeviceToken: deviceToken !== null,
