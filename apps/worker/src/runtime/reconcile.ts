@@ -80,6 +80,8 @@ type StallClock = { bytes: number; counted: number; at?: number };
 
 const HOUR_MS = 3_600_000;
 
+const CONFIG_TIMEOUT_MS = 120_000;
+
 const codeOf = (error: unknown): FailureCode => (error instanceof JobFailure ? error.code : (errorFailureCode(error) ?? 'clientUnreachable'));
 
 /**
@@ -160,7 +162,7 @@ export class Reconciler {
     if (!due) return undefined;
     try {
       if (entry.kind === 'qbittorrent') await this.syncVpnFiles(entry);
-      const result = await runtime.withClientLock(entry.kind, () => client.applyConfig(entry, AbortSignal.timeout(120_000)));
+      const result = await runtime.withClientLock(entry.kind, () => client.applyConfig(entry, AbortSignal.timeout(CONFIG_TIMEOUT_MS)));
       runtime.markConfigured(entry.kind);
       this.applyFailed.delete(entry.kind);
       if (result.changed) log(`reconcile: ${entry.kind} config ${entry.configVersion} applied`);
@@ -388,11 +390,11 @@ export class Reconciler {
     client: DownloadClient,
     applied: Partial<ClientStatusReport> | undefined,
   ): Promise<ClientStatusReport['usenetUsage']> {
-    const { runtime, log, now } = this.options;
+    const { runtime, log } = this.options;
     if (!client.enforceLimits || !entry.nzbget || !runtime.configured(entry.kind) || this.applyFailed.has(entry.kind)) return undefined;
     if ((applied?.appliedConfigVersion ?? entry.appliedConfigVersion) !== entry.configVersion) return undefined;
     try {
-      return await runtime.withClientLock(entry.kind, () => client.enforceLimits!(entry.nzbget!, (now ?? Date.now)(), AbortSignal.timeout(20_000)));
+      return await runtime.withClientLock(entry.kind, () => client.enforceLimits!(entry.nzbget!, AbortSignal.timeout(CONFIG_TIMEOUT_MS)));
     } catch (error) {
       log(`reconcile: nzbget server limits not checked (${codeOf(error)})`);
       return undefined;

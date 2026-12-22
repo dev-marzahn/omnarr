@@ -20,6 +20,7 @@
 //     backend's output, or any public function output the run read.
 import { gunzipSync } from 'node:zlib';
 
+import type { UsenetLimit } from '@omnarr/contracts';
 import { makeFunctionReference } from 'convex/server';
 import { afterAll, beforeAll, describe, expect, test } from 'vite-plus/test';
 
@@ -34,11 +35,11 @@ import {
   killWorker,
   limitSecondIndexer,
   logs,
+  MAIN_USENET_SERVER,
   NEWZNAB_KEY,
   NNTP_BACKUP_PASS,
   NNTP_BACKUP_USER,
   NNTP_PASS,
-  NNTP_USER,
   plantedSecrets,
   nzbgetRpc,
   rows,
@@ -432,35 +433,80 @@ describe('the pipeline on the real stack', () => {
     // The slowest passing run: 18 s.
   }, 240_000);
 
-  /** The config applied since `before`, as the card shows it. */
-  const applied = (before: number) =>
-    waitFor(
+  const usenetCard = async (): Promise<Any> => (await query('api/downloadClients:get')).usenet;
+
+  const saveUsenetAndApply = async (save: () => Promise<unknown>) => {
+    const before = (await usenetCard()).configVersion;
+    await save();
+    await waitFor(
       'the Usenet config applied',
       async () => {
-        const { usenet } = await query('api/downloadClients:get');
-        return usenet.configVersion > before && usenet.config === 'applied' ? usenet : undefined;
+        const { configVersion, config } = await usenetCard();
+        return configVersion > before && config === 'applied' ? true : undefined;
       },
       120_000,
       1_000,
     );
+  };
+
+  const OTHER_REGION_OF_MAIN = { ...MAIN_USENET_SERVER, connections: 2 };
   /** The author's "Bonus" server: a separate Usenet system that still has the articles the provider lost. */
   const BONUS = { host: 'nntp-backup', port: 119, ssl: false, username: NNTP_BACKUP_USER, connections: 2 };
 
+  const saveMain = (limit?: UsenetLimit) => mutation('api/downloadClients:saveUsenet', { input: { ...MAIN_USENET_SERVER, limit } });
+  const saveBonus = (limit?: UsenetLimit) => mutation('api/downloadClients:saveUsenetBackup', { backupId: 'bonus', input: { ...BONUS, limit }, priority: 2 });
+
+  const loadedOptions = () => new Map(nzbgetRpc<{ Name: string; Value: string }[]>('config').map((option) => [option.Name.toLowerCase(), option.Value]));
+  const loadedServers = (fields: string[]) => {
+    const loaded = loadedOptions();
+    return [1, 2, 3].map((n) => Object.fromEntries(fields.map((field) => [field, loaded.get(`server${n}.${field}`.toLowerCase())])));
+  };
+
+  const activeServers = () => nzbgetRpc<{ NewsServers: { ID: number; Active: boolean }[] }>('status').NewsServers.flatMap((s) => (s.Active ? [s.ID] : []));
+
+  const NZBGET_TRAFFIC_LOADED_UPTIME_SEC = 3;
+  const serverTraffic = async (id: number) => {
+    await waitFor(
+      "NZBGet to have loaded its servers' traffic",
+      async () => (nzbgetRpc<{ UpTimeSec: number }>('status').UpTimeSec >= NZBGET_TRAFFIC_LOADED_UPTIME_SEC ? true : undefined),
+      60_000,
+      500,
+    );
+    const entry = nzbgetRpc<{ ServerID: number; BytesPerDays: { SizeLo: number; SizeHi: number }[] }[]>('servervolumes').find((v) => v.ServerID === id);
+    return (entry?.BytesPerDays ?? []).reduce((sum, day) => sum + day.SizeHi * 2 ** 32 + day.SizeLo, 0);
+  };
+
+  const alreadyUsedUp = (usedBytes: number): UsenetLimit => ({ monthlyLimitGb: usedBytes / 2 / 1e9, resetDay: 1 });
+
+  const downloadOutsideThePlatform = async (guid: string) => {
+    const nzb = exec('worker', [
+      'node',
+      '-e',
+      `fetch('http://newznab:4120/getnzb/${guid}.nzb?apikey=${NEWZNAB_KEY}').then((r) => r.arrayBuffer()).then((b) => process.stdout.write(Buffer.from(b).toString('base64')))`,
+    ]);
+    const id = nzbgetRpc<number>('append', [`levels-${guid}.nzb`, nzb, '', 0, false, false, '', 0, 'FORCE', []]);
+    expect(id).toBeGreaterThan(0);
+    const done = await waitFor(
+      `the ${guid} download`,
+      async () => nzbgetRpc<{ NZBID: number; Status: string }[]>('history', [false]).find((entry) => entry.NZBID === id),
+      180_000,
+      1_000,
+    );
+    nzbgetRpc('editqueue', ['HistoryFinalDelete', '', [id]]);
+    return done.Status;
+  };
+
   test("the backup servers, the author's setup: the main server at Level 0, the provider's other region at 1, the Bonus server at 2", async () => {
-    const before = (await query('api/downloadClients:get')).usenet.configVersion;
-    // The other region: the same provider (the NNTP fake), under the main login.
-    await mutation('api/downloadClients:saveUsenetBackup', {
-      backupId: 'region',
-      input: { host: 'nntp', port: 119, ssl: false, username: NNTP_USER, password: NNTP_PASS, connections: 2 },
-      priority: 1,
+    await saveUsenetAndApply(async () => {
+      await mutation('api/downloadClients:saveUsenetBackup', {
+        backupId: 'region',
+        input: { ...OTHER_REGION_OF_MAIN, password: NNTP_PASS },
+        priority: 1,
+      });
+      await mutation('api/downloadClients:saveUsenetBackup', { backupId: 'bonus', input: { ...BONUS, password: NNTP_BACKUP_PASS }, priority: 2 });
     });
-    await mutation('api/downloadClients:saveUsenetBackup', { backupId: 'bonus', input: { ...BONUS, password: NNTP_BACKUP_PASS }, priority: 2 });
-    await applied(before);
-    // `config` is what the running NZBGet loaded, not the file.
-    const loaded = new Map(nzbgetRpc<{ Name: string; Value: string }[]>('config').map((option) => [option.Name.toLowerCase(), option.Value]));
-    const fields = ['Host', 'Level', 'Optional', 'Active', 'CertVerification'];
-    const of = (n: number) => Object.fromEntries(fields.map((field) => [field, loaded.get(`server${n}.${field}`.toLowerCase())]));
-    expect([of(1), of(2), of(3)]).toEqual([
+    const loaded = loadedOptions();
+    expect(loadedServers(['Host', 'Level', 'Optional', 'Active', 'CertVerification'])).toEqual([
       { Host: 'nntp', Level: '0', Optional: undefined, Active: 'yes', CertVerification: 'strict' },
       { Host: 'nntp', Level: '1', Optional: 'yes', Active: 'yes', CertVerification: 'strict' },
       { Host: 'nntp-backup', Level: '2', Optional: 'yes', Active: 'yes', CertVerification: 'strict' },
@@ -468,85 +514,96 @@ describe('the pipeline on the real stack', () => {
     expect(loaded.get('certcheck')).toBe('yes');
     expect([...loaded.keys()].filter((key) => /^server[4-9]\./.test(key))).toEqual([]);
     // The card shows the backup servers without their passwords; the planted-secrets check below covers the rest.
-    const { usenet } = await query('api/downloadClients:get');
-    expect(usenet.backupServers.map((server: Any) => [server.id, server.host, server.priority, server.hasPassword])).toEqual([
+    expect((await usenetCard()).backupServers.map((server: Any) => [server.id, server.host, server.priority, server.hasPassword])).toEqual([
       ['region', 'nntp', 1, true],
       ['bonus', 'nntp-backup', 2, true],
     ]);
   });
 
   test('the backup servers: the Bonus server fills what Levels 0 and 1 lack; at its monthly limit it alone pauses, and downloads go on through them', async () => {
-    const active = () => new Map(nzbgetRpc<{ NewsServers: { ID: number; Active: boolean }[] }>('status').NewsServers.map((s) => [s.ID, s.Active]));
-    const volume = (id: number) => {
-      const entry = nzbgetRpc<{ ServerID: number; BytesPerDays: { SizeLo: number; SizeHi: number }[] }[]>('servervolumes').find((v) => v.ServerID === id);
-      return (entry?.BytesPerDays ?? []).reduce((sum, day) => sum + day.SizeHi * 2 ** 32 + day.SizeLo, 0);
-    };
-    /** A catalogue release given to NZBGet directly, outside the platform, and its history entry once it ends. */
-    const download = async (guid: string) => {
-      const nzb = exec('worker', [
-        'node',
-        '-e',
-        `fetch('http://newznab:4120/getnzb/${guid}.nzb?apikey=${NEWZNAB_KEY}').then((r) => r.arrayBuffer()).then((b) => process.stdout.write(Buffer.from(b).toString('base64')))`,
-      ]);
-      const id = nzbgetRpc<number>('append', [`levels-${guid}.nzb`, nzb, '', 0, false, false, '', 0, 'FORCE', []]);
-      expect(id).toBeGreaterThan(0);
-      const done = await waitFor(
-        `the ${guid} download`,
-        async () => nzbgetRpc<{ NZBID: number; Status: string }[]>('history', [false]).find((entry) => entry.NZBID === id),
-        180_000,
-        1_000,
-      );
-      nzbgetRpc('editqueue', ['HistoryFinalDelete', '', [id]]);
-      return done.Status;
-    };
-
     // The damaged S01E02 lacks every other part on the provider (Levels 0 and 1); the Bonus server has them all.
-    const bonusBefore = volume(3);
-    expect(await download('hl-s01e02-bad')).toMatch(/^SUCCESS/);
-    expect(volume(3)).toBeGreaterThan(bonusBefore);
+    const bonusBefore = await serverTraffic(3);
+    expect(await downloadOutsideThePlatform('hl-s01e02-bad')).toMatch(/^SUCCESS/);
+    const used = await serverTraffic(3);
+    expect(used).toBeGreaterThan(bonusBefore);
 
-    // A limit exactly the Bonus server's traffic today (the few KB of that fill): at it, only Server3 pauses.
-    const used = volume(3);
     const limit = { monthlyLimitGb: used / 1e9, resetDay: 1 };
-    let before = (await query('api/downloadClients:get')).usenet.configVersion;
-    await mutation('api/downloadClients:saveUsenetBackup', { backupId: 'bonus', input: { ...BONUS, limit }, priority: 2 });
-    await applied(before);
+    await saveUsenetAndApply(() => saveBonus(limit));
     const bonus = await waitFor(
       'the Bonus server paused at its limit',
-      async () => (await query('api/downloadClients:get')).usenet.backupServers.find((server: Any) => server.id === 'bonus' && server.usage?.limitReached),
+      async () => (await usenetCard()).backupServers.find((server: Any) => server.id === 'bonus' && server.usage?.limitReached),
       120_000,
       1_000,
     );
     expect(bonus.usage.usedBytes).toBe(used);
     expect(bonus.limit).toEqual(limit);
-    expect(active()).toEqual(
-      new Map([
-        [1, true],
-        [2, true],
-        [3, false],
-      ]),
-    );
+    expect(activeServers()).toEqual([1, 2]);
 
     // A complete release goes on through Level 0; the paused Bonus server carries nothing.
-    const [mainBefore, pausedBefore] = [volume(1), volume(3)];
-    expect(await download('hl-s01e02')).toMatch(/^SUCCESS/);
-    expect(volume(1)).toBeGreaterThan(mainBefore);
-    expect(volume(3)).toBe(pausedBefore);
+    const mainBefore = await serverTraffic(1);
+    expect(await downloadOutsideThePlatform('hl-s01e02')).toMatch(/^SUCCESS/);
+    expect(await serverTraffic(1)).toBeGreaterThan(mainBefore);
+    expect(await serverTraffic(3)).toBe(used);
 
-    // The limit removed: the apply resumes Server3, though no option in the file changed.
-    before = (await query('api/downloadClients:get')).usenet.configVersion;
-    await mutation('api/downloadClients:saveUsenetBackup', { backupId: 'bonus', input: BONUS, priority: 2 });
-    await applied(before);
-    await waitFor('Server3 active again', async () => (active().get(3) === true ? true : undefined), 120_000, 1_000);
-    const { usenet } = await query('api/downloadClients:get');
-    expect(usenet.backupServers.find((server: Any) => server.id === 'bonus')).not.toHaveProperty('usage');
-    expect(active()).toEqual(
-      new Map([
-        [1, true],
-        [2, true],
-        [3, true],
-      ]),
+    await saveUsenetAndApply(() => saveBonus());
+    expect((await usenetCard()).backupServers.find((server: Any) => server.id === 'bonus')).not.toHaveProperty('usage');
+    expect(activeServers()).toEqual([1, 2, 3]);
+  });
+
+  test('the main server at its monthly limit: the backup servers move up to Levels 0 and 1, and a download goes on through them', async (ctx) => {
+    after(ctx, 'the backup servers');
+    const used = await serverTraffic(1);
+    expect(used).toBeGreaterThan(0);
+    const limit = alreadyUsedUp(used);
+    await saveUsenetAndApply(() => saveMain(limit));
+    const main = await waitFor(
+      'the card to show the main server at its limit',
+      async () => {
+        const { server } = await usenetCard();
+        return server.usage?.limitReached ? server : undefined;
+      },
+      120_000,
+      1_000,
     );
+    expect(main).toMatchObject({ limit, usage: { usedBytes: used, limitReached: true } });
+    expect(loadedServers(['Host', 'Active', 'Level'])).toEqual([
+      { Host: 'nntp', Active: 'no', Level: '0' },
+      { Host: 'nntp', Active: 'yes', Level: '0' },
+      { Host: 'nntp-backup', Active: 'yes', Level: '1' },
+    ]);
+    expect(activeServers()).toEqual([2, 3]);
+
+    const regionBefore = await serverTraffic(2);
+    expect(await downloadOutsideThePlatform('hl-s01e02')).toMatch(/^SUCCESS/);
+    expect(await serverTraffic(2)).toBeGreaterThan(regionBefore);
+    expect(await serverTraffic(1)).toBe(used);
+  });
+
+  test('the main and Bonus servers at their monthly limits: a release the other region lacks articles of fails instead of waiting', async (ctx) => {
+    after(ctx, 'the main server at its monthly limit');
+    const used = await serverTraffic(3);
+    expect(used).toBeGreaterThan(0);
+    await saveUsenetAndApply(() => saveBonus(alreadyUsedUp(used)));
+    expect(activeServers()).toEqual([2]);
+    expect(await downloadOutsideThePlatform('hl-s01e02-bad')).toMatch(/^(FAILURE|DELETED)\/HEALTH$/);
+    expect(await serverTraffic(3)).toBe(used);
+  });
+
+  test('the monthly limits removed: all three servers are on at Levels 0, 1 and 2, and a download uses the main server again', async (ctx) => {
+    after(ctx, 'the main and Bonus servers');
+    await saveUsenetAndApply(async () => {
+      await saveMain();
+      await saveBonus();
+    });
+    expect(loadedServers(['Active', 'Level'])).toEqual([
+      { Active: 'yes', Level: '0' },
+      { Active: 'yes', Level: '1' },
+      { Active: 'yes', Level: '2' },
+    ]);
+    expect(activeServers()).toEqual([1, 2, 3]);
+    const mainBefore = await serverTraffic(1);
+    expect(await downloadOutsideThePlatform('hl-s01e02')).toMatch(/^SUCCESS/);
+    expect(await serverTraffic(1)).toBeGreaterThan(mainBefore);
   });
 
   test('no planted secret is in the support bundle, the worker or backend output, or any public function output the run read', async (ctx) => {

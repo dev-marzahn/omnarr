@@ -36,7 +36,6 @@ export type FakeNzbget = {
   hold?: Promise<void>;
   /** `servervolumes`' per-server traffic: bytes per UTC day from `firstDay` (days since the epoch), by ServerID. */
   volumes: Record<number, { firstDay: number; days: number[] }>;
-  /** `editserver`'s run-time Active per ServerID; a `reload` clears it, back to the config's `ServerN.Active`. */
   serverActive: Map<number, boolean>;
   close(): Promise<void>;
 };
@@ -45,8 +44,39 @@ export type FakeNzbget = {
 const configuredServers = (config: NzbgetOption[]) =>
   [...new Set(config.flatMap((option) => /^Server(\d+)\.Host$/.exec(option.Name)?.[1] ?? []).map(Number))].sort((a, b) => a - b);
 
+const STATS_IDENTITY = ['Host', 'Name', 'Username', 'Port'];
+
+function volumesAfterReload(volumes: FakeNzbget['volumes'], before: NzbgetOption[], after: NzbgetOption[]): FakeNzbget['volumes'] {
+  const isSame = (option: string, oldId: number, newId: number) => {
+    const read = (config: NzbgetOption[], id: number) => config.find(({ Name }) => Name === `Server${id}.${option}`)?.Value.toLowerCase();
+    return read(before, oldId) === read(after, newId);
+  };
+  const unclaimed = new Set(configuredServers(before));
+  const reattached: FakeNzbget['volumes'] = {};
+  const claim = (newId: number, oldId: number) => {
+    unclaimed.delete(oldId);
+    if (volumes[oldId]) reattached[newId] = volumes[oldId];
+  };
+  const changed = configuredServers(after).filter((newId) => {
+    const [identical] = [...unclaimed].filter((oldId) => STATS_IDENTITY.every((option) => isSame(option, oldId, newId)));
+    if (identical !== undefined) claim(newId, identical);
+    return identical === undefined;
+  });
+  for (const newId of changed) {
+    const onSameHost = [...unclaimed].filter((oldId) => isSame('Host', oldId, newId));
+    const [closest] = STATS_IDENTITY.reduce((candidates, option) => {
+      const narrowed = candidates.filter((oldId) => isSame(option, oldId, newId));
+      return narrowed.length > 0 ? narrowed : candidates;
+    }, onSameHost);
+    if (closest !== undefined) claim(newId, closest);
+  }
+  return reattached;
+}
+
 /** NZBGet's 64-bit counter as SizeLo, SizeHi and SizeMB. */
 const size = (bytes: number) => ({ SizeLo: bytes % 2 ** 32, SizeHi: Math.floor(bytes / 2 ** 32), SizeMB: Math.floor(bytes / 2 ** 20) });
+
+const ZERO_TRAFFIC_AFTER_START_MS = 1000;
 
 const RPC_ERRORS = { procedure: { code: 1, message: 'Invalid procedure' }, action: { code: 3, message: 'Invalid action' } };
 
@@ -68,7 +98,8 @@ export async function startFakeNzbget(credentials: { username: string; password:
     volumes: {},
     serverActive: new Map(),
   };
-  const activeOf = (id: number) => fake.serverActive.get(id) ?? fake.config.find((option) => option.Name === `Server${id}.Active`)?.Value !== 'no';
+  let running = fake.config;
+  const activeOf = (id: number) => fake.serverActive.get(id) ?? running.find((option) => option.Name === `Server${id}.Active`)?.Value !== 'no';
 
   // NZBGet reads each member of each PPParameters struct as one parameter.
   const parameters = (pp: unknown): NzbgetGroup['Parameters'] =>
@@ -79,11 +110,12 @@ export async function startFakeNzbget(credentials: { username: string; password:
     // Only the fields the adapter reads; UpTimeSec starts again at 0 when NZBGet restarts.
     status: () => ({
       UpTimeSec: Math.max(0, Math.floor((now() - startedAt) / 1000)),
-      NewsServers: configuredServers(fake.config).map((ID) => ({ ID, Active: activeOf(ID) })),
+      NewsServers: configuredServers(running).map((ID) => ({ ID, Active: activeOf(ID) })),
     }),
     // Entry 0 is every server's total, as NZBGet 26.3 answers; the adapter reads only BytesPerDays.
     servervolumes: () => {
-      const ids = configuredServers(fake.config);
+      const ids = configuredServers(running);
+      const loaded = now() >= startedAt + ZERO_TRAFFIC_AFTER_START_MS;
       const entry = (ServerID: number, volume: { firstDay: number; days: number[] }) => ({
         ServerID,
         FirstDay: volume.firstDay,
@@ -91,13 +123,7 @@ export async function startFakeNzbget(credentials: { username: string; password:
         BytesPerDays: volume.days.map(size),
       });
       const today = Math.floor(now() / 86_400_000);
-      return [0, ...ids].map((id) => entry(id, fake.volumes[id] ?? { firstDay: today, days: [0] }));
-    },
-    // editserver(ServerID, Active): run time only, the config file stays; false for an ID NZBGet doesn't have.
-    editserver: ([id, active]) => {
-      if (!configuredServers(fake.config).includes(Number(id))) return false;
-      fake.serverActive.set(Number(id), Boolean(active));
-      return true;
+      return [0, ...ids].map((id) => entry(id, (loaded && fake.volumes[id]) || { firstDay: today, days: [0] }));
     },
     append: ([name, content, category, , , paused, , , , pp]) => {
       if (fake.appendResult !== undefined) return fake.appendResult;
@@ -126,6 +152,8 @@ export async function startFakeNzbget(credentials: { username: string; password:
     reload: () => {
       fake.reloads += 1;
       fake.serverActive.clear();
+      fake.volumes = volumesAfterReload(fake.volumes, running, fake.config);
+      running = fake.config;
       downUntil = now() + fake.reloadDownMs;
       startedAt = downUntil;
       return true;

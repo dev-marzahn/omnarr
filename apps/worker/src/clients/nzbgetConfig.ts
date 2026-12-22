@@ -17,14 +17,35 @@ export const NZBGET_CERT_STORE = '/app/nzbget/cacert.pem';
 /** The main server, and the backup servers at level 1; without backups, one provider. */
 export type NzbgetDesired = { server: UsenetServer; backupServers?: UsenetServer[] };
 
-/** `Server<n>.*`. `Optional` is written for a backup only, so a config without backups stays as it was. */
-function serverOptions(n: number, name: string, server: UsenetServer, optional: boolean): [string, string][] {
-  const key = (option: string) => `Server${n}.${option}`;
+export type ServerId = number;
+
+const MAIN_SERVER: ServerId = 1;
+
+type DesiredServer = { id: ServerId; server: UsenetServer };
+
+export const nzbgetServers = ({ server, backupServers = [] }: NzbgetDesired): DesiredServer[] =>
+  [server, ...backupServers].map((entry, index) => ({ id: MAIN_SERVER + index, server: entry }));
+
+type NamedServer = DesiredServer & { name: string };
+
+type RunningServer = NamedServer & { active: boolean; level: number };
+
+function runningServers(named: NamedServer[], paused: ReadonlySet<ServerId>): RunningServer[] {
+  const servers = named.map((entry) => ({ ...entry, active: !paused.has(entry.id), level: entry.server.level }));
+  if (paused.size === 0) return servers;
+  const activeLevels = [...new Set(servers.filter(({ active }) => active).map(({ level }) => level))].sort((a, b) => a - b);
+  return servers.map((entry) => (entry.active ? { ...entry, level: activeLevels.indexOf(entry.level) } : entry));
+}
+
+function serverOptions({ id, server, name, active, level }: RunningServer): [string, string][] {
+  const key = (option: string) => `Server${id}.${option}`;
+  const isMain = id === MAIN_SERVER;
+  const standsInForMain = !isMain && level === 0;
   return [
-    [key('Active'), 'yes'],
+    [key('Active'), active ? 'yes' : 'no'],
     [key('Name'), name],
-    [key('Level'), String(server.level)],
-    ...(optional ? [[key('Optional'), 'yes'] as [string, string]] : []),
+    [key('Level'), String(level)],
+    ...(isMain ? [] : [[key('Optional'), standsInForMain ? 'no' : 'yes'] as [string, string]]),
     [key('Group'), '0'],
     [key('Host'), server.host],
     [key('Port'), String(server.port)],
@@ -37,7 +58,7 @@ function serverOptions(n: number, name: string, server: UsenetServer, optional: 
   ];
 }
 
-function owned({ server, backupServers = [] }: NzbgetDesired): [string, string][] {
+function owned(servers: RunningServer[]): [string, string][] {
   return [
     // Paths: completed downloads land in completed/<category>/<name>.
     ['MainDir', '/data/downloads/usenet'],
@@ -59,10 +80,7 @@ function owned({ server, backupServers = [] }: NzbgetDesired): [string, string][
     ['Category2.Name', 'platform-movies'],
     ['Category2.DestDir', ''],
     ['AppendCategoryDir', 'yes'],
-    ...serverOptions(1, 'provider', server, false),
-    // Backup servers: one level below the main server and
-    // optional, so NZBGet asks them only for articles Level 0 lacks, and a dead one doesn't fail a download.
-    ...backupServers.flatMap((backup, index) => serverOptions(index + 2, `backup-${index + 1}`, backup, true)),
+    ...servers.flatMap(serverOptions),
     // Post-processing: par repair and unpack, no scripts.
     ['HealthCheck', 'delete'],
     ['ParCheck', 'auto'],
@@ -93,6 +111,67 @@ function owned({ server, backupServers = [] }: NzbgetDesired): [string, string][
 const SERVER = /^Server(\d+)\./;
 const CATEGORY = /^Category(\d+)\./;
 
+type CurrentServer = { id: ServerId; name: string; host: string; port: string; username: string };
+
+function currentServers(current: NzbgetOption[]): CurrentServer[] {
+  const values = new Map(current.map(({ Name, Value }) => [Name, Value]));
+  const ids = new Set(current.flatMap(({ Name }) => SERVER.exec(Name)?.[1] ?? []).map(Number));
+  const read = (id: ServerId, option: string) => values.get(`Server${id}.${option}`) ?? '';
+  return [...ids].map((id) => ({ id, name: read(id, 'Name'), host: read(id, 'Host'), port: read(id, 'Port'), username: read(id, 'Username') }));
+}
+
+type IsSameServer = (current: CurrentServer, desired: DesiredServer) => boolean;
+
+const equalIgnoringCase = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
+const sameId: IsSameServer = (current, { id }) => current.id === id;
+const sameHost: IsSameServer = (current, { server }) => equalIgnoringCase(current.host, server.host);
+const samePort: IsSameServer = (current, { server }) => current.port === String(server.port);
+const sameUsername: IsSameServer = (current, { server }) => equalIgnoringCase(current.username, server.username);
+
+const allOf =
+  (...checks: IsSameServer[]): IsSameServer =>
+  (current, desired) =>
+    checks.every((isSame) => isSame(current, desired));
+
+const CLOSEST_MATCH_FIRST: IsSameServer[] = [allOf(sameHost, sameUsername), sameHost].flatMap((sameServer) => [
+  allOf(sameServer, samePort, sameId),
+  allOf(sameServer, samePort),
+  allOf(sameServer, sameId),
+  sameServer,
+]);
+
+export function matchCurrentServers(current: NzbgetOption[], desired: NzbgetDesired): Map<ServerId, CurrentServer> {
+  const unclaimed = new Set(currentServers(current));
+  const matched = new Map<ServerId, CurrentServer>();
+  for (const isSameServer of CLOSEST_MATCH_FIRST) {
+    for (const server of nzbgetServers(desired)) {
+      if (matched.has(server.id)) continue;
+      const match = [...unclaimed].find((candidate) => isSameServer(candidate, server));
+      if (!match) continue;
+      matched.set(server.id, match);
+      unclaimed.delete(match);
+    }
+  }
+  return matched;
+}
+
+function unusedName(used: ReadonlySet<string>): string {
+  if (!used.has('provider')) return 'provider';
+  let backup = 1;
+  while (used.has(`backup-${backup}`)) backup += 1;
+  return `backup-${backup}`;
+}
+
+function withNamesThatKeepTraffic(current: NzbgetOption[], desired: NzbgetDesired): NamedServer[] {
+  const matched = matchCurrentServers(current, desired);
+  const used = new Set([...matched.values()].map(({ name }) => name));
+  return nzbgetServers(desired).map((entry) => {
+    const name = matched.get(entry.id)?.name || unusedName(used);
+    used.add(name);
+    return { ...entry, name };
+  });
+}
+
 /** A server past the main one and the backups, or Category3.* and higher: the platform has only its two categories. */
 function dropped(name: string, servers: number): boolean {
   const server = SERVER.exec(name);
@@ -101,8 +180,12 @@ function dropped(name: string, servers: number): boolean {
   return category !== null && Number(category[1]) > 2;
 }
 
-export function mergeOwnedOptions(current: NzbgetOption[], desired: NzbgetDesired): { options: NzbgetOption[]; changed: boolean } {
-  const wanted = new Map(owned(desired));
+export function mergeOwnedOptions(
+  current: NzbgetOption[],
+  desired: NzbgetDesired,
+  paused: ReadonlySet<ServerId>,
+): { options: NzbgetOption[]; changed: boolean } {
+  const wanted = new Map(owned(runningServers(withNamesThatKeepTraffic(current, desired), paused)));
   const servers = 1 + (desired.backupServers?.length ?? 0);
   const seen = new Set<string>();
   let changed = false;

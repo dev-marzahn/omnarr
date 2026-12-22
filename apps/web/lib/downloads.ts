@@ -9,7 +9,6 @@ import type {
   SeedGoal,
   SeedingProgress,
   UnitDownload,
-  UsenetLimit,
   UsenetUsageDetail,
   VpnKind,
   VpnRuntime,
@@ -17,7 +16,7 @@ import type {
   VpnState,
   WorkSummary,
 } from '@omnarr/contracts';
-import { usagePeriod } from '@omnarr/contracts';
+import { usagePeriod, UsenetLimit } from '@omnarr/contracts';
 
 import { doneOf, sizeOf } from './sizes';
 import { failureText } from './timeline';
@@ -169,6 +168,42 @@ export function usageText(limit: UsenetLimit | undefined, usage: UsenetUsageDeta
   if (!usage) return `Limit ${limit.monthlyLimitGb} GB a month, resets ${next}`;
   if (usage.limitReached) return `Limit reached, paused until ${next}`;
   return `Used ${gb(usage.usedBytes)} of ${limit.monthlyLimitGb} GB, resets ${next}`;
+}
+
+export type UsenetLimitValues = { [Field in keyof UsenetLimit]: UsenetLimit[Field] | undefined };
+
+export function usenetLimitFromValues(values: UsenetLimitValues): UsenetLimit | 'noLimit' | 'invalid' {
+  if (values.monthlyLimitGb === undefined) return 'noLimit';
+  const parsed = UsenetLimit.safeParse(values);
+  return parsed.success ? parsed.data : 'invalid';
+}
+
+export type MainServerLimitText =
+  | { reached: true; color: 'warning' | 'neutral'; title: string; description: string }
+  | { reached: false; usage: string | undefined; rule: string };
+
+export function mainServerLimitText({ server, backupServers }: Pick<Usenet, 'server' | 'backupServers'>, now: number): MainServerLimitText {
+  const hasBackups = backupServers.length > 0;
+  const usage = usageText(server?.limit, server?.usage, now);
+  if (usage === undefined || !server?.usage?.limitReached)
+    return {
+      reached: false,
+      usage,
+      rule: hasBackups
+        ? 'At the monthly limit, the backup servers take over until the reset day.'
+        : 'At the monthly limit, Usenet downloads wait until the reset day. Add a backup server to keep them going.',
+    };
+  if (!hasBackups)
+    return { reached: true, color: 'warning', title: usage, description: 'Usenet downloads wait until then. Add a backup server to keep them going.' };
+  if (backupServers.some((backup) => !backup.usage?.limitReached))
+    return { reached: true, color: 'neutral', title: usage, description: 'Usenet downloads go on through the backup servers.' };
+  const resets = [server, ...backupServers].flatMap(({ limit }) => (limit ? [usagePeriod(limit.resetDay, now).next] : []));
+  return {
+    reached: true,
+    color: 'warning',
+    title: usage,
+    description: `Every backup server is at its limit too, so Usenet downloads wait until ${resetDate.format(Math.min(...resets))}.`,
+  };
 }
 
 /** The login fields the card stores for a server; the limit and the priority aren't part of the login. */

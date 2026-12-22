@@ -4,6 +4,7 @@
 import type { ClientKind, DesiredClientConfig, UsenetServerUsage } from '@omnarr/contracts';
 
 import type { ClientItem, DownloadClient, FetchedRelease, SubmitOptions } from '../src/clients/downloadClient.ts';
+import { JobFailure } from '../src/runtime/lease.ts';
 
 export type FakeItem = ClientItem & { release?: FetchedRelease; category?: SubmitOptions['category']; seedGoal?: SubmitOptions['seedGoal'] };
 
@@ -84,9 +85,11 @@ export class FakeDownloadClient implements DownloadClient {
   /** What `enforceLimits` answers; every call's servers are kept in `limitChecks`. */
   public usage: UsenetServerUsage[] = [];
   public limitChecks: NonNullable<DesiredClientConfig['nzbget']>[] = [];
+  public limitCheckFails = false;
   public async enforceLimits(desired: NonNullable<DesiredClientConfig['nzbget']>): Promise<UsenetServerUsage[]> {
     this.check('enforceLimits');
     this.limitChecks.push(desired);
+    if (this.limitCheckFails) throw new JobFailure('clientUnreachable', 'NZBGet did not save its config.');
     return this.usage;
   }
 

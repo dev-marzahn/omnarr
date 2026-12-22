@@ -8,8 +8,8 @@ import {
   mergeVpnSettings,
   TorrentSettingsInput,
   UsenetBackupId,
-  UsenetBackupInput,
   UsenetBackupPriority,
+  UsenetLoginTestInput,
   UsenetServerInput,
   VpnSettingsInput,
   type SeedGoal,
@@ -96,7 +96,7 @@ export const saveVpn = adminMutation({
 });
 
 /** The entered server with the stored password filled in when it was left blank. */
-function withStoredPassword(input: UsenetServerInput | UsenetBackupInput, stored: UsenetServer | undefined): Omit<UsenetServer, 'level'> {
+function withStoredPassword(input: UsenetServerInput, stored: UsenetServer | undefined): Omit<UsenetServer, 'level'> {
   const { password, ...rest } = input;
   return { ...rest, password: password ?? stored?.password ?? '' };
 }
@@ -134,7 +134,7 @@ export const saveUsenet = adminMutation({
  * raises `configVersion`.
  */
 export const saveUsenetBackup = adminMutation({
-  args: { backupId: UsenetBackupId, input: UsenetBackupInput, priority: UsenetBackupPriority.optional() },
+  args: { backupId: UsenetBackupId, input: UsenetServerInput, priority: UsenetBackupPriority.optional() },
   returns: Ack,
   handler: async (ctx, { backupId, input, priority }) => {
     const row = await clientRow(ctx, 'nzbget');
@@ -170,7 +170,7 @@ export const removeUsenetBackup = adminMutation({
  * stored one (none for a new one), and the record names it for its form.
  */
 export const testUsenetServer = adminMutation({
-  args: { input: UsenetServerInput, backupId: UsenetBackupId.optional() },
+  args: { input: UsenetLoginTestInput, backupId: UsenetBackupId.optional() },
   returns: Ack,
   handler: async (ctx, { input, backupId }) => {
     const row = await ensureClientRow(ctx, 'nzbget');

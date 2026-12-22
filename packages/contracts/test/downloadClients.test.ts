@@ -5,7 +5,7 @@ import {
   DesiredClientConfig,
   DownloadClientsDetail,
   TorrentSettingsInput,
-  UsenetBackupInput,
+  UsenetLoginTestInput,
   UsenetServer,
   UsenetServerInput,
   UsenetServers,
@@ -24,12 +24,13 @@ describe('the Usenet provider', () => {
     expect(UsenetServers.parse([server, backup])).toEqual([server, backup]);
   });
 
-  test("only a backup server's input takes a monthly limit; the main server's refuses one", () => {
+  test('a saved server may have a monthly limit; a login test refuses one', () => {
     const login = { host: 'h', port: 563, ssl: true, username: '', connections: 8 };
     const limit = { monthlyLimitGb: 50, resetDay: 1 };
-    expect(() => UsenetServerInput.parse({ ...login, limit })).toThrow();
-    expect(UsenetBackupInput.parse({ ...login, limit })).toEqual({ ...login, limit });
-    expect(UsenetBackupInput.parse(login)).toEqual(login);
+    expect(UsenetServerInput.parse({ ...login, limit })).toEqual({ ...login, limit });
+    expect(UsenetServerInput.parse(login)).toEqual(login);
+    expect(UsenetLoginTestInput.parse(login)).toEqual(login);
+    expect(() => UsenetLoginTestInput.parse({ ...login, limit })).toThrow();
   });
 
   test('a connection count of 100 and more is allowed: no cap below what plans sell', () => {

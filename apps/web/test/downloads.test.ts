@@ -8,6 +8,7 @@ import {
   configStateText,
   connectionStatusText,
   GOAL_CHANGE_TEXT,
+  mainServerLimitText,
   peerPortText,
   portStateText,
   providerTestText,
@@ -19,6 +20,7 @@ import {
   testOfServer,
   TORRENTS_OFF_TEXT,
   usageText,
+  usenetLimitFromValues,
   torrentsConfigStateText,
   type ProviderValues,
   VPN_KINDS,
@@ -157,6 +159,72 @@ describe("usageText: a server's monthly limit on the card", () => {
 
   test('no limit, no line', () => {
     expect(usageText(undefined, undefined, now)).toBeUndefined();
+  });
+});
+
+test('usenetLimitFromValues: an emptied limit is no limit, and a limit with an emptied reset day is invalid', () => {
+  expect(usenetLimitFromValues({ monthlyLimitGb: undefined, resetDay: 15 })).toBe('noLimit');
+  expect(usenetLimitFromValues({ monthlyLimitGb: 500, resetDay: undefined })).toBe('invalid');
+  expect(usenetLimitFromValues({ monthlyLimitGb: 500, resetDay: 15 })).toEqual({ monthlyLimitGb: 500, resetDay: 15 });
+});
+
+describe('mainServerLimitText:what Usenet downloads do at the main server’s limit', () => {
+  const now = Date.parse('2026-12-22T12:00:00Z');
+  const login = { host: 'news.provider.example', port: 563, ssl: true, username: 'morgan', connections: 30 };
+  const limited = (resetDay: number, limitReached: boolean) => ({
+    limit: { monthlyLimitGb: 500, resetDay },
+    usage: { usedBytes: limitReached ? 500e9 : 312.4e9, limitReached },
+  });
+  const main = (limit = {}) => ({ ...login, level: 0, ...limit });
+  const backup = (id: string, limit = {}) => ({ ...login, id, priority: 1, hasPassword: true, ...limit });
+
+  test('no server saved yet: the rule stands without a usage line', () => {
+    expect(mainServerLimitText({ backupServers: [] }, now)).toEqual({
+      reached: false,
+      usage: undefined,
+      rule: 'At the monthly limit, Usenet downloads wait until the reset day. Add a backup server to keep them going.',
+    });
+  });
+
+  test('below the limit with a backup server: the usage, and that the backups will take over', () => {
+    expect(mainServerLimitText({ server: main(limited(15, false)), backupServers: [backup('a', limited(1, true))] }, now)).toEqual({
+      reached: false,
+      usage: 'Used 312.4 of 500 GB, resets 15 Jan',
+      rule: 'At the monthly limit, the backup servers take over until the reset day.',
+    });
+  });
+
+  test('at the limit without a backup server: downloads wait', () => {
+    expect(mainServerLimitText({ server: main(limited(15, true)), backupServers: [] }, now)).toEqual({
+      reached: true,
+      color: 'warning',
+      title: 'Limit reached, paused until 15 Jan',
+      description: 'Usenet downloads wait until then. Add a backup server to keep them going.',
+    });
+  });
+
+  test.each([
+    ['no limit', {}],
+    ['a limit the worker has not read yet', { limit: { monthlyLimitGb: 100, resetDay: 1 } }],
+    ['a limit not reached', limited(1, false)],
+  ])('at the limit, downloads go on while one backup server has %s', (_, open) => {
+    expect(mainServerLimitText({ server: main(limited(15, true)), backupServers: [backup('a', limited(1, true)), backup('b', open)] }, now)).toEqual({
+      reached: true,
+      color: 'neutral',
+      title: 'Limit reached, paused until 15 Jan',
+      description: 'Usenet downloads go on through the backup servers.',
+    });
+  });
+
+  test.each([
+    { mainDay: 15, backupDays: [20, 1], date: '1 Jan' },
+    { mainDay: 28, backupDays: [1, 5], date: '28 Dec' },
+  ])('every server at its limit: downloads wait until the earliest reset, $date', ({ mainDay, backupDays, date }) => {
+    const backupServers = backupDays.map((day) => backup(`day-${day}`, limited(day, true)));
+    expect(mainServerLimitText({ server: main(limited(mainDay, true)), backupServers }, now)).toMatchObject({
+      color: 'warning',
+      description: `Every backup server is at its limit too, so Usenet downloads wait until ${date}.`,
+    });
   });
 });
 

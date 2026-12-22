@@ -75,6 +75,7 @@ const timed = <T>(what: string, run: () => T): T => {
 /** The NNTP fake's login (compose.test.yml). */
 export const NNTP_USER = 'test-nntp-user';
 export const NNTP_PASS = 'test-nntp-password';
+export const MAIN_USENET_SERVER = { host: 'nntp', port: 119, ssl: false, username: NNTP_USER, connections: 4 };
 /** The backup NNTP fake's login (compose.test.yml's `nntp-backup`); the `pipeline` scenario plants the password. */
 export const NNTP_BACKUP_USER = 'test-nntp-backup';
 export const NNTP_BACKUP_PASS = 'test-nntp-backup-password';
@@ -678,7 +679,7 @@ async function bringUp(options: UpOptions): Promise<Deployment> {
   await admin.mutation(makeFunctionReference<'mutation'>('api/playback:setupDefaults'), { devices });
   // Usenet: the provider is saved; the worker's first pass applies it to NZBGet.
   await admin.mutation(makeFunctionReference<'mutation'>('api/downloadClients:saveUsenet'), {
-    input: { host: 'nntp', port: 119, ssl: false, username: NNTP_USER, password: NNTP_PASS, connections: 4 },
+    input: { ...MAIN_USENET_SERVER, password: NNTP_PASS },
   });
   // Torrents: on, with the scenario's goal; the worker's first pass applies it to qBittorrent.
   if (options.torrents)
