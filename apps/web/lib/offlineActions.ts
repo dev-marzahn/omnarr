@@ -1,6 +1,6 @@
 import { computed, reactive, type Ref } from 'vue';
 
-import type { OfflineDownload, OfflineDownloads, OfflineRefusal } from './offline/downloads';
+import type { OfflineDownload, OfflineDownloads, OfflineRefusal, UndoStart } from './offline/downloads';
 import type { OfflineTitle, UnitId } from './offline/record';
 import type { OfflineSupport } from './offline/support';
 import { pause } from './offline/timing';
@@ -22,6 +22,8 @@ export type OfflineScreen = {
   sayKeepOpen: () => CloseHint;
   sayNotStarted: (failure: StartFailure) => void;
   isIphoneTab: () => boolean;
+  showsList: () => boolean;
+  openList: () => Promise<unknown>;
 };
 
 export type OfflineActions = {
@@ -71,11 +73,11 @@ export function offlineActions(offline: OfflineEngine, screen: OfflineScreen): O
     return turn.value;
   }
 
-  async function removeRefused(unitId: UnitId): Promise<Refused> {
-    const download = computed(() => downloadOf(unitId));
-    const needsBytes = download.value?.totalBytes;
-    await offline.remove(unitId);
-    await reached(download, (current) => current === undefined);
+  async function undoRefused(unitId: UnitId, undo: UndoStart): Promise<Refused> {
+    const turn = computed(() => turnOf(downloadOf(unitId)));
+    const needsBytes = downloadOf(unitId)?.totalBytes;
+    await undo();
+    await reached(turn, (now): now is Exclude<Turn, 'refusedForSpace'> => now !== 'refusedForSpace');
     return { refused: 'noSpace', needsBytes };
   }
 
@@ -91,9 +93,9 @@ export function offlineActions(offline: OfflineEngine, screen: OfflineScreen): O
     if (support !== 'supported') return { refused: support };
     if (!(await agreesToTab(viewerId))) return 'dropped';
     const result = await offline.start(title);
-    if (result !== 'started') return refusedAtStart(result.refused, unitId);
+    if ('refused' in result) return refusedAtStart(result.refused, unitId);
     const turn = await turnAfterSpaceCheck(unitId);
-    if (turn === 'refusedForSpace') return removeRefused(unitId);
+    if (turn === 'refusedForSpace') return undoRefused(unitId, result.undo);
     return turn === 'underWay' ? 'started' : 'dropped';
   }
 
@@ -109,7 +111,7 @@ export function offlineActions(offline: OfflineEngine, screen: OfflineScreen): O
   }
 
   async function sayNoSpace(needsBytes: number | undefined): Promise<void> {
-    await screen.ask(noSpaceDialog(needsBytes, offline.usage.value));
+    if (await screen.ask(noSpaceDialog(needsBytes, offline.usage.value, screen.showsList()))) await screen.openList();
   }
 
   async function sayRefused({ refused, needsBytes }: Refused): Promise<void> {

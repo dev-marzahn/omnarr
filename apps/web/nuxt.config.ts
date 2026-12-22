@@ -1,3 +1,7 @@
+import { featuresOfBuild } from './lib/features';
+
+const { offlineDownloads } = featuresOfBuild(process.env.NODE_ENV === 'development');
+
 // The web app: Nuxt UI and a Convex client authenticated by the Better Auth
 // session.
 export default defineNuxtConfig({
@@ -19,6 +23,7 @@ export default defineNuxtConfig({
         { rel: 'icon', type: 'image/svg+xml', href: '/favicon.svg' },
         { rel: 'apple-touch-icon', href: '/apple-touch-icon.png' },
       ],
+      meta: offlineDownloads ? [{ name: 'apple-mobile-web-app-capable', content: 'yes' }] : [],
     },
   },
   // Dark by default; the user menu's Appearance changes it.

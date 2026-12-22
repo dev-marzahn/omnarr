@@ -34,9 +34,7 @@ const waiting = computed(() => !isPlayable(props.work.state));
       <span v-if="waiting" class="absolute bottom-2 left-2 max-w-[calc(100%-1rem)]">
         <PlayerStateBadge :state="work.state" :kind="work.kind" on-image />
       </span>
-      <span v-else-if="work.watch.progress !== null" class="absolute inset-x-0 bottom-0 h-1 overflow-hidden rounded-b-lg bg-black/40" aria-hidden="true">
-        <span class="block h-full bg-white" :style="{ width: `${work.watch.progress * 100}%` }" />
-      </span>
+      <PlayerWatchProgress v-else :progress="work.watch.progress" />
     </div>
     <div class="min-w-0">
       <p class="truncate text-sm font-semibold text-highlighted group-hover:underline">{{ work.title }}</p>

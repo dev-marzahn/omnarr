@@ -1,10 +1,9 @@
 <script setup lang="ts">
-import type { DownloadView, Leaving } from '~/lib/offlineLooks';
+import { type DownloadView, LEAVE_WORDS } from '~/lib/offlineLooks';
+import { ON_THIS_PHONE } from '~/lib/viewerRoutes';
 
 defineProps<{ view: DownloadView }>();
 const emit = defineEmits<{ leave: []; retry: [] }>();
-
-const LEAVE: Record<Leaving, string> = { cancel: 'Cancel', remove: 'Remove', clear: 'OK' };
 </script>
 
 <template>
@@ -15,7 +14,7 @@ const LEAVE: Record<Leaving, string> = { cancel: 'Cancel', remove: 'Remove', cle
         <span role="status">{{ view.words }}</span>
         <template v-if="view.percent !== undefined">{{ ` ${view.percent}%` }}</template>
       </p>
-      <UButton :label="LEAVE[view.leaving]" color="neutral" variant="ghost" @click="emit('leave')" />
+      <UButton :label="LEAVE_WORDS[view.leaving]" color="neutral" variant="ghost" @click="emit('leave')" />
     </div>
     <UProgress
       v-if="view.bar"
@@ -26,8 +25,9 @@ const LEAVE: Record<Leaving, string> = { cancel: 'Cancel', remove: 'Remove', cle
       :class="view.bar.dimmed && 'opacity-50'"
     />
     <p class="text-sm text-muted tabular-nums">{{ view.line }}</p>
-    <div v-if="view.canRetry" class="flex">
+    <div v-if="view.canRetry" class="flex flex-wrap gap-2">
       <UButton label="Try again" color="neutral" @click="emit('retry')" />
+      <UButton v-if="view.lacksSpace" :to="ON_THIS_PHONE" label="See what's on this phone" color="neutral" variant="outline" />
     </div>
   </div>
 </template>

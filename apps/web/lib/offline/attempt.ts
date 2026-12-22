@@ -3,7 +3,7 @@ import type { OfflineLinks, OfflineLinksResult, OfflineSource, PlaySourceFormat 
 import { fetchExtras, type TitleUrls } from './extras';
 import type { AskLinks, LinksRefusal } from './links';
 import { copyOf, offlineSource } from './pick';
-import type { OfflineCopy, OfflineRecord, UnitId } from './record';
+import { type OfflineCopy, type OfflineRecord, pictureOf, type UnitId } from './record';
 import type { OfflineRecords } from './records';
 import { runWithin } from './timing';
 import { cutShortBy, type TransferJob, type TransferOutcome } from './transfer';
@@ -30,7 +30,7 @@ export type Attempt = (record: OfflineRecord, onAnswer: () => void, signal: Abor
 
 export function attemptWith({ records, server, decodes, transfer }: AttemptDevice, askLinks: AskLinks): Attempt {
   function urlsOf({ title }: OfflineRecord, source: OfflineSource, { subtitles }: OfflineLinks): TitleUrls {
-    const picture = title.stillUrl ?? title.work.posterUrl;
+    const picture = pictureOf(title);
     return {
       video: server.streamUrl(source.url),
       subtitles: subtitles.map((subtitle) => ({ ...subtitle, url: server.streamUrl(subtitle.url) })),

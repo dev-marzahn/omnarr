@@ -23,6 +23,7 @@ export type OfflineRecord = OfflineKey &
     title: OfflineTitle;
     extrasStored: boolean;
     startedOver: boolean;
+    finishedAt?: number;
     stopped?: StopReason;
   };
 
@@ -40,6 +41,8 @@ const EXTENSIONS: Record<PlaySourceFormat['container'], string> = {
 
 export const fileNameOf = ({ viewerId, unitId, file }: OfflineRecord): string => `${viewerId}.${unitId}.${file.fileId}.${EXTENSIONS[file.format.container]}`;
 
+export const pictureOf = ({ stillUrl, work }: OfflineTitle): string | undefined => stillUrl ?? work.backdropUrl ?? work.posterUrl;
+
 export const isComplete = ({ file, extrasStored }: OfflineRecord): boolean => extrasStored && file.committedBytes === file.totalBytes;
 
 export const isWaiting = (record: OfflineRecord): boolean => record.stopped === undefined && !isComplete(record);
@@ -51,4 +54,9 @@ export const startOverWith = (record: OfflineRecord, copy: OfflineCopy): Offline
   startedOver: record.startedOver || record.file.committedBytes > 0,
 });
 
-export const withCommitted = (record: OfflineRecord, committedBytes: number): OfflineRecord => ({ ...record, file: { ...record.file, committedBytes } });
+const finishedIfComplete = (record: OfflineRecord): OfflineRecord => (isComplete(record) ? { ...record, finishedAt: Date.now() } : record);
+
+export const withCommitted = (record: OfflineRecord, committedBytes: number): OfflineRecord =>
+  finishedIfComplete({ ...record, file: { ...record.file, committedBytes } });
+
+export const withExtrasStored = (record: OfflineRecord): OfflineRecord => finishedIfComplete({ ...record, extrasStored: true });
