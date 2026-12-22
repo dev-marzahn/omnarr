@@ -3,19 +3,10 @@ import type { Skip } from '~/lib/skip';
 
 defineProps<{ skip: Skip | undefined }>();
 const emit = defineEmits<{ press: [] }>();
-
-const takesNoPress = (leaving: Element) => leaving.toggleAttribute('inert', true);
 </script>
 
 <template>
-  <Transition
-    appear
-    enter-from-class="opacity-0"
-    leave-to-class="opacity-0"
-    enter-active-class="transition-opacity duration-200 ease-out motion-reduce:transition-none"
-    leave-active-class="transition-opacity duration-150 ease-in motion-reduce:transition-none"
-    @before-leave="takesNoPress"
-  >
+  <PlayerSkipFade>
     <div v-if="skip" class="absolute right-4 bottom-22 z-10 flex sm:right-6" @pointermove.stop @keydown.space.stop>
       <UButton
         icon="i-lucide-skip-forward"
@@ -27,5 +18,5 @@ const takesNoPress = (leaving: Element) => leaving.toggleAttribute('inert', true
         @click="emit('press')"
       />
     </div>
-  </Transition>
+  </PlayerSkipFade>
 </template>

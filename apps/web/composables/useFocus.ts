@@ -83,11 +83,12 @@ export type FocusScopeOptions = {
   onSelect?: (zoneId: string, itemId: string, element: HTMLElement | null) => boolean | void;
   onBack?: (zoneId: string | undefined, itemId: string | undefined) => boolean;
   onMediaKey?: (key: Exclude<TvKey, TvDirection | 'select' | 'back'>, zoneId: string | undefined, itemId: string | undefined) => boolean | void;
-  onAnyKey?: (key: TvKey) => void;
+  onAnyKey?: (key: TvKey, held: boolean) => void;
   onFocusChange?: (zoneId: string, itemId: string, element: HTMLElement) => void;
 };
 
 export function useFocusScope(options: FocusScopeOptions) {
+  const { $heldKeys } = useNuxtApp();
   const memory = ref<Record<string, string>>({});
   const focusedZoneId = ref<string>();
   const focusedItemId = ref<string>();
@@ -185,6 +186,16 @@ export function useFocusScope(options: FocusScopeOptions) {
     }
   }
 
+  function select({ zoneId, itemId }: FocusTarget) {
+    const el = elements.get(keyFor(zoneId, itemId)) ?? null;
+    if (el) {
+      el.dataset.tvPressed = 'true';
+      pressedElement = el;
+    }
+    const handled = options.onSelect?.(zoneId, itemId, el);
+    if (!handled && el) el.click();
+  }
+
   function onKeyDown(event: KeyboardEvent) {
     if (!toValue(options.active)) return;
     const editing = isEditingText(event.target);
@@ -192,7 +203,7 @@ export function useFocusScope(options: FocusScopeOptions) {
     const tvKey = classifyTvKey(event.key);
     if (!tvKey) return;
 
-    options.onAnyKey?.(tvKey);
+    options.onAnyKey?.(tvKey, $heldKeys.isHeld(event));
 
     if (isDirectionKey(tvKey)) {
       if (!repeatGate.allow(event.key, event.repeat)) {
@@ -219,16 +230,8 @@ export function useFocusScope(options: FocusScopeOptions) {
     if (tvKey === 'select') {
       if (editing) return;
       event.preventDefault();
-      if (event.repeat) return;
-      const el = focusedZoneId.value && focusedItemId.value ? (elements.get(keyFor(focusedZoneId.value, focusedItemId.value)) ?? null) : null;
-      if (el) {
-        el.dataset.tvPressed = 'true';
-        pressedElement = el;
-      }
-      if (focusedZoneId.value && focusedItemId.value) {
-        const handled = options.onSelect?.(focusedZoneId.value, focusedItemId.value, el);
-        if (!handled && el) el.click();
-      }
+      if ($heldKeys.isHeld(event)) return;
+      if (focusedZoneId.value && focusedItemId.value) select({ zoneId: focusedZoneId.value, itemId: focusedItemId.value });
       return;
     }
 
@@ -309,5 +312,6 @@ export function useFocusScope(options: FocusScopeOptions) {
     focusTarget,
     focusZone,
     ensureFocus,
+    select,
   };
 }
