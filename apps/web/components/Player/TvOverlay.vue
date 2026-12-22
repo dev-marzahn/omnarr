@@ -131,10 +131,7 @@ function performSeek(direction: -1 | 1, held: boolean) {
   if (controlsShown.value) scheduleHide();
 }
 
-function pressSkip() {
-  seek.endLanding();
-  skipStretch();
-}
+const pressSkip = () => seek.skip(skipStretch);
 
 function handleMediaKey(key: Exclude<TvKey, TvDirection | 'select' | 'back'>): boolean {
   if (key === 'playPause' || key === 'play' || key === 'pause') {

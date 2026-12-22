@@ -170,6 +170,7 @@ describe('seek helpers', () => {
     );
     expect(formatSeekDelta(10)).toBe('+10 s');
     expect(formatSeekDelta(-30)).toBe('−30 s');
+    expect(formatSeekDelta(0)).toBe('0 s');
     await fc.assert(
       fc.property(fc.integer({ min: 1, max: 600 }), (seconds) => {
         const forward = formatSeekDelta(seconds);

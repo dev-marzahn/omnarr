@@ -237,7 +237,8 @@ export function seekStepForHold(heldMs: number): number {
 }
 
 export function formatSeekDelta(seconds: number): string {
-  return seconds >= 0 ? `+${seconds} s` : `−${Math.abs(seconds)} s`;
+  if (seconds === 0) return '0 s';
+  return seconds > 0 ? `+${seconds} s` : `−${Math.abs(seconds)} s`;
 }
 
 export type HiddenPlayerAction =

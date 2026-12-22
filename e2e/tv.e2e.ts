@@ -4,7 +4,7 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-import type { PlaybackProfileDetail } from '@omnarr/contracts';
+import type { Markers, PlaybackProfileDetail } from '@omnarr/contracts';
 import { chromium, type Browser, type BrowserContext, type Page } from 'playwright';
 import { afterAll, beforeAll, expect, test } from 'vite-plus/test';
 
@@ -49,6 +49,7 @@ const TV_VIEWPORT = { width: 1920, height: 1080 };
 const HARBOUR_LIGHTS = '900001';
 const MOVIE_FOLDER = 'The Quiet Orchard (2020)';
 const SEEK_SLACK_SECONDS = 4;
+const SEEK_LINE_DISTANCE = /^[+−]?\d+ s$/;
 
 const makeViewer = (username: string): Viewer => ({ username, password: `e2e-${username}-${randomBytes(8).toString('hex')}` });
 const VIEWER_ONE = makeViewer('tv_alice');
@@ -358,7 +359,19 @@ test('an arrow held on an Android TV, which marks no repeat, moves the focus at 
   await menu.waitFor({ state: 'detached' });
 });
 
-test('an hour-long movie is imported from the library folder', async (ctx) => {
+const INTRO = { startSeconds: 100, endSeconds: 165 };
+const CHAPTERS = [
+  { title: 'Prologue', startSeconds: 0, endSeconds: INTRO.startSeconds },
+  { title: 'Intro', ...INTRO },
+  { title: 'Orchard', startSeconds: INTRO.endSeconds, endSeconds: 3600 },
+];
+
+function chaptersAsFfmpegInput(): string {
+  const chapters = CHAPTERS.map(({ title, startSeconds, endSeconds }) => `[CHAPTER]\nTIMEBASE=1/1\nSTART=${startSeconds}\nEND=${endSeconds}\ntitle=${title}\n`);
+  return `data:text/plain;base64,${Buffer.from(`;FFMETADATA1\n${chapters.join('')}`).toString('base64')}`;
+}
+
+test('an hour-long movie with an intro is imported from the library folder', async (ctx) => {
   after(ctx, 'a pre-epic profile ticking Jellyfin Android and Fire TV');
 
   await connectWorker(d);
@@ -366,9 +379,12 @@ test('an hour-long movie is imported from the library folder', async (ctx) => {
   exec('worker', ['mkdir', '-p', path]);
   const picture = ['-f', 'lavfi', '-i', 'testsrc=size=640x360:rate=5:duration=3600'];
   const sound = ['-f', 'lavfi', '-i', 'sine=frequency=220:duration=3600'];
+  const chapters = ['-f', 'ffmetadata', '-i', chaptersAsFfmpegInput()];
   const encoded = ['-c:v', 'libx264', '-preset', 'ultrafast', '-pix_fmt', 'yuv420p', '-g', '10', '-c:a', 'aac', '-movflags', '+faststart'];
-  exec('worker', ['ffmpeg', '-v', 'error', '-nostdin', ...picture, ...sound, ...encoded, `${path}/${MOVIE_FOLDER}.mp4`]);
+  exec('worker', ['ffmpeg', '-v', 'error', '-nostdin', ...picture, ...sound, ...chapters, ...encoded, `${path}/${MOVIE_FOLDER}.mp4`]);
   await importScannedFolder(d, 'movies', MOVIE_FOLDER, 1);
+  const introOfMovie = () => rows<{ path: string; markers?: Markers }>(d.env, 'files').find((file) => file.path.includes(MOVIE_FOLDER))?.markers?.intro;
+  expect(await waitFor('the intro to be found', async () => introOfMovie(), 60_000)).toMatchObject(INTRO);
 }, 300_000);
 
 const videoTime = (page: Page) => page.locator('video').evaluate((video: HTMLVideoElement) => video.currentTime);
@@ -380,13 +396,36 @@ async function secondsMovedBy(page: Page, presses: () => Promise<void>): Promise
   return (await videoTime(page)) - from;
 }
 
-test('with the controls hidden, Left and Right seek press after press and a held one speeds up, while other buffering brings the controls up', async (ctx) => {
-  after(ctx, 'keys alone set a PIN', 'an hour-long movie is imported');
-
+async function playMovieFrom(page: Page, seconds: number): Promise<void> {
   const movie = rows<{ _id: string; title: string }>(d.env, 'works').find(({ title }) => title === 'The Quiet Orchard')!;
   const [unit] = await unitsOf(d, movie._id);
-  await tvPage.goto(`/watch/play/${unit!.unitId}?at=600`);
-  await tvPage.waitForFunction(() => (document.querySelector('video')?.currentTime ?? 0) > 600);
+  await page.goto(`/watch/play/${unit!.unitId}?at=${seconds}`);
+  await page.waitForFunction((from) => (document.querySelector('video')?.currentTime ?? 0) > from, seconds);
+}
+
+const nextBuffering = (page: Page) =>
+  page.locator('video').evaluate((video) => new Promise<void>((started) => video.addEventListener('waiting', () => started(), { once: true })));
+
+test('with the controls hidden, Skip intro lands without the controls or a seek line, and Right seeks straight after it', async (ctx) => {
+  after(ctx, 'keys alone set a PIN', 'an hour-long movie with an intro');
+
+  await playMovieFrom(tvPage, INTRO.startSeconds + 10);
+  await expect.poll(() => focusedText(tvPage)).toBe('Skip intro');
+  const [, skippedTo] = await Promise.all([nextBuffering(tvPage), tvPage.keyboard.press('Enter').then(() => videoTime(tvPage))]);
+  expect(Math.abs(skippedTo - INTRO.endSeconds)).toBeLessThan(SEEK_SLACK_SECONDS);
+  expect(await pauseButton(tvPage).count()).toBe(0);
+  expect(await tvPage.getByText(SEEK_LINE_DISTANCE).count()).toBe(0);
+
+  const moved = await secondsMovedBy(tvPage, () => tvPage.keyboard.press('ArrowRight'));
+  expect(Math.abs(moved - 10)).toBeLessThan(SEEK_SLACK_SECONDS);
+  await tvPage.getByText('+10 s', { exact: true }).waitFor();
+  expect(await pauseButton(tvPage).count()).toBe(0);
+}, 120_000);
+
+test('with the controls hidden, Left and Right seek press after press and a held one speeds up, while other buffering brings the controls up', async (ctx) => {
+  after(ctx, 'keys alone set a PIN', 'an hour-long movie with an intro');
+
+  await playMovieFrom(tvPage, 600);
 
   const pressFiveTimes = (key: string) => async () => {
     for (let press = 0; press < 5; press++) await tvPage.keyboard.press(key);
@@ -406,7 +445,7 @@ test('with the controls hidden, Left and Right seek press after press and a held
   expect(await pauseButton(tvPage).count()).toBe(0);
   await saveShot(tvPage, 'tv', '13-tv-seek-line.png');
 
-  await tvPage.getByText(/^\+\d+ s$/).waitFor({ state: 'detached' });
+  await tvPage.getByText(SEEK_LINE_DISTANCE).waitFor({ state: 'detached' });
   expect(await pauseButton(tvPage).count()).toBe(0);
   await tvPage.locator('video').evaluate((video) => video.dispatchEvent(new Event('waiting')));
   await pauseButton(tvPage).waitFor();
