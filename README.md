@@ -24,7 +24,7 @@ omnarr replaces Prowlarr, Sonarr, Radarr and Jellyfin, and the wiring between th
 - **Release choices.** Compare scores and rejection reasons in search results, pick by hand or let a release profile choose. See [when omnarr tries another release](ARCHITECTURE.md#jobs-and-failures).
 - **Quality upgrades.** omnarr checks RSS and runs a weekly search for better releases. The upgrade plays by default. The old primary file and its original each stay on disk if you scanned that file or anyone has played it. omnarr can delete an unplayed download or an unplayed prepared copy, even one made from a scanned original.
 - **Playback profiles.** Choose your platforms (desktop browser, Safari, Android phone, Android TV, Fire TV) and resolutions. See [how preparation and quality upgrades work](ARCHITECTURE.md#the-run).
-- **Built-in Player.** Watch in a browser or on Fire TV and Android TV with per-Viewer accounts, resume positions and watched marks. In a browser, skip the intro and the credits where omnarr finds them: in the file's chapters or, for a series, in the sound its episodes share. A film without such chapters gets no skip button, nor does an episode without them that has no other episode in its season to compare with. Library folders keep Jellyfin-safe names so your media stays portable.
+- **Built-in Player.** Watch in a browser or on Fire TV and Android TV with per-Viewer accounts, resume positions and watched marks. Skip the intro and the credits, in a browser or on a TV with the remote, where omnarr finds them: in the file's chapters or, for a series, in the sound its episodes share. A film without such chapters gets no skip button, nor does an episode without them that has no other episode in its season to compare with. Library folders keep Jellyfin-safe names so your media stays portable.
 - **Brings your existing media.** A scan finds the files already in your library folders, matches them to titles and lets you review what it couldn't match.
 - **Problems in one place.** The Issues page lists what needs you, most with a fix action. Each episode has a timeline of every search, download and import, and a support bundle collects what a bug report needs.
 - **Scene and anime numbering.** TheXEM and Anime-Lists map releases numbered differently from TMDB onto the right episode.
@@ -73,7 +73,7 @@ This product uses TMDB and the TMDB APIs but is not endorsed, certified, or othe
 - [Anime-Lists](https://github.com/Anime-Lists/anime-lists): anime numbering and AniDB links, credited with thanks.
 - Sonarr's scene mappings: scene titles and season numbers for series.
 
-Each installation fetches these sources itself; the project publishes none of their data.
+Each installation fetches these sources itself; the Docker images contain none of their data.
 
 ## Contributing
 

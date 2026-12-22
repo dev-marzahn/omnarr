@@ -3,9 +3,11 @@ import { describe, expect, test } from 'vite-plus/test';
 
 import {
   classifyTvKey,
+  createHeldKeys,
   createRepeatGate,
   type FocusZone,
   formatSeekDelta,
+  type HiddenPlayerState,
   moveWithinZone,
   preferredItemId,
   recoverFocus,
@@ -14,6 +16,9 @@ import {
   shouldHandleTvKeyDown,
   tracksMenuEdge,
 } from '../lib/focus';
+
+const HIDDEN: HiddenPlayerState = { keyHeld: false, controlsShown: false, skipLeads: false, loading: false, overlay: false, endScreen: false };
+const press = (key: string) => ({ defaultPrevented: false, key });
 
 describe('classifyTvKey', () => {
   test('maps D-pad, Select, Back and media keys', () => {
@@ -44,6 +49,22 @@ describe('createRepeatGate', () => {
     expect(gate.allow('ArrowRight', true, 1525)).toBe(true);
     gate.reset('ArrowRight');
     expect(gate.allow('ArrowRight', false, 1600)).toBe(true);
+  });
+});
+
+describe('createHeldKeys', () => {
+  test('a key pressed again before it was let go is held, also on an Android TV, which never marks a repeat', () => {
+    const keys = createHeldKeys();
+    const isHeld = (key: string, repeat = false) => {
+      const event = { key, repeat };
+      keys.keyDown(event);
+      return keys.isHeld(event);
+    };
+    expect([isHeld('Enter'), isHeld('Enter'), isHeld('ArrowUp')]).toEqual([false, true, false]);
+    keys.keyUp({ key: 'Enter' });
+    expect([isHeld('Enter'), isHeld('ArrowUp')]).toEqual([false, true]);
+    keys.letGo();
+    expect([isHeld('Enter'), isHeld('ArrowUp'), isHeld('ArrowDown', true)]).toEqual([false, false, true]);
   });
 });
 
@@ -164,21 +185,24 @@ describe('seek helpers', () => {
   });
 
   test('hidden player key resolver ignores defaultPrevented and shown controls regardless of listener order', () => {
-    expect(
-      resolveHiddenPlayerKey({ defaultPrevented: true, key: 'Escape' }, { controlsShown: false, loading: false, overlay: false, endScreen: false }),
-    ).toBeNull();
-    expect(
-      resolveHiddenPlayerKey({ defaultPrevented: false, key: 'Escape' }, { controlsShown: true, loading: false, overlay: false, endScreen: false }),
-    ).toBeNull();
-    expect(resolveHiddenPlayerKey({ defaultPrevented: false, key: 'Escape' }, { controlsShown: false, loading: false, overlay: false, endScreen: false })).toBe(
-      'leave',
-    );
-    expect(
-      resolveHiddenPlayerKey({ defaultPrevented: false, key: 'ArrowRight' }, { controlsShown: false, loading: false, overlay: false, endScreen: false }),
-    ).toBe('seekForward');
-    expect(resolveHiddenPlayerKey({ defaultPrevented: false, key: 'Enter' }, { controlsShown: false, loading: false, overlay: false, endScreen: false })).toBe(
-      'showControls',
-    );
+    expect(resolveHiddenPlayerKey({ ...press('Escape'), defaultPrevented: true }, HIDDEN)).toBeNull();
+    expect(resolveHiddenPlayerKey(press('Escape'), { ...HIDDEN, controlsShown: true })).toBeNull();
+    expect(resolveHiddenPlayerKey(press('Escape'), HIDDEN)).toBe('leave');
+    expect(resolveHiddenPlayerKey(press('ArrowRight'), HIDDEN)).toBe('seekForward');
+    expect(resolveHiddenPlayerKey(press('Enter'), HIDDEN)).toBe('showControls');
+  });
+
+  test('while the skip button leads, Center skips and the other keys work as with the controls hidden, but Back hides the controls buffering brought up', () => {
+    const actions = (state: HiddenPlayerState) =>
+      ['Enter', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'MediaPlayPause', 'Escape'].map((key) => resolveHiddenPlayerKey(press(key), state));
+    const beforeBack = ['skip', 'showControls', 'showControls', 'seekBack', 'seekForward', 'togglePlayAndShow'];
+    expect(actions({ ...HIDDEN, skipLeads: true })).toEqual([...beforeBack, 'leave']);
+    expect(actions({ ...HIDDEN, skipLeads: true, controlsShown: true })).toEqual([...beforeBack, 'hideControls']);
+  });
+
+  test('a held Center neither skips nor brings the controls up', () => {
+    expect(resolveHiddenPlayerKey(press('Enter'), { ...HIDDEN, keyHeld: true, skipLeads: true })).toBe('ignoreHeldSelect');
+    expect(resolveHiddenPlayerKey(press('Enter'), { ...HIDDEN, keyHeld: true })).toBe('ignoreHeldSelect');
   });
 
   test('tracksMenuEdge moves between audio and subtitles columns with Left/Right when both exist', () => {

@@ -9,7 +9,7 @@ import { markersOf } from '../library/markers';
 import { activeUnitsOfFile } from '../library/naming';
 import { primaryFileOf } from '../library/primary';
 import { creditsFound } from '../player/watch';
-import { deleteJobRow } from './retention';
+import { deleteJobRow, ended } from './retention';
 
 const seasonArgs = { workId: v.id('works'), season: v.optional(v.number()) };
 type Season = ObjectType<typeof seasonArgs>;
@@ -55,30 +55,87 @@ export async function checkSeasonsOf(ctx: MutationCtx, fileIds: Id<'files'>[]): 
   for (const season of await seasonsHolding(ctx, fileIds)) await ctx.scheduler.runAfter(0, internal.pipeline.markers.queueSeason, season);
 }
 
+async function payloadOf(ctx: QueryCtx, season: Season): Promise<MarkersPayload | null> {
+  const work = await ctx.db.get(season.workId);
+  const files = await primariesOf(ctx, season);
+  if (!work || files.length === 0) return null;
+  return { class: 'markers', workKind: work.kind, files: files.map(jobFileOf) };
+}
+
+async function replaceEndedJobs(ctx: MutationCtx, season: Season, endedJobs: Doc<'jobs'>[], payload: MarkersPayload, priority?: number): Promise<void> {
+  for (const job of endedJobs) await deleteJobRow(ctx, job);
+  await enqueueJob(ctx, { payload, idempotencyKey: `markers:${crypto.randomUUID()}`, priority, ...season });
+}
+
 export const queueSeason = internalMutation({
   args: seasonArgs,
   returns: v.null(),
   handler: async (ctx, season) => {
-    const work = await ctx.db.get(season.workId);
-    const files = await primariesOf(ctx, season);
-    if (!work || files.length === 0) return null;
-    const payload: MarkersPayload = { class: 'markers', workKind: work.kind, files: files.map(jobFileOf) };
+    const payload = await payloadOf(ctx, season);
+    if (!payload) return null;
     const jobs = await jobsOfSeason(ctx, season);
     const waiting = jobs.find(awaitsAWorker);
     if (waiting) {
-      await ctx.db.patch(waiting._id, { payload, seasonAskedAgain: undefined });
+      await ctx.db.patch(waiting._id, { payload, seasonAskedAgain: undefined, priority: undefined });
       return null;
     }
     const running = jobs.find((job) => job.status === 'leased');
     if (running) {
-      await ctx.db.patch(running._id, { seasonAskedAgain: true });
+      await ctx.db.patch(running._id, { seasonAskedAgain: true, priority: undefined });
       return null;
     }
-    for (const job of jobs) await deleteJobRow(ctx, job);
-    await enqueueJob(ctx, { payload, idempotencyKey: `markers:${crypto.randomUUID()}`, ...season });
+    await replaceEndedJobs(ctx, season, jobs, payload);
     return null;
   },
 });
+
+const PRIORITY_BEHIND_NEW_FILES = 1;
+
+async function queueBehindNewFilesUnlessLive(ctx: MutationCtx, season: Season): Promise<void> {
+  const jobs = await jobsOfSeason(ctx, season);
+  if (!jobs.every(ended)) return;
+  const payload = await payloadOf(ctx, season);
+  if (payload) await replaceEndedJobs(ctx, season, jobs, payload, PRIORITY_BEHIND_NEW_FILES);
+}
+
+export const queueSeasonAgain = internalMutation({
+  args: seasonArgs,
+  returns: v.null(),
+  handler: async (ctx, season) => {
+    await queueBehindNewFilesUnlessLive(ctx, season);
+    return null;
+  },
+});
+
+export const queueUncheckedSeason = internalMutation({
+  args: seasonArgs,
+  returns: v.null(),
+  handler: async (ctx, season) => {
+    const hasHadAJob = (await jobsOfSeason(ctx, season)).length > 0;
+    if (!hasHadAJob) await queueBehindNewFilesUnlessLive(ctx, season);
+    return null;
+  },
+});
+
+export const UNCHECKED_SEASONS_PER_RUN = 50;
+
+export const queueUncheckedSeasons = internalMutation({
+  args: {},
+  returns: v.null(),
+  handler: async (ctx) => {
+    for (const { _id, workId, season } of await ctx.db.query('uncheckedSeasons').take(UNCHECKED_SEASONS_PER_RUN)) {
+      await ctx.db.delete(_id);
+      await ctx.scheduler.runAfter(0, internal.pipeline.markers.queueUncheckedSeason, { workId, season });
+    }
+    return null;
+  },
+});
+
+export async function detectAgainWhereLeftOut(ctx: MutationCtx, filesOnDisk: Doc<'files'>[]): Promise<void> {
+  const leftOut = filesOnDisk.filter((file) => file.leftOutOfDetection).map((file) => file._id);
+  for (const fileId of leftOut) await ctx.db.patch(fileId, { leftOutOfDetection: undefined });
+  for (const season of await seasonsHolding(ctx, leftOut)) await ctx.scheduler.runAfter(0, internal.pipeline.markers.queueSeasonAgain, season);
+}
 
 export async function followMovedFile(ctx: MutationCtx, fileId: Id<'files'>, path: string): Promise<void> {
   for (const season of await seasonsHolding(ctx, [fileId]))
@@ -98,7 +155,7 @@ export async function markWatchedInsideCreditsOf(ctx: MutationCtx, file: Doc<'fi
 
 async function store(ctx: MutationCtx, file: Doc<'files'>, markers: Markers): Promise<void> {
   const nothingFound = !markers.intro && !markers.credits;
-  await ctx.db.patch(file._id, { markers: nothingFound ? undefined : markers });
+  await ctx.db.patch(file._id, { markers: nothingFound ? undefined : markers, leftOutOfDetection: undefined });
   const hadCredits = file.markers?.credits !== undefined;
   if (!hadCredits) await markWatchedInsideCreditsOf(ctx, { ...file, markers });
 }
@@ -114,7 +171,9 @@ export async function markersEnded(ctx: MutationCtx, job: Doc<'jobs'>, reports: 
     if (before?.inode !== file.inode) continue;
     const markers = reported.get(file._id);
     if (markers) await store(ctx, file, markers);
-    else if (before.needsMarkers && before.path !== file.path) movedBeforeItWasRead = true;
+    else if (!before.needsMarkers) continue;
+    else if (before.path !== file.path) movedBeforeItWasRead = true;
+    else await ctx.db.patch(file._id, { leftOutOfDetection: true });
   }
   if (seasonAskedAgain || movedBeforeItWasRead) await ctx.scheduler.runAfter(0, internal.pipeline.markers.queueSeason, { workId, season });
 }
