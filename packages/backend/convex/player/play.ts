@@ -17,7 +17,7 @@ import type { StreamTarget } from '@omnarr/contracts/stream';
 import type { Doc, Id } from '../_generated/dataModel';
 import type { MutationCtx, QueryCtx } from '../_generated/server';
 import { live, pendingRungsOf, withJobs } from '../lib/renditions';
-import { durationSecondsOf, primaryFileOf } from '../library/primary';
+import { primaryFileOf } from '../library/primary';
 import { type StreamSigner, streamSigner } from '../stream/sign';
 import { preferencesOf } from './preferences';
 import { timelineOf, unitWatch, watchStateOf } from './watch';
@@ -145,7 +145,7 @@ export async function offlineLinksOf(ctx: QueryCtx, viewerId: string, unitId: Id
   if ('error' in signed) return signed;
   const { files, signer } = signed;
   const [primary] = files;
-  const [sources, subtitles, preferences] = await Promise.all([
+  const [sources, subtitles, preferences, timeline] = await Promise.all([
     Promise.all(
       files.map(async (file): Promise<OfflineSource> => ({
         ...(await signedSource(file, viewerId, signer)),
@@ -155,8 +155,9 @@ export async function offlineLinksOf(ctx: QueryCtx, viewerId: string, unitId: Id
     ),
     signedSubtitles(primary, viewerId, signer),
     preferencesOf(ctx, viewerId),
+    timelineOf(ctx, unitId, primary),
   ]);
-  return { links: { sources, subtitles, preferences, durationSeconds: durationSecondsOf(primary) } };
+  return { links: { sources, subtitles, preferences, ...timeline } };
 }
 
 export async function playInfo(ctx: MutationCtx, viewerId: string, unitId: Id<'units'>, now: number): Promise<PlayResult> {

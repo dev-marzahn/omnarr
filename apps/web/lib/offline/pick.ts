@@ -15,9 +15,10 @@ export function offlineSource(sources: readonly OfflineSource[], decodes: (forma
   return tallestFirst.find(({ format }) => format.heightClass <= PREFERRED_HEIGHT) ?? tallestFirst.at(-1);
 }
 
-export const copyOf = ({ durationSeconds, preferences }: OfflineLinks, { fileId, format, audio, sizeBytes }: PlayableSource): OfflineCopy => ({
+export const copyOf = ({ durationSeconds, markers, preferences }: OfflineLinks, { fileId, format, audio, sizeBytes }: PlayableSource): OfflineCopy => ({
   file: { fileId, format, audio, totalBytes: sizeBytes, committedBytes: 0 },
   durationSeconds,
+  markers,
   preferences,
 });
 

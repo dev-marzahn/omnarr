@@ -3,7 +3,7 @@ import type { OfflineLinks, OfflineLinksResult, OfflineSource, PlaySourceFormat 
 import { fetchExtras, type TitleUrls } from './extras';
 import type { AskLinks, LinksRefusal } from './links';
 import { copyOf, offlineSource } from './pick';
-import { type OfflineCopy, type OfflineRecord, pictureOf, type UnitId } from './record';
+import { type OfflineCopy, type OfflineRecord, pictureOf, type UnitId, withMarkersOfSameFile } from './record';
 import type { OfflineRecords } from './records';
 import { runWithin } from './timing';
 import { cutShortBy, type TransferJob, type TransferOutcome } from './transfer';
@@ -77,10 +77,11 @@ export function attemptWith({ records, server, decodes, transfer }: AttemptDevic
       const replacement = offlineSource(links.sources, decodes);
       return replacement ? { name: 'replaced', copy: copyOf(links, replacement) } : { name: 'refused', reason: 'cantPlay' };
     }
+    await records.update(record, (current) => withMarkersOfSameFile(current, source, links.markers));
     const outcome = await storeAll(record, urlsOf(record, source, links), onAnswer, signal);
     if (outcome.name !== 'resized') return outcome;
     const { file, durationSeconds, preferences } = record;
-    return { name: 'replaced', copy: { file: { ...file, totalBytes: outcome.totalBytes, committedBytes: 0 }, durationSeconds, preferences } };
+    return { name: 'replaced', copy: { file: { ...file, totalBytes: outcome.totalBytes, committedBytes: 0 }, durationSeconds, markers: {}, preferences } };
   }
 
   return (record, onAnswer, signal) => attempted(record, onAnswer, signal).catch(cutShortBy);

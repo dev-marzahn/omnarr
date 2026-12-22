@@ -46,7 +46,7 @@ export type UndoStart = () => Promise<void>;
 export type StartResult = { undo: UndoStart } | { refused: OfflineRefusal };
 export type OfferResult = { offer: OfflineOffer } | { refused: OfflineRefusal };
 
-export type OfflinePlayback = Pick<PlayDto, 'subtitles' | 'preferences' | 'durationSeconds'> & {
+export type OfflinePlayback = Pick<PlayDto, 'subtitles' | 'preferences' | 'durationSeconds' | 'markers'> & {
   source: PlaySource;
   audio: OfflineFile['audio'];
   release: () => void;
@@ -291,7 +291,7 @@ export function offlineDownloads(viewerId: string, device: OfflineDevice): Offli
   };
 }
 
-function playbackOf({ file, durationSeconds, preferences }: OfflineRecord, video: File, extras: OfflineExtras): OfflinePlayback {
+function playbackOf({ file, durationSeconds, markers = {}, preferences }: OfflineRecord, video: File, extras: OfflineExtras): OfflinePlayback {
   const urls: string[] = [];
   const urlOf = (blob: Blob) => {
     const url = URL.createObjectURL(blob);
@@ -303,6 +303,7 @@ function playbackOf({ file, durationSeconds, preferences }: OfflineRecord, video
     subtitles: extras.subtitles.map(({ webVtt, ...track }) => ({ ...track, url: urlOf(new Blob([webVtt], { type: 'text/vtt' })) })),
     audio: file.audio,
     durationSeconds,
+    markers,
     preferences,
     release() {
       for (const url of urls) URL.revokeObjectURL(url);

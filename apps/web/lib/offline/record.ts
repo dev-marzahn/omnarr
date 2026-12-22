@@ -1,4 +1,4 @@
-import type { OfflineAudio, PlayerUnitCard, PlaySourceFormat, PlaySubtitle, ViewerPreferences } from '@omnarr/contracts';
+import type { Markers, OfflineAudio, OfflineSource, PlayerUnitCard, PlaySourceFormat, PlaySubtitle, ViewerPreferences } from '@omnarr/contracts';
 
 export type UnitId = PlayerUnitCard['unitId'];
 export type OfflineKey = { viewerId: string; unitId: UnitId };
@@ -15,10 +15,12 @@ export type OfflineFile = {
   committedBytes: number;
 };
 
-export type OfflineCopy = { file: OfflineFile; durationSeconds: number | null; preferences: ViewerPreferences };
+export type OfflineCopy = { file: OfflineFile; durationSeconds: number | null; markers: Markers; preferences: ViewerPreferences };
+
+type MayPredateMarkers = Omit<OfflineCopy, 'markers'> & Partial<Pick<OfflineCopy, 'markers'>>;
 
 export type OfflineRecord = OfflineKey &
-  OfflineCopy & {
+  MayPredateMarkers & {
     addedAt: number;
     title: OfflineTitle;
     extrasStored: boolean;
@@ -60,3 +62,8 @@ export const withCommitted = (record: OfflineRecord, committedBytes: number): Of
   finishedIfComplete({ ...record, file: { ...record.file, committedBytes } });
 
 export const withExtrasStored = (record: OfflineRecord): OfflineRecord => finishedIfComplete({ ...record, extrasStored: true });
+
+export function withMarkersOfSameFile(record: OfflineRecord, { fileId, sizeBytes }: OfflineSource, markers: Markers): OfflineRecord {
+  const { file } = record;
+  return file.fileId === fileId && file.totalBytes === sizeBytes ? { ...record, markers } : record;
+}

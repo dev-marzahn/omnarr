@@ -2,8 +2,8 @@ import type { LibraryList, ScanImportResponse, ScanRunState, ScanStatus, UnitSta
 import { chromium, devices, type Browser, type CDPSession, type Page } from 'playwright';
 import { afterAll, beforeAll, expect, test } from 'vite-plus/test';
 
-import { after, compose, connectWorker, down, exec, runInternal, up, waitFor, type Deployment } from './stack.ts';
-import { adminCalls, isFileResponse, newViewer, PAGE_MS, pausedOnceItPlays, signedInViewer, unitsOf, type Published } from './viewer.ts';
+import { after, connectWorker, down, exec, runInternal, startStreamService, stopStreamService, up, waitFor, type Deployment } from './stack.ts';
+import { adminCalls, expectVideoFromPhone, isFileResponse, newViewer, PAGE_MS, pausedOnceItPlays, type Published, signedInViewer, unitsOf } from './viewer.ts';
 
 const VIEWER = newViewer();
 const MOVIE = 'The Quiet Orchard';
@@ -36,9 +36,6 @@ afterAll(async () => {
   await browser?.close();
   if (process.env.E2E_KEEP !== '1') await down();
 });
-
-const stopStreamService = () => compose(['stop', '--timeout', '0', 'stream']);
-const startStreamService = () => compose(['start', 'stream']);
 
 const moviePage = () => `/watch/${movie.workId}`;
 const playPage = () => `/watch/play/${movie.unitId}`;
@@ -104,7 +101,7 @@ const libraryFileBytes = () => Number(exec('worker', ['stat', '-c', '%s', MOVIE_
 async function playsFromPhone(page: Page): Promise<void> {
   await page.goto(playPage());
   await pausedOnceItPlays(page);
-  expect(await page.locator('video').evaluate((video: HTMLVideoElement) => new URL(video.currentSrc).protocol)).toBe('blob:');
+  await expectVideoFromPhone(page);
 }
 
 async function playsAndSeeksFromPhone(page: Page): Promise<void> {

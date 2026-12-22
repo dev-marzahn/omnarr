@@ -59,7 +59,7 @@ function heardFromFile(track: OfflineAudio, switchesAudioInPlace: boolean): Play
   return switchesAudioInPlace ? [{ ...track, switchedInFile: true }] : [];
 }
 
-const playOf = ({ source, audio, subtitles, preferences, durationSeconds }: OfflinePlayback, switchesAudioInPlace: boolean): PlayerPlay => ({
+const playOf = ({ source, audio, subtitles, preferences, durationSeconds, markers }: OfflinePlayback, switchesAudioInPlace: boolean): PlayerPlay => ({
   onPhone: true,
   sources: [{ ...source, fileId: COPY_FILE_ID }],
   rungDue: false,
@@ -67,7 +67,7 @@ const playOf = ({ source, audio, subtitles, preferences, durationSeconds }: Offl
   subtitles,
   preferences,
   durationSeconds,
-  markers: {},
+  markers,
   linksExpireInMs: Infinity,
 });
 

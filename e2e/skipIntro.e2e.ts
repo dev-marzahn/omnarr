@@ -1,13 +1,13 @@
 import { join } from 'node:path';
 
 import type { Markers } from '@omnarr/contracts';
-import { chromium, type Browser, type Page } from 'playwright';
+import { chromium, devices, type Browser, type Page } from 'playwright';
 import { afterAll, beforeAll, expect, test } from 'vite-plus/test';
 
 import { DETECTION_TOLERANCE_SECONDS, expectThemeAt } from '../apps/worker/test/expectMarker.ts';
 import { SEASON, type SeasonEpisode } from '../apps/worker/test/fixtures/media/season.ts';
-import { after, compose, connectWorker, down, exec, rows, up, waitFor, type Deployment } from './stack.ts';
-import { adminCalls, importScannedFolder, newViewer, signedInViewer, unitPage, unitsOf } from './viewer.ts';
+import { after, compose, connectWorker, down, exec, rows, stopStreamService, up, waitFor, type Deployment } from './stack.ts';
+import { adminCalls, expectVideoFromPhone, importScannedFolder, newViewer, saveShot, signedInViewer, unitPage, unitsOf } from './viewer.ts';
 
 type FileRow = { path: string; markers?: Markers };
 
@@ -15,7 +15,7 @@ const VIEWER = newViewer();
 const RECORDED_SEASON = join(import.meta.dirname, '..', 'apps/worker/test/fixtures/media/season');
 const FOLDER = 'Harbour Lights (2021)';
 const SEASON_FOLDER = `/data/library/series/${FOLDER}/Season 01`;
-const [FIRST] = SEASON;
+const [FIRST, SECOND] = SEASON;
 const SEEK_ROUNDING_SECONDS = 0.1;
 const PLAYED_ON_SECONDS = 2;
 const IMPORTED_MS = 300_000;
@@ -83,32 +83,67 @@ test(
   MARKED_MS + 30_000,
 );
 
+const skipButton = (page: Page, name: 'Skip intro' | 'Skip credits') => page.getByRole('button', { name, exact: true });
+
+function expectPlayedUpTo(seconds: number, reached: number): void {
+  expect(reached).toBeGreaterThanOrEqual(seconds - SEEK_ROUNDING_SECONDS);
+  expect(reached).toBeLessThanOrEqual(seconds + PLAYED_ON_SECONDS);
+}
+
+async function playsUntilSkipIntroShows(page: Page, episode: SeasonEpisode): Promise<void> {
+  await page.goto(`/watch/play/${await unitIdOf(episode)}?at=0`);
+  await skipButton(page, 'Skip intro').waitFor();
+  expectPlayedUpTo(markersOf(episode).intro!.startSeconds, await page.locator('video').evaluate((video: HTMLVideoElement) => video.currentTime));
+}
+
+async function skipsToTheEndOfTheIntro(page: Page, episode: SeasonEpisode): Promise<void> {
+  const [landedAt] = await Promise.all([nextSeekLandsAt(page), skipButton(page, 'Skip intro').click()]);
+  expectPlayedUpTo(markersOf(episode).intro!.endSeconds, landedAt);
+  await skipButton(page, 'Skip intro').waitFor({ state: 'detached' });
+}
+
+async function skipsCreditsToNextUp(page: Page, episode: SeasonEpisode): Promise<void> {
+  const unitId = await unitIdOf(episode);
+  await page.goto(`/watch/play/${unitId}?at=${episode.endingAt + DETECTION_TOLERANCE_SECONDS}`);
+  await skipButton(page, 'Skip credits').click();
+  await page.getByText(/^Next episode in \d+$/).waitFor();
+  await page.getByText(`S1 · E${episode.number + 1}`, { exact: true }).waitFor();
+  await page.getByRole('button', { name: 'Cancel', exact: true }).click();
+  const backOnEndScreen = page.getByRole('button', { name: 'Back', exact: true }).filter({ hasText: 'Back' });
+  await backOnEndScreen.click();
+  await page.waitForURL((url) => url.pathname === unitPage({ workId, unitId }));
+  await page.getByRole('button', { name: 'Watched', exact: true, pressed: true }).waitFor();
+}
+
 test('Skip intro shows once the opening plays, and jumps to the end of the intro marker', async (ctx) => {
   after(ctx, 'each episode gets its intro');
-  const introEnds = markersOf(FIRST).intro!.endSeconds;
   const page = await signedInViewer(browser, d, VIEWER);
-  await page.goto(`/watch/play/${await unitIdOf(FIRST)}?at=0`);
-  const skipIntro = page.getByRole('button', { name: 'Skip intro', exact: true });
-  await skipIntro.waitFor();
-  const [landedAt] = await Promise.all([nextSeekLandsAt(page), skipIntro.click()]);
-  expect(landedAt).toBeGreaterThanOrEqual(introEnds - SEEK_ROUNDING_SECONDS);
-  expect(landedAt).toBeLessThanOrEqual(introEnds + PLAYED_ON_SECONDS);
-  await skipIntro.waitFor({ state: 'detached' });
+  await playsUntilSkipIntroShows(page, FIRST);
+  await skipsToTheEndOfTheIntro(page, FIRST);
   await page.close();
 }, 180_000);
 
 test('Skip credits lands on the Next up countdown, and the episode reads watched', async (ctx) => {
   after(ctx, 'each episode gets its intro');
   const page = await signedInViewer(browser, d, VIEWER);
-  const unitId = await unitIdOf(FIRST);
-  await page.goto(`/watch/play/${unitId}?at=${FIRST.endingAt + DETECTION_TOLERANCE_SECONDS}`);
-  await page.getByRole('button', { name: 'Skip credits', exact: true }).click();
-  await page.getByText(/^Next episode in \d+$/).waitFor();
-  await page.getByText('S1 · E2', { exact: true }).waitFor();
-  await page.getByRole('button', { name: 'Cancel', exact: true }).click();
-  const backOnEndScreen = page.getByRole('button', { name: 'Back', exact: true }).filter({ hasText: 'Back' });
-  await backOnEndScreen.click();
-  await page.waitForURL((url) => url.pathname === unitPage({ workId, unitId }));
-  await page.getByRole('button', { name: 'Watched', exact: true, pressed: true }).waitFor();
+  await skipsCreditsToNextUp(page, FIRST);
   await page.close();
+}, 180_000);
+
+test('an episode downloaded to a phone skips its intro and credits the same way with the stream service stopped', async (ctx) => {
+  after(ctx, 'each episode gets its intro');
+  const phone = await signedInViewer(browser, d, VIEWER, devices['Pixel 7']);
+  await phone.goto(unitPage({ workId, unitId: await unitIdOf(SECOND) }));
+  await phone.getByRole('button', { name: /^Download/ }).click();
+  await phone.getByRole('main').getByText('On this phone', { exact: true }).waitFor();
+  stopStreamService();
+
+  await playsUntilSkipIntroShows(phone, SECOND);
+  await expectVideoFromPhone(phone);
+  await phone.touchscreen.tap(200, 200);
+  await phone.getByRole('button', { name: 'Pause', exact: true }).waitFor();
+  await saveShot(phone, 'skipIntro', 'phone-skip-intro.png');
+  await skipsToTheEndOfTheIntro(phone, SECOND);
+  await skipsCreditsToNextUp(phone, SECOND);
+  await phone.close();
 }, 180_000);
