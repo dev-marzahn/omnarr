@@ -1,4 +1,5 @@
 import {
+  OfflineLinksResult,
   PlayerHome,
   PlayerLibrary,
   PlayerLibraryRequest,
@@ -16,7 +17,7 @@ import {
 import { viewerMutation, viewerQuery } from '../lib/functions';
 import { playerHome } from '../player/home';
 import { playerLibrary, playerNext, playerUnit, playerWork } from '../player/library';
-import { playInfo } from '../player/play';
+import { offlineLinksOf, playInfo } from '../player/play';
 import { savePosition as savePositionOf, setWatched as setWatchedOf } from '../player/watch';
 
 export const home = viewerQuery({
@@ -53,6 +54,12 @@ export const play = viewerMutation({
   args: PlayerUnitRequest.shape,
   returns: PlayResult,
   handler: (ctx, { unitId }) => playInfo(ctx, ctx.viewer.id, unitId, Date.now()),
+});
+
+export const offlineLinks = viewerMutation({
+  args: PlayerUnitRequest.shape,
+  returns: OfflineLinksResult,
+  handler: (ctx, { unitId }) => offlineLinksOf(ctx, ctx.viewer.id, unitId, Date.now()),
 });
 
 export const savePosition = viewerMutation({

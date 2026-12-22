@@ -2,8 +2,11 @@ import {
   heightClass,
   languageName,
   type LanguageCode,
+  type OfflineLinksResult,
+  type OfflineSource,
   type PlayableSources,
   type PlayAudio,
+  type PlayRefusal,
   type PlayResult,
   type PlaySource,
   type PlaySourceFormat,
@@ -15,7 +18,7 @@ import type { Doc, Id } from '../_generated/dataModel';
 import type { MutationCtx, QueryCtx } from '../_generated/server';
 import { live, pendingRungsOf, withJobs } from '../lib/renditions';
 import { durationSecondsOf, primaryFileOf } from '../library/primary';
-import { streamSigner } from '../stream/sign';
+import { type StreamSigner, streamSigner } from '../stream/sign';
 import { preferencesOf } from './preferences';
 import { unitWatch, watchStateOf } from './watch';
 
@@ -119,29 +122,58 @@ export async function playableSourcesOf(ctx: QueryCtx, unitId: Id<'units'>): Pro
   return playable && { formats: playable.files.map(sourceFormatOf), rungDue: playable.rungDue };
 }
 
-export async function playInfo(ctx: MutationCtx, viewerId: string, unitId: Id<'units'>, now: number): Promise<PlayResult> {
+type SignedFiles = PlayableFiles & { signer: StreamSigner };
+
+async function signedFilesOf(ctx: QueryCtx, unitId: Id<'units'>, now: number): Promise<SignedFiles | { error: PlayRefusal }> {
   const playable = await playableFilesOf(ctx, unitId);
   if (!playable) return { error: 'notPlayable' };
-  const [primary] = playable.files;
   const signer = streamSigner(now);
-  if (!signer) return { error: 'streamNotSetUp' };
-  const { sign, expiresAt } = signer;
-  const [sources, subtitles, audio, preferences] = await Promise.all([
+  return signer ? { ...playable, signer } : { error: 'streamNotSetUp' };
+}
+
+const signedSource = async (file: Doc<'files'>, viewerId: string, { sign }: StreamSigner): Promise<PlaySource> => ({
+  fileId: file._id,
+  url: await sign({ viewerId, path: file.path, kind: 'file' }),
+  format: sourceFormatOf(file),
+});
+
+const signedSubtitles = (file: Doc<'files'>, viewerId: string, { sign }: StreamSigner): Promise<PlaySubtitle[]> =>
+  Promise.all(subtitleTracksOf(file, viewerId).map(async ({ target, ...track }) => ({ ...track, url: await sign(target) })));
+
+export async function offlineLinksOf(ctx: QueryCtx, viewerId: string, unitId: Id<'units'>, now: number): Promise<OfflineLinksResult> {
+  const signed = await signedFilesOf(ctx, unitId, now);
+  if ('error' in signed) return signed;
+  const { files, signer } = signed;
+  const [primary] = files;
+  const [sources, subtitles, preferences] = await Promise.all([
     Promise.all(
-      playable.files.map(async (file): Promise<PlaySource> => ({
-        fileId: file._id,
-        url: await sign({ viewerId, path: file.path, kind: 'file' }),
-        format: sourceFormatOf(file),
+      files.map(async (file): Promise<OfflineSource> => ({
+        ...(await signedSource(file, viewerId, signer)),
+        sizeBytes: file.sizeBytes,
+        audio: audioTracksOf(file, viewerId).map(({ target: _target, ...track }) => track),
       })),
     ),
-    Promise.all(subtitleTracksOf(primary, viewerId).map(async ({ target, ...track }): Promise<PlaySubtitle> => ({ ...track, url: await sign(target) }))),
-    Promise.all(audioTracksOf(primary, viewerId).map(async ({ target, ...track }): Promise<PlayAudio> => ({ ...track, remuxUrl: await sign(target) }))),
+    signedSubtitles(primary, viewerId, signer),
+    preferencesOf(ctx, viewerId),
+  ]);
+  return { links: { sources, subtitles, preferences, durationSeconds: durationSecondsOf(primary) } };
+}
+
+export async function playInfo(ctx: MutationCtx, viewerId: string, unitId: Id<'units'>, now: number): Promise<PlayResult> {
+  const signed = await signedFilesOf(ctx, unitId, now);
+  if ('error' in signed) return signed;
+  const { files, rungDue, signer } = signed;
+  const [primary] = files;
+  const [sources, subtitles, audio, preferences] = await Promise.all([
+    Promise.all(files.map((file) => signedSource(file, viewerId, signer))),
+    signedSubtitles(primary, viewerId, signer),
+    Promise.all(audioTracksOf(primary, viewerId).map(async ({ target, ...track }): Promise<PlayAudio> => ({ ...track, remuxUrl: await signer.sign(target) }))),
     preferencesOf(ctx, viewerId),
   ]);
   if (!primary.everPlayed) await ctx.db.patch(primary._id, { everPlayed: true });
   const durationSeconds = durationSecondsOf(primary);
   const { watched, resumeSeconds } = unitWatch(await watchStateOf(ctx, viewerId, unitId), durationSeconds);
   return {
-    play: { sources, rungDue: playable.rungDue, subtitles, audio, preferences, linksExpireInMs: expiresAt - now, durationSeconds, resumeSeconds, watched },
+    play: { sources, rungDue, subtitles, audio, preferences, linksExpireInMs: signer.expiresAt - now, durationSeconds, resumeSeconds, watched },
   };
 }

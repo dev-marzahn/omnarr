@@ -65,7 +65,7 @@ docker build -f apps/worker/Dockerfile -t omnarr-worker .
 docker build -f apps/web/Dockerfile -t omnarr-web .
 ```
 
-- **`omnarr-backend`** is convex-release's combined image with the platform's bundle. On every start convex-release runs two hooks (`packages/backend/image/hooks.ts`): `pre-push` sets the deployment variables from `.env` and `backend-secrets` before the first push, and `post-apply` runs the reference seeds. It manages only its own variables, never convex-release's `CONVEX_RELEASE_*`. The image also carries `reset-admin-password` (`image/reset.ts`). Its base tag equals the catalog's `@dev-marzahn/convex-release` version; bump both together.
+- **`omnarr-backend`** is convex-release's combined image with the platform's bundle. On every start convex-release runs two hooks (`packages/backend/image/hooks.ts`): `pre-push` sets the deployment variables from `.env` and `backend-secrets` before the first push, and `post-apply` runs the reference seeds. It manages only its own variables, never convex-release's `CONVEX_RELEASE_*`. The image also carries `reset-admin-password` (`image/reset.ts`). Its base tag is the catalog's `@dev-marzahn/convex-release` version with `-runtime` appended; bump both together.
 - **`omnarr-worker`** also runs the one-shot `setup` service: `setup` (secrets, the setup password, the `/data` tree and `./definitions`, `setup-clients`, owners) and `show-setup-password` (`apps/worker/src/setup/setup.ts`).
 - **`omnarr-web`** serves the built app from Nuxt's Node server. It reads the URLs from its environment when it starts, never at build.
 
@@ -136,6 +136,33 @@ Before the first nightly on a fork, publish a stable GitHub release on the fork 
 **A third-party pin** (NZBGet, qBittorrent, gluetun) changes its tag and digest together in `compose.yml` and `compose.vpn.yml` (then regenerate `compose.vpn.merged.yml`), in its own pull request, with the adapter's fixtures re-recorded (see "Download-client fixtures"). `bun run check-ports` fails on an image without a digest in the shipped files.
 
 **100.x upgrades:** keep the full migration sequence and preserve the applied reference-seed records (`packages/backend/convex/seeds/_reference.ts`).
+
+## Feature flags
+
+Hide an unfinished web feature behind a flag in `apps/web/lib/features.ts`, so it can merge to `main` without showing in a release. The version compiled into the web app decides whether flags are on; no setting on the server changes them.
+
+| Build                                                                       | Flags |
+| --------------------------------------------------------------------------- | ----- |
+| Canary and nightly (a version with a `+`, such as `100.0.2+5.8607361a`)     | on    |
+| `nuxt dev`, tests, and a web image built without `OMNARR_VERSION`           | on    |
+| Releases and `-p` pre-releases                                              | off   |
+| `nuxt build` without `VITE_OMNARR_VERSION`, which `bun run build` also runs | off   |
+
+**Add a flag.** Add an entry such as `myFeature: unreleased` to the object `featuresOf` returns, and cover it in `apps/web/test/features.test.ts`. Wherever the feature shows, including its pages and links, check `features.myFeature`. `vp check` rejects a name that has no entry in `.ts` files only: it doesn't type-check `.vue` files, where a misspelt name counts as off in every build.
+
+**See it locally.** Flags are on when you run `bun run dev` in `apps/web`. The `omnarr-web` build command under [Images and releases](#images-and-releases) also turns them on. To see what a release shows, give that build a release version:
+
+```sh
+docker build -f apps/web/Dockerfile --build-arg OMNARR_VERSION=100.0.0 -t omnarr-web .
+```
+
+**Remove a flag when its feature is ready for release.** First list every use from the repository root:
+
+```sh
+git grep -n myFeature -- apps/web
+```
+
+Delete the checks, the test cases and the entry in the same change. The next release then includes the feature. Search again afterwards: a check left in a `.vue` file passes `vp check` and counts as off in every build.
 
 ## Metadata in development
 
