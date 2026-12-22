@@ -133,10 +133,9 @@ in `lib/offline/`.
 - **Storage.** The video is a file in the browser's origin private file
   system, in the directory `offline` (`files.ts`). The IndexedDB database
   `omnarr-offline` (`records.ts`) holds a record per Viewer and Unit with
-  the number of bytes stored, and the title's subtitles and picture. Each
-  Viewer sees only their own downloads. Browsers allow the origin private
-  file system only in a secure context, so downloads need omnarr's HTTPS
-  address.
+  the number of bytes stored, and the title's subtitles and picture.
+  Browsers allow the origin private file system only in a secure context, so
+  downloads need omnarr's HTTPS address.
 - **Links.** The public mutation `api.player.offlineLinks` returns signed
   stream-service URLs for the Unit's primary, its Rungs and its subtitles.
   `pick.ts` chooses the video file. The links expire, so every attempt to
@@ -157,6 +156,22 @@ in `lib/offline/`.
   storage is slow to open the file and the server answers first. A download
   doesn't store the file's intro and credits, so the Player offers no skip
   until it streams.
+- **The list "On this phone".** The page `/watch/downloads`
+  (`pages/watch/downloads.vue`, with its logic in `lib/offlineList.ts`) shows
+  only the signed-in Viewer's downloads, whether under way, failed or
+  finished. "On this phone" in the header of the Viewer pages
+  (`layouts/player.vue`) opens it. Where `downloadsHere()` is false, the
+  header has no such entry and the page redirects to `/watch`. A title's own
+  page offers Play only while the server can play the title. Once the server
+  can't, or the title left the library, the Viewer plays a finished download
+  from the list.
+- **iPhone Home Screen.** Before a download in an iPhone's browser tab,
+  omnarr warns that the iPhone deletes downloads kept there after seven days
+  without use. It suggests adding omnarr to the Home Screen and downloading
+  there, until the Viewer chooses the tab anyway. The
+  `apple-mobile-web-app-capable` tag in `nuxt.config.ts` asks iOS to open
+  omnarr from the Home Screen as its own app instead of in a tab. The build
+  adds the tag only when the `offlineDownloads` flag is on.
 
 ### TV app (`apps/android`)
 
