@@ -50,7 +50,7 @@
     "@convex-dev/workflow": "0.4.10",
     "@convex-dev/workpool": "0.4.16",
     "@dev-marzahn/convex-release": "100.2.1",
-    "@dev-marzahn/convex-workflow-migrations": "^100.0.0",
+    "@dev-marzahn/convex-workflow-migrations": "^101.0.0",
     "@edge-runtime/vm": "5.0.0",
     "@iconify-json/lucide": "1.2.168",
     "@nuxt/ui": "^4.12.2",
