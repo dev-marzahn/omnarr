@@ -27,6 +27,7 @@ crons.daily('retention.runs', { hourUTC: 4, minuteUTC: 0 }, internal.pipeline.re
 crons.daily('scan.schedule', { hourUTC: 5, minuteUTC: 0 }, internal.scan.start.checkSchedule, {});
 
 crons.interval('library.checkFiles', { hours: 6 }, internal.library.missingFiles.scheduledCheck, {});
+crons.interval('markers.uncheckedSeasons', { minutes: 5 }, internal.pipeline.markers.queueUncheckedSeasons, {});
 
 // Prowlarr's definitions, once a day.
 crons.daily('definitions.sync', { hourUTC: 2, minuteUTC: 30 }, internal.sites.definitions.dailySync, {});
