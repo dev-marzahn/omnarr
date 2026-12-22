@@ -10,16 +10,17 @@ export function useDeviceStore(): DeviceStore {
   return (cachedStore ??= createDeviceStore(window.localStorage, window.sessionStorage));
 }
 
-export async function exchangeDeviceSession(oneTimeToken: string): Promise<void> {
+export async function exchangeDeviceSession(oneTimeToken: string, signal?: AbortSignal): Promise<void> {
   const { $auth } = useNuxtApp();
   const response = await $auth.$fetch('/device/exchange', {
     method: 'POST',
     body: { token: oneTimeToken },
+    signal,
   });
   if (response.error) {
     throw new Error(response.error.message ?? 'Device session exchange failed');
   }
-  await $auth.getSession();
+  await $auth.getSession({ fetchOptions: { signal } });
 }
 
 export function useDeviceToken() {
@@ -29,11 +30,7 @@ export function useDeviceToken() {
     store.setToken(next);
     token.value = next;
   };
-  const clear = () => {
-    store.clearToken();
-    token.value = null;
-  };
-  return { token: readonly(token), set, clear };
+  return { token: readonly(token), set };
 }
 
 export function useDeviceViewers() {
@@ -46,7 +43,6 @@ export function useDeviceViewers() {
 
 export function useDeviceActions() {
   const store = useDeviceStore();
-  const { clear: clearToken } = useDeviceToken();
   const switchMutation = useMutation(api.devices.viewers.switchViewer);
   const removeMutation = useMutation(api.devices.viewers.removeViewer);
   const signOutMutation = useMutation(api.devices.viewers.signOut);
@@ -83,17 +79,10 @@ export function useDeviceActions() {
     return result;
   }
 
-  function clearDevice() {
-    clearToken();
-    store.clearLastViewerId();
-    store.resetLaunched();
-  }
-
   return {
     switchViewer,
     removeViewer,
     signOutCurrent,
-    clearDevice,
     canChangeServer: hasChangeServerBridge,
     changeServer: () => callChangeServer(),
   };

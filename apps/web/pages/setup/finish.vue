@@ -6,6 +6,7 @@
 <script setup lang="ts">
 import { api } from '@omnarr/backend/api';
 
+import { errorCode } from '~/lib/convexErrors';
 import { advanceTarget, canContinue, checklist, COPY, shouldStartScan } from '~/lib/firstRun';
 
 definePageMeta({ layout: 'setup', step: 'finish' });

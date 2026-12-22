@@ -7,6 +7,7 @@ const props = withDefaults(
     title: string;
     description: string;
     primaryLabel: string;
+    primaryBusy?: boolean;
     secondaryLabel?: string;
     secondaryDanger?: boolean;
     secondaryIcon?: string;
@@ -26,6 +27,7 @@ const emit = defineEmits<{
   back: [];
 }>();
 
+const { icons } = useAppConfig().ui;
 const container = ref<HTMLElement | null>(null);
 
 const zones = computed<FocusZone[]>(() => [
@@ -80,7 +82,15 @@ watch(
         {{ description }}
       </p>
       <div class="mt-[3rem] flex items-center gap-[1.5rem]">
-        <button :ref="(el) => scope.register('dialog', 'primary', el)" type="button" data-tv-dialog="primary" class="tv-btn" @click="emit('primary')">
+        <button
+          :ref="(el) => scope.register('dialog', 'primary', el)"
+          type="button"
+          data-tv-dialog="primary"
+          class="tv-btn min-w-[14rem]"
+          :aria-busy="primaryBusy"
+          @click="emit('primary')"
+        >
+          <UIcon v-if="primaryBusy" :name="icons.loading" class="size-[2rem] animate-spin" />
           {{ primaryLabel }}
         </button>
         <button

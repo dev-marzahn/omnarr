@@ -54,9 +54,3 @@ export function useAction<Action extends FunctionReference<'action'>>(action: Ac
   const { $convex } = useNuxtApp();
   return (args: FunctionArgs<Action>): Promise<FunctionReturnType<Action>> => $convex.action(action, args);
 }
-
-/** The `code` of a ConvexError the backend threw, if it is one. */
-export function errorCode(error: unknown): string | undefined {
-  const data = (error as { data?: unknown } | null)?.data;
-  return typeof data === 'object' && data !== null && 'code' in data && typeof data.code === 'string' ? data.code : undefined;
-}
