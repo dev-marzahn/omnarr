@@ -102,7 +102,7 @@ async function submitOnce(deps: DownloadSubmitDeps, job: Parameters<JobHandler>[
 
 /** A site failure as the release fetch's codes: what may pass on retry, and what won't. */
 function siteFailureCode(failure: IndexerFailure): 'releaseFetchFailed' | 'releaseFileInvalid' {
-  if (['timeout', 'unreachable', 'rateLimited', 'challenged'].includes(failure.kind)) return 'releaseFetchFailed';
+  if (['timeout', 'unreachable', 'rateLimited', 'challenged', 'authRejected'].includes(failure.kind)) return 'releaseFetchFailed';
   if (failure.kind === 'httpError' && (failure.httpStatus ?? 500) >= 500) return 'releaseFetchFailed';
   return 'releaseFileInvalid';
 }

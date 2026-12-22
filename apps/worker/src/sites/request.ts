@@ -103,7 +103,7 @@ function keywords(definition: Definition, variables: Variables, encoding: string
 }
 
 /** `key=value` pairs, the value URL-encoded in the site's encoding (StringUtil.GetQueryString). */
-const queryString = (pairs: [string, string][], encoding: string | undefined, separator = '&') =>
+export const queryString = (pairs: [string, string][], encoding: string | undefined, separator = '&') =>
   pairs.map(([key, value]) => `${key}=${urlEncode(value, encoding)}`).join(separator);
 
 /** ResolvePath: `path` against the site link. */

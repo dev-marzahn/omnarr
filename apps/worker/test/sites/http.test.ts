@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, test, vi } from 'vite-plus/test';
 
-import { CookieJar, type SiteRequest, siteRequest } from '../../src/sites/http.ts';
+import { CookieJar, type SiteRequest, siteRequest, siteUserAgent } from '../../src/sites/http.ts';
 
 const SITE = 'https://lantern.test';
 const CACHE = 'https://cache.test';
@@ -23,6 +23,7 @@ function fakeWeb(pages: Record<string, () => Response>) {
         jar,
         siteHosts: new Set(['lantern.test', 'login.lantern.test']),
         secrets: [API_KEY],
+        userAgent: siteUserAgent(),
         encoding: 'UTF-8',
         timeoutMs: 1000,
       },

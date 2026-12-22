@@ -182,7 +182,13 @@ function parseField(value: string, name: string, modifiers: string[], release: R
 const text = (value: unknown) => (value === undefined || value === null ? undefined : yamlText(value));
 
 /** HandleSelector for HTML and XML: the block's value at `row`, or null when an optional part is missing. */
-function htmlValue(block: SelectorBlock, dom: Dom, row: Cheerio<AnyNode>, context: ParseContext, required: boolean): string | null {
+export function htmlValue(
+  block: SelectorBlock,
+  dom: Dom,
+  row: Cheerio<AnyNode>,
+  context: Pick<ParseContext, 'definition' | 'variables' | 'now'>,
+  required: boolean,
+): string | null {
   const filterContext = { variables: context.variables, encoding: context.definition.encoding, now: context.now };
   if (block.text !== undefined && block.text !== null) return applyFilters(applyTemplate(text(block.text), context.variables), block.filters, filterContext);
   let selection: Cheerio<AnyNode> | undefined = row;

@@ -109,13 +109,27 @@ describe('upsertBatch', () => {
   });
 
   test('an unsupported definition is replaced by a newer unsupported one', async () => {
-    await upsert([row('gamma', 'g1', { support: { ok: false, reason: 'privateInP2' } })]);
+    await upsert([row('gamma', 'g1', { support: { ok: false, reason: 'loginMethod' } })]);
     await upsert([row('gamma', 'g2', { support: { ok: false, reason: 'captcha' } })]);
     expect((await stored())[0]).toMatchObject({ sha256: 'g2', support: { ok: false, reason: 'captcha' }, supported: false });
   });
 
+  test('a row stored as private, before logins, is still listed with that reason until a sync finds it supported', async () => {
+    const support = { ok: false, reason: 'privateInP2', detail: 'a private site' } as const;
+    await t.run(async (ctx) => {
+      const { yaml, ...fields } = row('privy', 'p1', { meta: meta('Privy', { type: 'private' }) });
+      await ctx.db.insert('siteDefinitionFiles', { definitionId: 'privy', yaml });
+      await ctx.db.insert('siteDefinitions', { ...fields, support, supported: false, syncedAt: 0 });
+    });
+    const admin = await asAdmin(t);
+    expect(await admin.query(api.sites.definitions.list, {})).toMatchObject([{ definitionId: 'privy', support }]);
+
+    await upsert([row('privy', 'p1', { meta: meta('Privy', { type: 'private' }) })]);
+    expect(await admin.query(api.sites.definitions.list, {})).toMatchObject([{ definitionId: 'privy', support: { ok: true } }]);
+  });
+
   test('an unchanged file with a new verdict: an unsupported site becomes supported, a supported one stays in use with the reason pending', async () => {
-    const locked = { support: { ok: false, reason: 'privateInP2' } } as const;
+    const locked = { support: { ok: false, reason: 'captcha' } } as const;
     await upsert([row('alpha', 'a1', locked)]);
     await upsert([row('alpha', 'a1')]);
     expect((await stored())[0]).toMatchObject({ support: { ok: true }, supported: true });
@@ -227,7 +241,7 @@ describe('the catalogue', () => {
   test('lists every definition, unsupported ones with their reason, filtered by search and type, Nyaa included', async () => {
     await upsert([
       row('tokyotosho', 't1', { meta: meta('Tokyo Toshokan', { language: 'en-US' }) }),
-      row('privy', 'p1', { meta: meta('Privy', { type: 'private' }), support: { ok: false, reason: 'privateInP2' } }),
+      row('privy', 'p1', { meta: meta('Privy', { type: 'private' }), support: { ok: false, reason: 'captcha' } }),
       row('nyaasi', 'n1', { meta: meta('Nyaa.si'), support: { ok: false, reason: 'builtIn', detail: 'Built in: add Nyaa from the Site list' } }),
     ]);
     const admin = await asAdmin(t);

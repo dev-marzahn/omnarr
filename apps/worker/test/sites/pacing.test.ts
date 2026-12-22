@@ -151,7 +151,7 @@ describe('SitePacing', () => {
 });
 
 describe('siteRequest pacing boundaries', () => {
-  const LANTERN_HTTP = { siteHosts: new Set(['lantern.test']), secrets: [], encoding: 'UTF-8', timeoutMs: 1000 };
+  const LANTERN_HTTP = { siteHosts: new Set(['lantern.test']), secrets: [], userAgent: 'lantern-test', encoding: 'UTF-8', timeoutMs: 1000 };
 
   test('a rejected reservation propagates without sending an HTTP request', async () => {
     const pacing = new SitePacing(0);

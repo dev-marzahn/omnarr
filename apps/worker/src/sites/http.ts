@@ -1,9 +1,3 @@
-// The engine's HTTP: every site request takes a pacing slot
-// first (`worker.reservePacing`), sends the omnarr User-Agent, keeps the
-// indexer's cookies in memory, decodes the body in the site's encoding, and
-// follows redirects only where the definition says `followredirect`. Failures
-// are the indexer failure kinds, plus `challenged`; they name the host and the URL's
-// path, never its query or the page's text.
 import { indexerFailureCode, type IndexerFailure, type IndexerFailureKind, type SiteChallenge } from '@omnarr/contracts';
 
 import { fetchableUrl, MAX_REDIRECTS } from '../release/fetch.ts';
@@ -24,7 +18,7 @@ export type SiteRequest = {
 
 export type SiteResponse =
   | { ok: true; status: number; url: string; body: string; bytes: Uint8Array; contentType: string }
-  | { ok: false; failure: IndexerFailure; redirectUrl?: string };
+  | { ok: false; failure: IndexerFailure; redirectUrl?: string; errorPage?: string };
 
 export type Pace = <T>(send: () => Promise<T>) => Promise<T>;
 
@@ -93,7 +87,6 @@ function expiryOf(attributes: string, now: number): number {
   return Number.isNaN(expires) ? NEVER : expires;
 }
 
-/** One indexer's cookies, by host, kept in memory for the worker's life. */
 export class CookieJar {
   private readonly byHost = new Map<string, Map<string, Cookie>>();
 
@@ -135,6 +128,7 @@ export type SiteHttpOptions = {
   jar: CookieJar;
   siteHosts: ReadonlySet<string>;
   secrets: readonly string[];
+  userAgent: string;
   encoding: string | undefined;
   timeoutMs: number;
   signal?: AbortSignal;
@@ -156,23 +150,22 @@ const percent = (text: string, encoding: string | undefined) =>
 
 type Hop = { url: string; method: SiteRequest['method'] };
 
-function carriesSession(url: string, startUrl: string, siteHosts: ReadonlySet<string>): boolean {
+export function carriesSession(url: string, startUrl: string, siteHosts: ReadonlySet<string>): boolean {
   const { host, protocol } = new URL(url);
   const losesEncryption = protocol === 'http:' && new URL(startUrl).protocol === 'https:';
   return siteHosts.has(host) && !losesEncryption;
 }
 
-function headersFor({ url, method }: Hop, request: SiteRequest, { jar, siteHosts, secrets }: SiteHttpOptions): Record<string, string> {
+function headersFor({ url, method }: Hop, request: SiteRequest, { jar, siteHosts, secrets, userAgent }: SiteHttpOptions): Record<string, string> {
   const own = lowerKeys(request.headers ?? {});
-  const userAgent = { 'user-agent': siteUserAgent() };
   const contentType: Record<string, string> = method === 'POST' ? { 'content-type': 'application/x-www-form-urlencoded' } : {};
   if (!carriesSession(url, request.url, siteHosts)) {
     const harmless = Object.entries(own).filter(([name, value]) => name !== 'cookie' && !secrets.some((secret) => value.includes(secret)));
-    return { ...userAgent, ...Object.fromEntries(harmless), ...contentType };
+    return { 'user-agent': siteUserAgent(), ...Object.fromEntries(harmless), ...contentType };
   }
   const cookies = new Map([...cookiePairs(own.cookie ?? ''), ...jar.pairs(url)]);
   const cookie = [...cookies].map(([name, value]) => `${name}=${value}`).join('; ');
-  return { ...userAgent, ...own, ...(cookie ? { cookie } : {}), ...contentType };
+  return { ...own, 'user-agent': own['user-agent'] || userAgent, ...(cookie ? { cookie } : {}), ...contentType };
 }
 
 const isRedirect = ({ status }: Response) => status >= 300 && status < 400;
@@ -248,6 +241,7 @@ export async function siteRequest(request: SiteRequest, options: SiteHttpOptions
     return {
       ok: false,
       failure: siteFailure(kind, request.url, { httpStatus: response.status, ...(kind === 'rateLimited' && retryAfter ? { retryAfter } : {}) }),
+      errorPage: text,
     };
   }
   return { ok: true, status: response.status, url, body: text, bytes, contentType: response.headers.get('content-type') ?? '' };

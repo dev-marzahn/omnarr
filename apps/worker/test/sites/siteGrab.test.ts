@@ -12,6 +12,7 @@ import { JobFailure } from '../../src/runtime/lease.ts';
 import { SitePacing } from '../../src/sites/pacing.ts';
 import { FakeDownloadClient } from '../fakeDownloadClient.ts';
 import { LANTERN_YML, variant } from './fixtures.ts';
+import { POST_LOGIN, privateYml } from './privateSite.ts';
 
 const INFO = 'd6:lengthi5e4:name5:a.mkv12:piece lengthi16384e6:pieces20:ABCDEFGHIJKLMNOPQRSTe';
 const TORRENT = `d4:info${INFO}e`;
@@ -256,6 +257,13 @@ download:
     expect(((await handler(sites({ skip: true }))(job('https://lantern.test/torrent/7'), ctx).catch((e: unknown) => e)) as JobFailure).code).toBe(
       'releaseFetchFailed',
     );
+  });
+
+  test('a rejected login may pass on retry, since the release is not at fault', async () => {
+    pages['https://lantern.test/takelogin.php'] = () => new Response('<div class="error">Wrong password</div>');
+    const backend = siteWith({ sha256: 'sha-login', yaml: privateYml(POST_LOGIN), settings: { username: 'member', password: 'wrong' } });
+    expect(((await handler(backend)(job('https://lantern.test/get/7.torrent'), ctx).catch((e: unknown) => e)) as JobFailure).code).toBe('releaseFetchFailed');
+    expect(fetched).toEqual(['https://lantern.test/takelogin.php']);
   });
 
   test('a removed indexer fails the grab as a bad release', async () => {

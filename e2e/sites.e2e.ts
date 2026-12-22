@@ -51,12 +51,12 @@ describe('site definitions', () => {
       const value = await query('sites/definitions:status');
       return value?.ok ? value : undefined;
     });
-    expect(status).toMatchObject({ ok: true, source: 'sites:4160', supported: 1, unsupported: 2, pending: 0 });
+    expect(status).toMatchObject({ ok: true, source: 'sites:4160', supported: 2, unsupported: 1, pending: 0 });
     expect(requests().filter((r) => r.path === '/12/package.zip')).toEqual([expect.objectContaining({ userAgent: expect.stringMatching(/^omnarr\//) })]);
     const catalogue = await query('sites/definitions:list');
     expect(catalogue.map((row: Any) => [row.definitionId, row.support.ok ? 'ok' : row.support.reason])).toEqual([
       ['nyaasi', 'builtIn'],
-      ['privy', 'privateInP2'],
+      ['privy', 'ok'],
       ['starsite', 'ok'],
     ]);
     // The file is stored as fetched, for the engine; the DTO never carries it.

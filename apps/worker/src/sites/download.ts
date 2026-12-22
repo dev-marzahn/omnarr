@@ -10,9 +10,11 @@ import { fetchableUrl } from '../release/fetch.ts';
 import type { Definition, SelectorField } from './definition.ts';
 import { urlEncode } from './encoding.ts';
 import { applyFilters } from './filters.ts';
-import { PacedSkip, siteFailure, siteRequest, type SiteHttpOptions, type SiteResponse } from './http.ts';
+import { PacedSkip, siteFailure, type SiteResponse } from './http.ts';
+import { type Site, SiteFailed, type SitePage } from './login.ts';
 import { headersOf, resolve } from './request.ts';
 import { parseDom, querySelector } from './selectors.ts';
+import type { SiteClient } from './session.ts';
 import { applyTemplate, type Variables } from './template.ts';
 
 export type Downloaded = { kind: 'torrent'; bytes: Uint8Array } | { kind: 'magnet'; uri: string };
@@ -42,13 +44,11 @@ function matchSelector(body: string, field: SelectorField, variables: Variables,
   return applyFilters(value, field.filters, { variables, encoding: definition.encoding, now });
 }
 
-const isTorrent = (bytes: Uint8Array) => bytes.length > 0 && bytes[0] === 0x64; // 'd', a bencoded dictionary
+const startsBencodedDictionary = (bytes: Uint8Array) => /^d\d/.test(String.fromCharCode(...bytes.subarray(0, 2)));
+const isTorrent = ({ bytes }: SitePage) => startsBencodedDictionary(bytes);
 
-export async function runDownload(
-  definition: Definition,
-  url: string,
-  options: { http: SiteHttpOptions; variables: Variables; now: number },
-): Promise<DownloadOutcome> {
+export async function runDownload(url: string, site: Site, client: SiteClient): Promise<DownloadOutcome> {
+  const { definition, now } = site;
   let link: URL;
   try {
     link = new URL(url);
@@ -56,13 +56,13 @@ export async function runDownload(
     return { ok: false, failure: siteFailure('httpError', url) };
   }
   if (link.protocol === 'magnet:') return { ok: true, value: { kind: 'magnet', uri: url } };
-  const { http, now } = options;
-  if (!http.siteHosts.has(link.host)) return { ok: false, failure: siteFailure('notAnIndexerApi', url) };
-  const variables: Variables = { ...options.variables };
+  if (!client.siteHosts.has(link.host)) return { ok: false, failure: siteFailure('notAnIndexerApi', url) };
+  const variables: Variables = { ...site.variables };
   uriVariables(variables, link);
   const download = definition.download;
   const headers = headersOf(download?.headers ?? definition.search.headers, variables);
-  const get = (target: string, binary = false, followRedirect = true) => siteRequest({ url: target, method: 'GET', headers, followRedirect, binary }, http);
+  const get = (target: string) => client.send({ url: target, method: 'GET', headers, followRedirect: true });
+  const getFile = (target: string, method: 'GET' | 'POST') => client.send({ url: target, method, headers, followRedirect: true, binary: true }, isTorrent);
   let method: 'GET' | 'POST' = 'GET';
   let response: SiteResponse | undefined;
   let finalBytes: Uint8Array | undefined;
@@ -78,20 +78,17 @@ export async function runDownload(
       }
       const beforeMethod = String(before.method ?? '').toLowerCase() === 'post' ? 'POST' : 'GET';
       let target = resolve(applyTemplate(path ?? '', variables), definition.links[0]!);
-      if (!http.siteHosts.has(new URL(target).host)) return { ok: false, failure: siteFailure('unexpectedPage', link.href) };
+      if (!client.siteHosts.has(new URL(target).host)) return { ok: false, failure: siteFailure('unexpectedPage', link.href) };
       const pairs = Object.entries(before.inputs ?? {}).map(([key, value]) => [key, applyTemplate(String(value ?? ''), variables)] as [string, string]);
       if (beforeMethod === 'GET' && pairs.length)
         target += `${target.includes('?') ? '' : '?'}${pairs.map(([key, value]) => `${key}=${urlEncode(value, definition.encoding)}`).join(before.queryseparator ?? '&')}`;
-      response = await siteRequest(
-        {
-          url: target,
-          method: beforeMethod,
-          ...(beforeMethod === 'POST' ? { form: pairs } : {}),
-          headers: { ...headers, referer: link.href },
-          followRedirect: false,
-        },
-        http,
-      );
+      response = await client.send({
+        url: target,
+        method: beforeMethod,
+        ...(beforeMethod === 'POST' ? { form: pairs } : {}),
+        headers: { ...headers, referer: link.href },
+        followRedirect: false,
+      });
     }
     if (String(download.method ?? '').toLowerCase() === 'post') method = 'POST';
 
@@ -116,8 +113,8 @@ export async function runDownload(
           if (torrentLink.protocol === 'magnet:') return { ok: true, value: { kind: 'magnet', uri: torrentLink.href } };
           if (!fetchableUrl(torrentLink.href)) return { ok: false, failure: siteFailure('unexpectedPage', link.href) };
           if (definition.testlinktorrent !== false) {
-            const tested = await get(torrentLink.href, true);
-            if (!tested.ok || !isTorrent(tested.bytes)) continue;
+            const tested = await getFile(torrentLink.href, 'GET');
+            if (!tested.ok || !isTorrent(tested)) continue;
             if (method === 'GET') finalBytes = tested.bytes;
           }
           link = torrentLink;
@@ -125,7 +122,7 @@ export async function runDownload(
           break;
         } catch (error) {
           // Prowlarr goes on with the next selector; a refused pacing slot ends the grab.
-          if (error instanceof PacedSkip) throw error;
+          if (error instanceof PacedSkip || error instanceof SiteFailed) throw error;
         }
       }
       if (!found) return { ok: false, failure: siteFailure('unexpectedPage', url) };
@@ -133,8 +130,8 @@ export async function runDownload(
   }
 
   if (finalBytes) return { ok: true, value: { kind: 'torrent', bytes: finalBytes } };
-  const final = await siteRequest({ url: link.href, method, headers, followRedirect: true, binary: true }, http);
+  const final = await getFile(link.href, method);
   if (!final.ok) return final;
-  if (!isTorrent(final.bytes)) return { ok: false, failure: siteFailure('unexpectedPage', link.href) };
+  if (!isTorrent(final)) return { ok: false, failure: siteFailure('unexpectedPage', link.href) };
   return { ok: true, value: { kind: 'torrent', bytes: final.bytes } };
 }

@@ -7,3 +7,11 @@ apps/worker/src/sites/dates.ts	// written offset or zone, reads only the years 1
 apps/worker/src/sites/dates.ts	// years up to 49 in the 2000s, and reads more forms when the date starts the
 apps/worker/src/sites/dates.ts	// text: year first with dots or slashes, day first with dots, and month first
 apps/worker/src/sites/dates.ts	// with dashes.
+apps/worker/src/sites/login.ts	// Ported from Prowlarr's
+apps/worker/src/sites/login.ts	// src/NzbDrone.Core/Indexers/Definitions/Cardigann/CardigannRequestGenerator.cs
+apps/worker/src/sites/login.ts	// (DoLogin, CheckForError, CheckIfLoginIsNeeded) at commit
+apps/worker/src/sites/login.ts	// 46c468c443ff3ebb86fc99347d3a15885d41d1e1.
+apps/worker/src/sites/login.ts	// Copyright (c) Team Prowlarr and contributors. Licensed under the GNU General
+apps/worker/src/sites/login.ts	// Public License v3.0 (https://www.gnu.org/licenses/gpl-3.0.html).
+apps/worker/src/sites/login.ts	// Modified: ported to TypeScript for omnarr; a form is only sent to the
+apps/worker/src/sites/login.ts	// definition's own hosts, and a redirect to a login page counts as logged out.

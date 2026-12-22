@@ -5,14 +5,13 @@ import {
   Ack,
   capsFromMeta,
   DefinitionMeta,
-  DefinitionSupport,
   DefinitionSyncStatus,
   DefinitionType,
   FinishDefinitionSyncRequest,
   FinishDefinitionSyncResponse,
   SiteDefinitionDetail,
   SiteDefinitionRow,
-  type SiteDefinitionUpsert,
+  StoredDefinitionSupport,
   UpsertDefinitionsRequest,
 } from '@omnarr/contracts';
 import { zodToConvex } from 'convex-helpers/server/zod4';
@@ -72,7 +71,7 @@ async function refreshIndexers(ctx: MutationCtx, definitionId: string, meta: Def
   }
 }
 
-type SupportCheck = Pick<SiteDefinitionUpsert, 'sha256' | 'support'>;
+type SupportCheck = Pick<Doc<'siteDefinitions'>, 'sha256' | 'support'>;
 
 function lastCheckOf({ sha256, support, pendingUpdate }: Doc<'siteDefinitions'>): SupportCheck {
   if (!pendingUpdate) return { sha256, support };
@@ -80,7 +79,7 @@ function lastCheckOf({ sha256, support, pendingUpdate }: Doc<'siteDefinitions'>)
   return { sha256: pendingSha256, support: { ok: false, ...why } };
 }
 
-const sameSupport = (a: DefinitionSupport, b: DefinitionSupport) => (a.ok ? b.ok : !b.ok && a.reason === b.reason && a.detail === b.detail);
+const sameSupport = (a: StoredDefinitionSupport, b: StoredDefinitionSupport) => (a.ok ? b.ok : !b.ok && a.reason === b.reason && a.detail === b.detail);
 
 const sameCheck = (a: SupportCheck, b: SupportCheck) => a.sha256 === b.sha256 && sameSupport(a.support, b.support);
 
@@ -210,7 +209,7 @@ export const get = adminQuery({
 /** A definition's support and metadata, for the indexer API's actions. */
 export const forAction = internalQuery({
   args: { definitionId: v.string() },
-  returns: v.union(v.null(), v.object({ support: zodToConvex(DefinitionSupport), meta: v.optional(zodToConvex(DefinitionMeta)) })),
+  returns: v.union(v.null(), v.object({ support: zodToConvex(StoredDefinitionSupport), meta: v.optional(zodToConvex(DefinitionMeta)) })),
   handler: async (ctx, { definitionId }) => {
     const row = await definitionRow(ctx, definitionId);
     return row ? { support: row.support, ...(row.meta ? { meta: row.meta } : {}) } : null;

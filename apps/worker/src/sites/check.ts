@@ -11,10 +11,11 @@ import {
 
 import { categoryMappings } from './categories.ts';
 import { tokenizeLayout } from './dates.ts';
-import { type Definition, loadDefinition, type SelectorBlock, type SelectorField, yamlText } from './definition.ts';
+import { type Definition, loadDefinition, type LoginBlock, type SelectorBlock, type SelectorField, yamlText } from './definition.ts';
 import { canEncode, encodingLabel } from './encoding.ts';
 import { argAt, argText, type Filter, FILTERS } from './filters.ts';
 import { parsePath } from './jsonPath.ts';
+import { LOGIN_METHODS } from './login.ts';
 import { translateRegex } from './regex.ts';
 import { selectorError } from './selectors.ts';
 import { unknownConstructs } from './template.ts';
@@ -136,6 +137,30 @@ function checkField(field: SelectorField | undefined, at: string): void {
   checkFilters(field.filters, at);
 }
 
+function checkTemplates(values: Record<string, unknown> | undefined, at: string): void {
+  for (const value of Object.values(values ?? {})) checkTemplate(Array.isArray(value) ? value[0] : value, at);
+}
+
+function checkLogin(login: LoginBlock): void {
+  if (login.captcha) no('captcha', 'The login has a captcha');
+  if (!LOGIN_METHODS.has(login.method)) no('loginMethod', `the login method ${login.method}`);
+  if (login.method !== 'cookie' && !login.path) no('invalidYaml', 'no login path');
+  checkTemplate(login.path, 'login.path');
+  checkTemplate(login.submitpath, 'login.submitpath');
+  checkTemplate(login.test?.path, 'login.test.path');
+  checkTemplates(login.headers, 'login.headers');
+  checkTemplates(login.inputs, 'login.inputs');
+  checkCss(login.form, 'login.form');
+  if (login.selectors) for (const selector of Object.keys(login.inputs ?? {})) checkCss(selector, 'login.inputs');
+  for (const [name, block] of Object.entries(login.selectorinputs ?? {})) checkBlock(block, `login.selectorinputs.${name}`, false);
+  for (const [name, block] of Object.entries(login.getselectorinputs ?? {})) checkBlock(block, `login.getselectorinputs.${name}`, false);
+  login.error?.forEach(({ selector, message }, index) => {
+    checkCss(selector, `login.error[${index}]`);
+    checkBlock(message, `login.error[${index}].message`, false);
+  });
+  checkCss(login.test?.selector, 'login.test');
+}
+
 function checkStructure(definition: Definition): void {
   const id = definition.id;
   if ((BUILT_IN_DEFINITIONS as readonly string[]).includes(id)) no('builtIn', 'Built in: add Nyaa from the Site list');
@@ -144,9 +169,7 @@ function checkStructure(definition: Definition): void {
     if (setting.type === 'info_flaresolverr') no('needsFlareSolverr', 'The site needs FlareSolverr');
     if (!SETTING_TYPES.has(setting.type)) no('unsupportedFeature', `the setting type ${setting.type}`);
   }
-  if (definition.login?.captcha) no('captcha', 'The login has a captcha');
-  if (definition.type !== 'public') no('privateInP2', `a ${definition.type ?? 'untyped'} site`);
-  if (definition.login) no('privateInP2', 'the site has a login');
+  if (definition.login) checkLogin(definition.login);
   if (definition.certificates?.length) no('unsupportedFeature', 'certificates');
   if (!encodingLabel(definition.encoding) || !canEncode(definition.encoding)) no('unsupportedFeature', `the encoding ${definition.encoding}`);
   if (!definition.search.paths.length) no('invalidYaml', 'no search path');
@@ -158,10 +181,10 @@ function checkStructure(definition: Definition): void {
     if (type !== undefined && type !== 'json' && type !== 'xml') no('unsupportedFeature', `the response type ${type} in ${at}`);
     if ((type === 'json') !== json) no('unsupportedFeature', `paths with JSON and HTML responses in ${at}`);
     checkTemplate(path.path, at);
-    for (const value of Object.values(path.inputs ?? {})) checkTemplate(value, `${at}.inputs`);
+    checkTemplates(path.inputs, `${at}.inputs`);
   });
-  for (const value of Object.values(definition.search.inputs ?? {})) checkTemplate(value, 'search.inputs');
-  for (const value of Object.values(definition.search.headers ?? {})) checkTemplate(Array.isArray(value) ? value[0] : value, 'search.headers');
+  checkTemplates(definition.search.inputs, 'search.inputs');
+  checkTemplates(definition.search.headers, 'search.headers');
   checkFilters(definition.search.keywordsfilters, 'search.keywordsfilters');
   checkFilters(definition.search.preprocessingfilters, 'search.preprocessingfilters');
   const { rows } = definition.search;
@@ -178,12 +201,12 @@ function checkStructure(definition: Definition): void {
     download.selectors?.forEach((field, index) => checkField(field, `download.selectors[${index}]`));
     if (download.before) {
       checkTemplate(download.before.path, 'download.before');
-      for (const value of Object.values(download.before.inputs ?? {})) checkTemplate(value, 'download.before.inputs');
+      checkTemplates(download.before.inputs, 'download.before.inputs');
       checkField(download.before.pathselector, 'download.before.pathselector');
     }
     checkField(download.infohash?.hash, 'download.infohash.hash');
     checkField(download.infohash?.title, 'download.infohash.title');
-    for (const value of Object.values(download.headers ?? {})) checkTemplate(Array.isArray(value) ? value[0] : value, 'download.headers');
+    checkTemplates(download.headers, 'download.headers');
   }
 }
 

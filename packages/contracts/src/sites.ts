@@ -9,7 +9,6 @@ import type { IndexerCaps } from './indexer.ts';
 export const DefinitionSupportReason = z.enum([
   'needsFlareSolverr',
   'captcha',
-  'privateInP2',
   'loginMethod',
   'unknownFilter',
   'unknownKey',
@@ -31,6 +30,13 @@ export const DefinitionSupport = z.union([
   z.object({ ok: z.literal(false), reason: DefinitionSupportReason, detail: z.string().optional() }).strict(),
 ]);
 export type DefinitionSupport = z.infer<typeof DefinitionSupport>;
+
+export const StoredDefinitionSupportReason = z.union([DefinitionSupportReason, z.literal('privateInP2')]);
+export type StoredDefinitionSupportReason = z.infer<typeof StoredDefinitionSupportReason>;
+
+const [Supported, Unsupported] = DefinitionSupport.options;
+export const StoredDefinitionSupport = z.union([Supported, Unsupported.extend({ reason: StoredDefinitionSupportReason })]);
+export type StoredDefinitionSupport = z.infer<typeof StoredDefinitionSupport>;
 
 export const DefinitionType = z.enum(['public', 'semi-private', 'private']);
 export type DefinitionType = z.infer<typeof DefinitionType>;
@@ -72,7 +78,7 @@ export const DefinitionSource = z.enum(['upstream', 'custom']);
 export type DefinitionSource = z.infer<typeof DefinitionSource>;
 
 /** A newer upstream file that fails the check while the stored one passes. */
-export const PendingUpdate = z.object({ sha256: z.string(), reason: DefinitionSupportReason, detail: z.string().optional() }).strict();
+export const PendingUpdate = z.object({ sha256: z.string(), reason: StoredDefinitionSupportReason, detail: z.string().optional() }).strict();
 export type PendingUpdate = z.infer<typeof PendingUpdate>;
 
 /** One definition as the sync writes it (`definitions.upsertBatch`). `meta` is absent when the file couldn't be read. */
@@ -97,7 +103,7 @@ export const SiteDefinitionRow = z
     description: z.string().optional(),
     type: DefinitionType,
     language: z.string().optional(),
-    support: DefinitionSupport,
+    support: StoredDefinitionSupport,
     pendingUpdate: PendingUpdate.optional(),
     removedUpstream: z.boolean().optional(),
   })

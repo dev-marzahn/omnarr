@@ -36,6 +36,22 @@ export type SearchPath = {
 
 export type SelectorField = { selector?: string; attribute?: string; usebeforeresponse?: boolean; filters?: Filter[] };
 
+export type LoginBlock = {
+  method?: string;
+  path?: string;
+  submitpath?: string;
+  form?: string;
+  cookies?: string[];
+  headers?: Record<string, string | string[]>;
+  inputs?: Record<string, unknown>;
+  selectors?: boolean;
+  selectorinputs?: Record<string, SelectorBlock>;
+  getselectorinputs?: Record<string, SelectorBlock>;
+  error?: { path?: string; selector?: string; message?: SelectorBlock }[];
+  test?: { path?: string; selector?: string };
+  captcha?: unknown;
+};
+
 export type Definition = {
   id: string;
   replaces?: string[];
@@ -58,7 +74,7 @@ export type Definition = {
     allowtvsearchimdb?: boolean;
   };
   settings: SettingsField[];
-  login?: Record<string, unknown> & { method?: string; path?: string; submitpath?: string; test?: { path?: string }; captcha?: unknown };
+  login?: LoginBlock;
   ratio?: unknown;
   search: {
     paths: SearchPath[];
@@ -80,12 +96,14 @@ export type Definition = {
   };
 };
 
-type Shape = { keys: readonly string[]; children?: Record<string, Shape | 'map' | 'list'> };
+type Shape = { keys: readonly string[]; children?: Record<string, Shape | NamedBlocks> };
+type NamedBlocks = { eachNamed: Shape };
 
 const SELECTOR_KEYS = ['selector', 'optional', 'default', 'text', 'attribute', 'remove', 'filters', 'case'] as const;
 const FILTER: Shape = { keys: ['name', 'args'] };
 const FILTERS: Record<string, Shape> = { filters: FILTER };
 const SELECTOR: Shape = { keys: SELECTOR_KEYS, children: FILTERS };
+const NAMED_SELECTORS: NamedBlocks = { eachNamed: SELECTOR };
 const SELECTOR_FIELD: Shape = { keys: ['selector', 'attribute', 'usebeforeresponse', 'filters'], children: FILTERS };
 const ERROR: Shape = { keys: ['path', 'selector', 'message'], children: { message: SELECTOR } };
 const REQUEST_KEYS = ['path', 'method', 'inputs', 'queryseparator'] as const;
@@ -135,7 +153,13 @@ const SHAPE: Shape = {
         'captcha',
         'headers',
       ],
-      children: { error: ERROR, test: { keys: ['path', 'selector'] }, captcha: { keys: ['type', 'selector', 'image', 'input'] } },
+      children: {
+        selectorinputs: NAMED_SELECTORS,
+        getselectorinputs: NAMED_SELECTORS,
+        error: ERROR,
+        test: { keys: ['path', 'selector'] },
+        captcha: { keys: ['type', 'selector', 'image', 'input'] },
+      },
     },
     ratio: { keys: [...SELECTOR_KEYS, 'path'], children: FILTERS },
     search: {
@@ -152,6 +176,7 @@ const SHAPE: Shape = {
           keys: [...SELECTOR_KEYS, 'after', 'dateheaders', 'count', 'multiple', 'missingAttributeEqualsNoResults'],
           children: { ...FILTERS, dateheaders: SELECTOR, count: SELECTOR },
         },
+        fields: NAMED_SELECTORS,
       },
     },
     download: {
@@ -178,17 +203,15 @@ function unknownKey(value: unknown, shape: Shape, at: string): string | undefine
     for (const [key, child] of Object.entries(item)) {
       if (!shape.keys.includes(key)) return `${at}${key}`;
       const nested = shape.children?.[key];
-      if (nested && typeof nested === 'object') {
-        const found = unknownKey(child, nested, `${at}${key}.`);
+      if (!nested) continue;
+      const blocks: [value: unknown, shape: Shape, at: string][] =
+        'eachNamed' in nested
+          ? Object.entries(isObject(child) ? child : {}).map(([name, block]) => [block, nested.eachNamed, `${at}${key}.${name}.`])
+          : [[child, nested, `${at}${key}.`]];
+      for (const block of blocks) {
+        const found = unknownKey(...block);
         if (found) return found;
       }
-    }
-  }
-  // `fields` is a map of selector blocks under any name.
-  if (shape === SHAPE.children!.search && isObject(value) && isObject(value.fields)) {
-    for (const [name, field] of Object.entries(value.fields)) {
-      const found = unknownKey(field, SELECTOR, `${at}fields.${name}.`);
-      if (found) return found;
     }
   }
   return undefined;

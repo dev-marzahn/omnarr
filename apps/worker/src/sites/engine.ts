@@ -1,16 +1,15 @@
-// The engine's entry points: search, rss, test and download for one
-// definition indexer, as an IndexerResult. Definitions are loaded once per
-// file hash; each indexer keeps a cookie jar for the worker's life. Every
-// request takes a pacing slot; a refused slot answers `skipped: 'paced'`.
 import type { IndexerFailure, IndexerItem, IndexerPage, IndexerRequest, IndexerResult, IndexerTestResult, SiteSettings } from '@omnarr/contracts';
 
 import { buildCaps } from './caps.ts';
 import { type Definition, definitionHosts, loadDefinition, siteLinkOf } from './definition.ts';
 import { type Downloaded, runDownload } from './download.ts';
-import { CookieJar, PacedSkip, SITE_TIMEOUT_MS, type SiteFetch, siteFailure, siteRequest, TEST_TIMEOUT_MS } from './http.ts';
+import { PacedSkip, SITE_TIMEOUT_MS, type SiteFetch, siteFailure, siteUserAgent, TEST_TIMEOUT_MS } from './http.ts';
+import { type Site, SiteFailed, type SitePage } from './login.ts';
 import type { SitePace } from './pacing.ts';
 import { andMatch, parseResponse, type Release, toItem } from './parse.ts';
+import { redactFailure } from './redact.ts';
 import { baseVariables, searchRequests } from './request.ts';
+import { SiteClient } from './session.ts';
 
 /** A definition indexer as the engine runs it (`sites.config`). */
 export type EngineIndexer = { indexerId: string; baseUrl: string; settings: SiteSettings };
@@ -37,12 +36,6 @@ export function definitionFor(sha256: string, yaml: string): Definition {
   return loaded.definition;
 }
 
-const jars = new Map<string, CookieJar>();
-const jarOf = (indexerId: string) => {
-  let jar = jars.get(indexerId);
-  if (!jar) jars.set(indexerId, (jar = new CookieJar()));
-  return jar;
-};
 const legacyLogged = new Set<string>();
 
 const secretsOf = (definition: Definition, settings: SiteSettings): string[] =>
@@ -52,7 +45,12 @@ const secretsOf = (definition: Definition, settings: SiteSettings): string[] =>
     .filter((value) => typeof value === 'string')
     .filter((value) => value.trim() !== '');
 
-function context(indexer: EngineIndexer, definition: Definition, deps: EngineDeps, timeoutMs: number) {
+const userAgentOf = (definition: Definition, { useragent }: SiteSettings): string =>
+  definition.settings.some(({ name }) => name === 'useragent') && typeof useragent === 'string' ? useragent.trim() || siteUserAgent() : siteUserAgent();
+
+type Connection = { indexer: EngineIndexer; site: Site; client: SiteClient };
+
+function connect(indexer: EngineIndexer, definition: Definition, deps: EngineDeps, timeoutMs: number): Connection {
   const siteLink = siteLinkOf(definition, indexer.baseUrl);
   if (siteLink !== indexer.baseUrl && !legacyLogged.has(indexer.indexerId)) {
     legacyLogged.add(indexer.indexerId);
@@ -60,47 +58,62 @@ function context(indexer: EngineIndexer, definition: Definition, deps: EngineDep
   }
   const now = deps.now?.() ?? Date.now();
   const variables = baseVariables(definition, siteLink, indexer.settings, now);
-  return {
+  const site: Site = {
+    definition,
     siteLink,
     now,
     variables,
     http: {
       fetch: deps.fetch,
       pace: deps.pace(indexer.indexerId, definition.requestDelay),
-      jar: jarOf(indexer.indexerId),
       siteHosts: definitionHosts(definition, variables),
       secrets: secretsOf(definition, indexer.settings),
+      userAgent: userAgentOf(definition, indexer.settings),
       encoding: definition.encoding,
       timeoutMs,
       ...(deps.signal ? { signal: deps.signal } : {}),
     },
   };
+  return { indexer, site, client: new SiteClient(site, indexer.indexerId, indexer.settings) };
 }
 
-type Run = { ok: true; items: IndexerItem[]; rows: number } | { ok: false; failure: IndexerFailure } | { ok: false; skipped: 'paced' };
+type Failed = { ok: false; failure: IndexerFailure };
+type Ended<T> = ({ ok: true } & T) | Failed | { ok: false; skipped: 'paced' };
 
-/** Every search path's request, parsed and mapped. A keywordless run (RSS, test) that finds no rows is `unexpectedPage`. */
-async function run(indexer: EngineIndexer, definition: Definition, deps: EngineDeps, request: IndexerRequest | undefined, timeoutMs: number): Promise<Run> {
-  const { siteLink, now, http } = context(indexer, definition, deps, timeoutMs);
+async function ended<T>({ site: { http } }: Connection, work: () => Promise<({ ok: true } & T) | Failed>): Promise<Ended<T>> {
+  const failed = (failure: IndexerFailure): Failed => ({ ok: false, failure: redactFailure(failure, http.secrets, http.encoding) });
+  try {
+    const outcome = await work();
+    return outcome.ok ? outcome : failed(outcome.failure);
+  } catch (error) {
+    if (error instanceof PacedSkip) return { ok: false, skipped: 'paced' };
+    if (error instanceof SiteFailed) return failed(error.failure);
+    throw error;
+  }
+}
+
+type Found = { items: IndexerItem[] };
+
+async function run({ indexer, site, client }: Connection, request: IndexerRequest | undefined): Promise<({ ok: true } & Found) | Failed> {
+  const { definition, siteLink, now } = site;
   const planned = searchRequests(definition, { siteLink, settings: indexer.settings, ...(request ? { request } : {}), now });
   let releases: Release[] = [];
   let lastUrl = siteLink;
-  try {
-    for (const { request: siteReq, path, variables } of planned) {
-      lastUrl = siteReq.url;
-      const response = await siteRequest(siteReq, http);
-      if (!response.ok) return { ok: false, failure: response.failure };
-      const parsed = parseResponse(response.body, { definition, path, requestUrl: response.url, variables, now });
-      if (!parsed.ok) return { ok: false, failure: siteFailure('unexpectedPage', siteReq.url) };
-      releases.push(...parsed.releases);
-    }
-  } catch (error) {
-    if (error instanceof PacedSkip) return { ok: false, skipped: 'paced' };
-    throw error;
+  for (const { request: siteReq, path, variables } of planned) {
+    lastUrl = siteReq.url;
+    const parse = ({ body, url }: SitePage) => parseResponse(body, { definition, path, requestUrl: url, variables, now });
+    const hasReleases = (page: SitePage) => {
+      const parsed = parse(page);
+      return parsed.ok && parsed.releases.length > 0;
+    };
+    const response = await client.send(siteReq, hasReleases);
+    if (!response.ok) return response;
+    const parsed = parse(response);
+    if (!parsed.ok) return { ok: false, failure: siteFailure('unexpectedPage', siteReq.url) };
+    releases.push(...parsed.releases);
   }
   const keywords = (planned[0]?.variables['.Keywords'] as string | null | undefined) ?? '';
-  const rows = releases.length;
-  if (!keywords.trim() && rows === 0) return { ok: false, failure: siteFailure('unexpectedPage', lastUrl) };
+  if (!keywords.trim() && releases.length === 0) return { ok: false, failure: siteFailure('unexpectedPage', lastUrl) };
   if (definition.search.rows.filters?.some((filter) => filter.name === 'andmatch')) {
     const ids = request?.ids ?? {};
     releases = andMatch(releases, request?.q, !!(ids.imdbid || ids.tvdbid || ids.tmdbid));
@@ -117,57 +130,43 @@ async function run(indexer: EngineIndexer, definition: Definition, deps: EngineD
     seen.add(guid);
     items.push({ ...item, guid });
   }
-  return { ok: true, items, rows };
+  return { ok: true, items };
 }
 
-const asResult = (outcome: Run, offset: number): IndexerResult<IndexerPage> => (outcome.ok ? { ok: true, value: { items: outcome.items, offset } } : outcome);
+const asResult = (outcome: Ended<Found>, offset: number): IndexerResult<IndexerPage> =>
+  outcome.ok ? { ok: true, value: { items: outcome.items, offset } } : outcome;
 
 /** One search request, as the indexer adapter makes it.Paging isn't done by sites: the relay answers offsets past 0 itself. */
 export async function search(indexer: EngineIndexer, definition: Definition, request: IndexerRequest, deps: EngineDeps): Promise<IndexerResult<IndexerPage>> {
-  return asResult(await run(indexer, definition, deps, request, SITE_TIMEOUT_MS), request.offset);
+  const connection = connect(indexer, definition, deps, SITE_TIMEOUT_MS);
+  return asResult(await ended(connection, () => run(connection, request)), request.offset);
 }
 
 /** RSS: the search with no keywords, as Prowlarr runs it. */
 export async function rss(indexer: EngineIndexer, definition: Definition, deps: EngineDeps): Promise<IndexerResult<IndexerPage>> {
-  return asResult(await run(indexer, definition, deps, undefined, SITE_TIMEOUT_MS), 0);
+  const connection = connect(indexer, definition, deps, SITE_TIMEOUT_MS);
+  connection.client.allowLogin();
+  return asResult(await ended(connection, () => run(connection, undefined)), 0);
 }
 
 /** "Test connection":the RSS search, which must find rows that parse. */
 export async function test(indexer: EngineIndexer, definition: Definition, deps: EngineDeps): Promise<IndexerTestResult> {
   const started = deps.now?.() ?? Date.now();
-  const outcome = await run(indexer, definition, deps, undefined, TEST_TIMEOUT_MS);
+  const connection = connect(indexer, definition, deps, TEST_TIMEOUT_MS);
+  const outcome = await ended(connection, async () => {
+    await connection.client.signInForTest();
+    return await run(connection, undefined);
+  });
   const caps = buildCaps(definition, started);
   const base = { kind: 'definition' as const, searchModes: caps.searchModes, categories: caps.categories, latencyMs: (deps.now?.() ?? Date.now()) - started };
   if (outcome.ok) return { ok: true, ...base };
   if ('skipped' in outcome) return { ok: false, ...base, skipped: 'paced' };
-  const { failure } = outcome;
-  return {
-    ok: false,
-    ...base,
-    failure: {
-      kind: failure.kind,
-      ...(failure.httpStatus !== undefined ? { httpStatus: failure.httpStatus } : {}),
-      ...(failure.challenge !== undefined ? { challenge: failure.challenge } : {}),
-      ...(failure.redirectHost !== undefined ? { redirectHost: failure.redirectHost } : {}),
-      host: failure.host,
-      path: failure.path,
-    },
-  };
+  const { code: _code, retryAfter: _retryAfter, apiLimits: _apiLimits, ...failure } = outcome.failure;
+  return { ok: false, ...base, failure };
 }
 
 /** A grab's `siteUrl`: the torrent's bytes or a magnet. */
-export async function download(
-  indexer: EngineIndexer,
-  definition: Definition,
-  url: string,
-  deps: EngineDeps,
-): Promise<{ ok: true; value: Downloaded } | { ok: false; failure: IndexerFailure } | { ok: false; skipped: 'paced' }> {
-  const { http, now, variables } = context(indexer, definition, deps, SITE_TIMEOUT_MS);
-  try {
-    const outcome = await runDownload(definition, url, { http, now, variables });
-    return outcome.ok ? outcome : { ok: false, failure: outcome.failure };
-  } catch (error) {
-    if (error instanceof PacedSkip) return { ok: false, skipped: 'paced' };
-    throw error;
-  }
+export async function download(indexer: EngineIndexer, definition: Definition, url: string, deps: EngineDeps): Promise<Ended<{ value: Downloaded }>> {
+  const connection = connect(indexer, definition, deps, SITE_TIMEOUT_MS);
+  return await ended<{ value: Downloaded }>(connection, () => runDownload(url, connection.site, connection.client));
 }
