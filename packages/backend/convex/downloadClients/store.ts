@@ -1,7 +1,16 @@
 // The `downloadClients` rows: one per client kind, read through
 // `by_kind`, and the DTO built from them with no secret field.
 import { DEFAULT_SEED_GOAL } from '@omnarr/contracts';
-import type { ClientConfigState, ClientKind, DownloadClientsDetail, ProviderTestOutcome, SeedGoal, UsenetServer, UsenetUsageDetail } from '@omnarr/contracts';
+import type {
+  ClientConfigState,
+  ClientKind,
+  DownloadClientsDetail,
+  ProviderTestOutcome,
+  SeedGoal,
+  UsenetLimit,
+  UsenetServer,
+  UsenetUsageDetail,
+} from '@omnarr/contracts';
 
 import type { Doc, Id } from '../_generated/dataModel';
 import type { MutationCtx, QueryCtx } from '../_generated/server';
@@ -55,17 +64,19 @@ export function usenetServersOf(row: Doc<'downloadClients'> | null): { main?: Us
   return { ...(servers[0] ? { main: servers[0] } : {}), backups: servers.slice(1) };
 }
 
-/** A limited backup server's last usage reading; none once its limit is gone. */
-function usageOf(row: Doc<'downloadClients'> | null, backupId: string | undefined, server: UsenetServer | undefined): { usage?: UsenetUsageDetail } {
-  if (!backupId || !server?.limit) return {};
-  const reading = row?.status?.usenetUsage?.find((entry) => entry.backupId === backupId);
-  return reading ? { usage: { usedBytes: reading.usedBytes, limitReached: reading.limitReached } } : {};
+function limitDetail(row: Doc<'downloadClients'> | null, { id, limit }: UsenetServer): { limit?: UsenetLimit; usage?: UsenetUsageDetail } {
+  if (!limit) return {};
+  const reading = row?.status?.usenetUsage?.find((entry) => entry.backupId === id);
+  return { limit, ...(reading ? { usage: { usedBytes: reading.usedBytes, limitReached: reading.limitReached } } : {}) };
+}
+
+function serverDetail(row: Doc<'downloadClients'> | null, server: UsenetServer) {
+  const { host, port, ssl, username, connections } = server;
+  return { host, port, ssl, username, connections, ...limitDetail(row, server) };
 }
 
 export function toDetail(nzbget: Doc<'downloadClients'> | null, qbittorrent: Doc<'downloadClients'> | null): DownloadClientsDetail {
-  const { main: server, backups } = usenetServersOf(nzbget);
-  // The main server takes no limit (UsenetServerInput), so its detail has none.
-  const { password, limit: _, ...shown } = server ?? { password: '' };
+  const { main, backups } = usenetServersOf(nzbget);
   return {
     vpn: vpnDetail(qbittorrent),
     // Without a row torrents are on: a protocol is disabled only by a row that says so.
@@ -81,25 +92,19 @@ export function toDetail(nzbget: Doc<'downloadClients'> | null, qbittorrent: Doc
     },
     usenet: {
       enabled: nzbget?.enabled ?? false,
-      ...(server ? { server: shown as NonNullable<DownloadClientsDetail['usenet']['server']> } : {}),
-      hasPassword: password !== '',
+      ...(main ? { server: { ...serverDetail(nzbget, main), level: main.level } } : {}),
+      hasPassword: Boolean(main?.password),
       configVersion: nzbget?.configVersion ?? 0,
       config: configState(nzbget),
       ...(nzbget?.appliedAt !== undefined ? { appliedAt: nzbget.appliedAt } : {}),
       ...(nzbget?.applyFailure ? { applyFailure: nzbget.applyFailure } : {}),
       ...(nzbget?.providerTest ? { providerTest: nzbget.providerTest } : {}),
       ...(nzbget?.status ? { nzbgetReachable: nzbget.status.reachable } : {}),
-      backupServers: backups.map(({ id, host, port, ssl, username, connections, password: secret, level, limit }, index) => ({
-        id: id!,
-        host,
-        port,
-        ssl,
-        username,
-        connections,
-        priority: level,
-        ...(limit ? { limit } : {}),
-        hasPassword: secret !== '',
-        ...usageOf(nzbget, id, backups[index]),
+      backupServers: backups.map((backup) => ({
+        ...serverDetail(nzbget, backup),
+        id: backup.id!,
+        priority: backup.level,
+        hasPassword: backup.password !== '',
       })),
     },
   };

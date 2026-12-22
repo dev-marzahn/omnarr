@@ -22,7 +22,6 @@ export const UsenetServer = z.object({
   connections: z.number().int().min(1),
   level: z.number().int().min(0),
   id: z.string().optional(),
-  /** A backup server's monthly limit; absent: none. The main server never has one. */
   limit: UsenetLimit.optional(),
 });
 export type UsenetServer = z.infer<typeof UsenetServer>;
@@ -30,18 +29,13 @@ export type UsenetServer = z.infer<typeof UsenetServer>;
 /** The stored list: the main server first (level 0), then the backup servers (level 1). */
 export const UsenetServers = z.array(UsenetServer);
 
-/**
- * `saveUsenet` and `testUsenetServer`: an absent password keeps the stored one, as an indexer's
- * key does. The main server takes no monthly limit: NZBGet 26.3 never uses a higher level while a lower
- * one has no active server, so pausing it would stop every Usenet download. Strict, so a limit is
- * refused rather than dropped.
- */
-export const UsenetServerInput = UsenetServer.omit({ password: true, level: true, id: true, limit: true }).extend({ password: z.string().optional() }).strict();
-export type UsenetServerInput = z.infer<typeof UsenetServerInput>;
+export const UsenetLoginTestInput = UsenetServer.omit({ password: true, level: true, id: true, limit: true })
+  .extend({ password: z.string().optional() })
+  .strict();
+export type UsenetLoginTestInput = z.infer<typeof UsenetLoginTestInput>;
 
-/** `saveUsenetBackup`: a backup server may have a monthly limit; leaving it out clears it. */
-export const UsenetBackupInput = UsenetServerInput.extend({ limit: UsenetLimit.strict().optional() }).strict();
-export type UsenetBackupInput = z.infer<typeof UsenetBackupInput>;
+export const UsenetServerInput = UsenetLoginTestInput.extend({ limit: UsenetLimit.strict().optional() }).strict();
+export type UsenetServerInput = z.infer<typeof UsenetServerInput>;
 
 /** A backup server's id, made by the form for a new one, so its "Test login" can name it before the first save. */
 export const UsenetBackupId = z.string().min(1).max(64);
@@ -53,16 +47,17 @@ export const UsenetBackupPriority = z.number().int().min(1).max(9);
 export const UsenetUsageDetail = UsenetServerUsage.omit({ backupId: true }).strict();
 export type UsenetUsageDetail = z.infer<typeof UsenetUsageDetail>;
 
-/** A backup server as Settings › Downloads shows it: no password, only a flag that one is stored. */
-export const UsenetBackupServerDetail = UsenetServer.omit({ password: true, level: true, id: true, limit: true })
-  .extend({
-    id: UsenetBackupId,
-    priority: UsenetBackupPriority,
-    limit: UsenetLimit.strict().optional(),
-    hasPassword: z.boolean(),
-    usage: UsenetUsageDetail.optional(),
-  })
+const UsenetServerDetail = UsenetServer.omit({ password: true, level: true, id: true })
+  .extend({ limit: UsenetLimit.strict().optional(), usage: UsenetUsageDetail.optional() })
   .strict();
+
+const UsenetMainServerDetail = UsenetServerDetail.extend({ level: UsenetServer.shape.level }).strict();
+
+export const UsenetBackupServerDetail = UsenetServerDetail.extend({
+  id: UsenetBackupId,
+  priority: UsenetBackupPriority,
+  hasPassword: z.boolean(),
+}).strict();
 export type UsenetBackupServerDetail = z.infer<typeof UsenetBackupServerDetail>;
 
 /** `saveTorrents`: "Use torrents" and the user's default goal, which applies to new torrents only. */
@@ -150,7 +145,7 @@ export const DownloadClientsDetail = z
     usenet: z
       .object({
         enabled: z.boolean(),
-        server: UsenetServer.omit({ password: true, limit: true }).strict().optional(),
+        server: UsenetMainServerDetail.optional(),
         hasPassword: z.boolean(),
         configVersion: z.number(),
         config: ClientConfigState,

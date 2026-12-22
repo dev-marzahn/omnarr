@@ -2,7 +2,7 @@
 // raise configVersion, secrets stay out of every DTO, the provider test runs
 // through a maintenance job, and the reconciler reads `desired` and writes
 // `report`.
-import type { UsenetBackupInput, UsenetServerInput } from '@omnarr/contracts';
+import type { UsenetServerInput } from '@omnarr/contracts';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vite-plus/test';
 
 import { api } from '../convex/_generated/api';
@@ -75,9 +75,64 @@ describe('downloadClients.saveUsenet', () => {
   test('an invalid port is refused', async () => {
     await expect(saveUsenet({ ...provider, port: 0 })).rejects.toThrow();
   });
+
+  test('a monthly limit is set, changed and cleared by leaving it out; each reaches the worker as a new configVersion', async () => {
+    const limit = { monthlyLimitGb: 2.5, resetDay: 15 };
+    const changed = { ...limit, resetDay: 28 };
+    const seen = async () => {
+      const { server, configVersion } = (await get()).usenet;
+      const [desired] = await w.desiredClients();
+      return { shown: server!.limit, desired: desired!.nzbget!.server.limit, versions: [configVersion, desired!.configVersion] };
+    };
+    await saveUsenet(provider);
+    expect(await seen()).toEqual({ shown: undefined, desired: undefined, versions: [1, 1] });
+    await saveUsenet({ ...provider, limit });
+    expect(await seen()).toEqual({ shown: limit, desired: limit, versions: [2, 2] });
+    await saveUsenet({ ...provider, limit: changed });
+    expect(await seen()).toEqual({ shown: changed, desired: changed, versions: [3, 3] });
+    await saveUsenet({ ...provider, limit: changed });
+    expect(await seen()).toEqual({ shown: changed, desired: changed, versions: [3, 3] });
+    await saveUsenet(provider);
+    expect(await seen()).toEqual({ shown: undefined, desired: undefined, versions: [4, 4] });
+  });
+
+  test.each([
+    { monthlyLimitGb: 0, resetDay: 1 },
+    { monthlyLimitGb: 50, resetDay: 0 },
+    { monthlyLimitGb: 50, resetDay: 29 },
+  ])('the monthly limit $monthlyLimitGb GB from day $resetDay is refused', async (limit) => {
+    await expect(saveUsenet({ ...provider, limit })).rejects.toThrow();
+    expect((await get()).usenet).not.toHaveProperty('server');
+  });
+
+  test("the worker's usage reading shows while the main server has a limit, and goes with it", async () => {
+    const limit = { monthlyLimitGb: 9, resetDay: 1 };
+    await saveUsenet({ ...provider, limit });
+    expect((await get()).usenet.server).not.toHaveProperty('usage');
+    await w.reportClients([
+      {
+        kind: 'nzbget',
+        reachable: true,
+        usenetUsage: [
+          { backupId: 'b1', usedBytes: 3e9, limitReached: false },
+          { usedBytes: 9e9, limitReached: true },
+        ],
+      },
+    ]);
+    const detail = await get();
+    expect(detail.usenet.server).toMatchObject({ limit, usage: { usedBytes: 9e9, limitReached: true } });
+    expect(JSON.stringify(detail)).not.toContain(PASSWORD);
+    await saveUsenet(provider);
+    expect((await get()).usenet.server).not.toHaveProperty('usage');
+  });
 });
 
 describe('downloadClients.testUsenetServer', () => {
+  test('a monthly limit is refused', async () => {
+    await expect(testLogin({ ...provider, limit: { monthlyLimitGb: 50, resetDay: 1 } })).rejects.toThrow();
+    expect(await jobs()).toEqual([]);
+  });
+
   test('enqueues the test with the entered values and records it pending', async () => {
     await testLogin(provider);
     const [job] = await jobs();
@@ -151,7 +206,7 @@ describe('backup servers', () => {
   const BACKUP_PASSWORD = 'planted-backup-password-5e07';
   const backup: UsenetServerInput = { host: 'bonus.example', port: 443, ssl: true, username: 'reader2', password: BACKUP_PASSWORD, connections: 4 };
   // The form makes a new backup server's id, so its test can name it before the first save.
-  const saveBackup = (backupId: string, input: UsenetBackupInput) => admin.mutation(api.api.downloadClients.saveUsenetBackup, { backupId, input });
+  const saveBackup = (backupId: string, input: UsenetServerInput) => admin.mutation(api.api.downloadClients.saveUsenetBackup, { backupId, input });
   const removeBackup = (backupId: string) => admin.mutation(api.api.downloadClients.removeUsenetBackup, { backupId });
   const backups = async () => (await get()).usenet.backupServers;
 
@@ -261,11 +316,18 @@ describe('backup servers', () => {
     expect((await get()).usenet.configVersion).toBe(version + 1);
   });
 
-  // NZBGet 26.3 never uses a higher level while a lower one has no active server, so pausing the main
-  // server would stop every Usenet download.
-  test('the main server takes no monthly limit', async () => {
-    await expect(saveUsenet({ ...provider, limit: { monthlyLimitGb: 50, resetDay: 1 } } as never)).rejects.toThrow();
-    expect((await get()).usenet).not.toHaveProperty('server');
+  test('saving one server keeps the monthly limit of the others', async () => {
+    const mainLimit = { monthlyLimitGb: 500, resetDay: 1 };
+    const backupLimit = { monthlyLimitGb: 50, resetDay: 15 };
+    await saveUsenet({ ...provider, limit: mainLimit });
+    await saveBackup('b1', { ...backup, limit: backupLimit });
+    await saveUsenet({ ...provider, connections: 30, limit: mainLimit });
+    expect((await w.desiredClients())[0]!.nzbget!.backupServers).toEqual([{ ...backup, level: 1, id: 'b1', limit: backupLimit }]);
+    await saveBackup('b1', { ...backup, connections: 6, limit: backupLimit });
+    expect((await w.desiredClients())[0]!.nzbget).toMatchObject({
+      server: { connections: 30, limit: mainLimit },
+      backupServers: [{ connections: 6, limit: backupLimit }],
+    });
   });
 
   test("the author's setup: the local main server (75 connections), the other region at priority 1, the limited Bonus server at 2", async () => {
