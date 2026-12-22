@@ -66,6 +66,7 @@ function createOffline() {
   const byUnit = computed(() => new Map(downloads.value.map((download) => [download.title.unitId, download])));
 
   return {
+    viewerId,
     support: device.support,
     downloads,
     downloadOf: (unitId: UnitId) => byUnit.value.get(unitId),

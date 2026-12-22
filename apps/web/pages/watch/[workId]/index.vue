@@ -3,6 +3,8 @@ import { api } from '@omnarr/backend/api';
 import type { Id } from '@omnarr/backend/dataModel';
 import type { PlayerUnitRow } from '@omnarr/contracts';
 
+import { downloadsHere } from '~/lib/offline/here';
+import { offlineTitleOf } from '~/lib/offlineTitle';
 import { episodeCode, seasonLabel, seasonsOf } from '~/lib/player';
 import { decodesHere } from '~/lib/playerDevice';
 import { routeId } from '~/lib/routeId';
@@ -49,6 +51,7 @@ watch(
 const seasonItems = computed(() => seasonsOf(work.value?.units ?? []).map((value) => ({ value, label: seasonLabel(value) })));
 const episodes = computed(() => work.value?.units.filter((unit) => (unit.season ?? 0) === season.value) ?? []);
 
+const heading = useTemplateRef('heading');
 const asking = ref<PlayerUnitRow>();
 const askOpen = computed({
   get: () => asking.value !== undefined,
@@ -84,7 +87,7 @@ const askOpen = computed({
         <div class="grid grid-cols-[92px_minmax(0,1fr)] gap-x-4 gap-y-3 sm:grid-cols-[132px_minmax(0,1fr)] sm:gap-x-6">
           <Poster :src="work.posterUrl" :alt="work.title" size="fill" class="sm:row-span-4" />
           <div class="space-y-2">
-            <h1 class="text-[22px] font-bold leading-tight text-highlighted sm:text-[28px]">{{ work.title }}</h1>
+            <h1 ref="heading" tabindex="-1" class="text-[22px] font-bold leading-tight text-highlighted outline-none sm:text-[28px]">{{ work.title }}</h1>
             <p class="flex flex-wrap items-center gap-x-2 gap-y-1 text-sm text-muted tabular-nums">
               <span>{{ titleFacts(work).join(' · ') }}</span>
               <UBadge v-if="certification" :label="certification" color="neutral" variant="outline" size="sm" />
@@ -105,6 +108,12 @@ const askOpen = computed({
             />
             <PlayerPreparingHere v-else-if="block?.name === 'preparingHere'" />
             <PlayerWaitBlock v-else :state="next.state" :kind="work.kind" :subject="isMovie ? undefined : episodeCode(next)" />
+            <OfflineAction
+              v-if="isMovie && downloadsHere()"
+              :title="offlineTitleOf(next, work)"
+              :playable="block?.name === 'play'"
+              @emptied="heading?.focus()"
+            />
             <PlayerWatchedToggle v-if="isMovie && block?.name !== 'state'" :unit-id="next.unitId" :watched="next.watch.watched" />
           </div>
         </div>
@@ -118,14 +127,7 @@ const askOpen = computed({
             <span class="text-sm text-muted">{{ episodes.length }} {{ episodes.length === 1 ? 'episode' : 'episodes' }}</span>
           </div>
           <ul class="divide-y divide-default">
-            <PlayerEpisodeRow
-              v-for="unit in episodes"
-              :key="unit.unitId"
-              :unit="unit"
-              :work-id="work.workId"
-              :backdrop-url="work.backdropUrl"
-              @ask-resume="asking = $event"
-            />
+            <PlayerEpisodeRow v-for="unit in episodes" :key="unit.unitId" :unit="unit" :work="work" @ask-resume="asking = $event" />
           </ul>
           <PlayerResumeModal v-model:open="askOpen" :unit="asking" />
         </template>
