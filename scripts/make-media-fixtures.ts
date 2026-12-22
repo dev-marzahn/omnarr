@@ -125,11 +125,66 @@ function pgs(): Buffer {
   return Buffer.concat([...show(at(200), 0), ...clear(at(900), 1), ...show(at(1200), 2), ...clear(at(1900), 3)]);
 }
 
+const SAMPLE_RATE = 16_000;
+const NOTE_SECONDS = 0.4;
+const NOTES_AT_ONCE = 3;
+const PITCHES = 36;
+
+function randomFrom(seed: number): () => number {
+  let state = seed;
+  return () => {
+    state = (Math.imul(state, 1_664_525) + 1_013_904_223) >>> 0;
+    return state / 2 ** 32;
+  };
+}
+
+function tune(seed: number, seconds: number): Float32Array {
+  const random = randomFrom(seed);
+  const samples = new Float32Array(Math.round(seconds * SAMPLE_RATE));
+  const noteLength = NOTE_SECONDS * SAMPLE_RATE;
+  for (let start = 0; start < samples.length; start += noteLength) {
+    const pitches = Array.from({ length: NOTES_AT_ONCE }, () => 110 * 2 ** (Math.floor(random() * PITCHES) / 12));
+    for (let at = start; at < Math.min(start + noteLength, samples.length); at++)
+      samples[at] = pitches.reduce((sum, hertz) => sum + Math.sin((2 * Math.PI * hertz * at) / SAMPLE_RATE), 0) / (NOTES_AT_ONCE * 2);
+  }
+  return samples;
+}
+
+const EPISODE_SECONDS = 160;
+const THEME_SECONDS = 20;
+const OPENING_SEED = 1001;
+const ENDING_SEED = 1002;
+const SEASON = [
+  { openingAt: 3, endingAt: 132 },
+  { openingAt: 9, endingAt: 126 },
+  { openingAt: 17.5, endingAt: 137 },
+];
+
+function episodeSound(storySeed: number, { openingAt, endingAt }: (typeof SEASON)[number]): Uint8Array {
+  const sound = tune(storySeed, EPISODE_SECONDS);
+  sound.set(tune(OPENING_SEED, THEME_SECONDS), openingAt * SAMPLE_RATE);
+  sound.set(tune(ENDING_SEED, THEME_SECONDS), endingAt * SAMPLE_RATE);
+  return new Uint8Array(sound.buffer);
+}
+
+function makeSeason(work: string): void {
+  mkdirSync(join(OUT, 'season'), { recursive: true });
+  for (const [index, places] of SEASON.entries()) {
+    const sound = join(work, `episode-${index + 1}.f32`);
+    writeFileSync(sound, episodeSound(index + 1, places));
+    ffmpeg(args`-f lavfi -i color=black:size=64x36:rate=1:duration=${EPISODE_SECONDS} -f f32le -ar ${SAMPLE_RATE} -ac 1 -i ${sound}
+      -c:v libx264 -preset veryfast -pix_fmt yuv420p -c:a libopus -b:a 16k -frame_duration 60 season/episode-${index + 1}.mkv`);
+  }
+}
+
 function main(): void {
-  const { values } = parseArgs({ options: { long: { type: 'string' } } });
+  const { values } = parseArgs({ options: { long: { type: 'string' }, season: { type: 'boolean' } } });
   mkdirSync(PROBES, { recursive: true });
   const work = mkdtempSync(join(tmpdir(), 'omnarr-media-fixtures-'));
   try {
+    makeSeason(work);
+    if (values.season) return;
+
     const en = join(work, 'en.srt');
     const de = join(work, 'de.srt');
     const ass = join(work, 'ja.ass');

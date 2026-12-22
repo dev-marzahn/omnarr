@@ -9,7 +9,15 @@ export const MEDIA = fileURLToPath(new URL('.', import.meta.url));
 
 /** True when every named tool runs; false (with a notice) or a throw when one is missing. */
 export function mediaTools(...names: string[]): boolean {
-  const missing = names.filter((name) => (spawnSync(name, ['-h'], { stdio: 'ignore' }).error as NodeJS.ErrnoException | undefined)?.code === 'ENOENT');
+  return allPresent(names.filter((name) => (spawnSync(name, ['-h'], { stdio: 'ignore' }).error as NodeJS.ErrnoException | undefined)?.code === 'ENOENT'));
+}
+
+export function ffmpegMuxer(name: string): boolean {
+  const { stdout } = spawnSync('ffmpeg', ['-hide_banner', '-h', `muxer=${name}`], { encoding: 'utf8' });
+  return allPresent(stdout?.startsWith(`Muxer ${name} `) ? [] : [`ffmpeg's ${name} muxer`]);
+}
+
+function allPresent(missing: string[]): boolean {
   if (missing.length === 0) return true;
   if (process.env.OMNARR_REQUIRE_MEDIA_TOOLS === '1')
     throw new Error(`OMNARR_REQUIRE_MEDIA_TOOLS=1, but ${missing.join(', ')} ${missing.length === 1 ? 'is' : 'are'} not installed.`);
