@@ -57,8 +57,8 @@ async function remove(id: string, saved: boolean) {
       <div class="flex-1 min-w-48">
         <h3 class="text-sm font-medium">Backup servers</h3>
         <p class="text-xs text-muted">
-          Optional. NZBGet asks them only for articles the main server is missing, such as ones taken down: priority 1 first, then 2, and so on. Servers with
-          the same priority share the work.
+          Optional. NZBGet asks them for articles the main server is missing, such as ones taken down, and for everything while the main server is paused at its
+          monthly limit. Priority 1 goes first, then 2, and so on. Servers with the same priority share the work.
         </p>
       </div>
       <UButton size="sm" color="neutral" variant="outline" icon="i-lucide-plus" label="Add backup server" :disabled="!usenet.server" @click="add" />
