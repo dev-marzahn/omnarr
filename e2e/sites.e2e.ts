@@ -1,24 +1,14 @@
-// Site definitions on the real stack, against the fake definitions server
-// and the fake Star Site (fakes/sites/server.ts), never
-// indexers.prowlarr.com or a real site:
-//
-//   - the worker's sync fills the catalogue; Star Site is picked, tested and
-//     added through the worker's engine; a season search reaches it through
-//     the relay; the grab's link goes back to the engine (`siteUrl`), whose
-//     download block finds the .torrent, which qBittorrent downloads from
-//     the web seed, to "ready";
-//   - an upstream update with a filter omnarr doesn't know is kept as a
-//     pending update, and the stored definition stays in use.
 import { makeFunctionReference } from 'convex/server';
 import { afterAll, beforeAll, describe, expect, test } from 'vite-plus/test';
 
-import { starTorrents, type SitesRequest } from './fakes/sites/server.ts';
-import { connectWorker, down, qbittorrentApi, rows, sitesFake, up, waitFor, type Deployment } from './stack.ts';
+import { PRIVY_MEMBER, PRIVY_ON_FILE_HOST, type SitesRequest, starTorrents } from './fakes/sites/server.ts';
+import { after, connectWorker, down, killWorker, qbittorrentApi, rows, sitesFake, startWorker, up, waitFor, type Deployment } from './stack.ts';
 
 // oxlint-disable-next-line typescript/no-explicit-any
 type Any = any;
 const query = (name: string, args: object = {}): Promise<Any> => d.admin.query(makeFunctionReference<'query'>(name), args);
 const action = (name: string, args: object): Promise<Any> => d.admin.action(makeFunctionReference<'action'>(name), args);
+const mutation = (name: string, args: object): Promise<Any> => d.admin.mutation(makeFunctionReference<'mutation'>(name), args);
 
 type Row = { _id: string } & Record<string, Any>;
 type UnitRow = { unitId: string; tmdbSeason?: number; tmdbEpisode?: number; state: string };
@@ -32,8 +22,10 @@ let indexerId: string;
 let workId: string;
 
 const requests = () => sitesFake<SitesRequest[]>('/_fake/requests');
-const units = async (): Promise<UnitRow[]> => (await query('api/library:detail', { workId })).units;
-const unit = async (episode: number) => (await units()).find((row) => row.tmdbSeason === 1 && row.tmdbEpisode === episode)!;
+const units = async (ofWork: string): Promise<UnitRow[]> => (await query('api/library:detail', { workId: ofWork })).units;
+const unit = async (ofWork: string, episode: number) => (await units(ofWork)).find((row) => row.tmdbSeason === 1 && row.tmdbEpisode === episode)!;
+const episodeReady = (ofWork: string, episode: number) =>
+  waitFor(`episode ${episode} ready`, async () => ((await unit(ofWork, episode)).state === 'ready' ? true : undefined), 300_000, 2_000);
 const definitionRow = (definitionId: string) => rows<Row>(d.env, 'siteDefinitions').find((row) => row.definitionId === definitionId);
 const HASH = starTorrents()[0]!.torrent.infoHash;
 
@@ -132,6 +124,97 @@ describe('site definitions', () => {
     expect(grabbed.map((r) => r.path)).toEqual(['/star/t/1', '/star/dl/1.torrent']);
     expect(grabbed[1]!.at - grabbed[0]!.at).toBeGreaterThanOrEqual(PACING_MS - 50);
     await waitFor('the torrent in qBittorrent', async () => qbittorrentApi<{ hash: string }[]>('torrents/info').find((info) => info.hash === HASH), 180_000);
-    await waitFor('episode 1 ready', async () => ((await unit(1)).state === 'ready' ? true : undefined), 300_000, 2_000);
+    await episodeReady(workId, 1);
+  });
+});
+
+describe('a private tracker with a login form', () => {
+  const WRONG_LOGIN = { username: 'stowaway', password: 'Fog&Horn 7' };
+  const NEW_PASSWORD = 'Gull&Anchor 9';
+  const REFUSAL = 'No member ••• has the password •••.';
+
+  let privyId: string;
+  let harbourId: string;
+
+  const loginsIn = (sent: SitesRequest[]) => sent.filter(({ path }) => path === '/privy/takelogin').length;
+  const harbourAttempts = () => rows<Row>(d.env, 'searchAttempts').filter((row) => row.workId === harbourId);
+  const health = async () => (await query('api/indexers:get', { id: privyId })).health;
+  const issues = () => rows<Row>(d.env, 'issues');
+
+  async function forgetSessionsByRestartingWorker(): Promise<void> {
+    const connectedAt = async () => (await query('api/system:status')).worker.connectedAt;
+    const before = await connectedAt();
+    killWorker();
+    startWorker();
+    await waitFor('the new worker to connect', async () => ((await connectedAt()) > before ? true : undefined), 120_000);
+  }
+
+  async function privyResultForMissingEpisode(): Promise<Row> {
+    const earlier = new Set(harbourAttempts().map(({ _id }) => _id));
+    await mutation('api/units:searchNow', { unitIds: [(await unit(harbourId, 3)).unitId] });
+    const ended = async () => harbourAttempts().find((row) => !earlier.has(row._id) && row.state !== 'running');
+    const attempt = await waitFor('the search to end', ended, 180_000);
+    return attempt.indexerResults.find((result: Row) => result.indexerId === privyId);
+  }
+
+  test('Privy refuses a wrong login in its own words, without the login in them, and is added with the right one', async () => {
+    const refused = await action('api/indexers:testSite', { kind: 'definition', definitionId: 'privy', settings: WRONG_LOGIN });
+    expect(refused).toMatchObject({ ok: false, failure: { kind: 'authRejected', siteMessage: REFUSAL } });
+
+    const site = { kind: 'definition', definitionId: 'privy', settings: PRIVY_MEMBER };
+    expect(await action('api/indexers:testSite', site)).toMatchObject({ ok: true, kind: 'definition' });
+    const detail = await action('api/indexers:createSite', site);
+    privyId = detail.id;
+    expect(detail).toMatchObject({ name: 'Privy', health: { status: 'ok' }, site: { settings: {}, secretsSet: ['password', 'username'] } });
+  });
+
+  test('a search signs in once and the grabs reach ready, with the session on the site and no cookie on a second host', async (ctx) => {
+    after(ctx, 'Privy refuses');
+    await forgetSessionsByRestartingWorker();
+    const before = requests().length;
+    const { library } = await query('api/library:list', { kind: 'series' });
+    ({ workId: harbourId } = await action('api/library:subscribe', {
+      tmdbId: '900001',
+      kind: 'series',
+      libraryId: library.libraryId,
+      releaseProfileId: library.defaultReleaseProfileId,
+      seasons: [1],
+    }));
+    await episodeReady(harbourId, 1);
+    await episodeReady(harbourId, 2);
+
+    const sent = requests().slice(before);
+    const steps = sent.filter(({ path }) => path.startsWith('/privy/')).map(({ method, path }) => `${method} ${path}`);
+    expect(steps.slice(0, 3)).toEqual(['GET /privy/login', 'POST /privy/takelogin', 'GET /privy/browse']);
+    expect(loginsIn(sent)).toBe(1);
+    expect(sent.filter(({ path }) => path.endsWith('.torrent')).sort((a, b) => a.path.localeCompare(b.path))).toEqual([
+      expect.objectContaining({ host: 'site-files:4160', path: `/files/${PRIVY_ON_FILE_HOST}.torrent`, cookie: '' }),
+      expect.objectContaining({ host: 'sites:4160', path: '/privy/dl/1.torrent', cookie: expect.stringMatching(/^sid=/) }),
+    ]);
+  });
+
+  test('after the site ends the session, the next search signs in once more and still returns its result', async (ctx) => {
+    after(ctx, 'a search signs in once');
+    const loginsBefore = loginsIn(requests());
+    const issuesBefore = issues();
+    sitesFake('/_fake/privy/endSessions', 'POST');
+    expect(await privyResultForMissingEpisode()).toMatchObject({ status: 'ok', count: 2 });
+    expect(loginsIn(requests())).toBe(loginsBefore + 1);
+    expect(issues()).toEqual(issuesBefore);
+  });
+
+  test('a rejected login shows in the indexer health in the words of the site, until the password is changed', async (ctx) => {
+    after(ctx, 'after the site ends the session');
+    const issuesBefore = issues();
+    sitesFake(`/_fake/privy/changePassword?to=${encodeURIComponent(NEW_PASSWORD)}`, 'POST');
+    expect(await privyResultForMissingEpisode()).toMatchObject({ status: 'error', count: 0 });
+    expect(await health()).toMatchObject({ status: 'error', detail: { kind: 'authRejected', siteMessage: REFUSAL } });
+    expect(issues()).toEqual(issuesBefore);
+
+    await action('api/indexers:update', { id: privyId, patch: { settings: { password: NEW_PASSWORD } } });
+    expect(await privyResultForMissingEpisode()).toMatchObject({ status: 'ok', count: 2 });
+    const recovered = await health();
+    expect(recovered.status).toBe('ok');
+    expect(recovered.detail).toBeUndefined();
   });
 });

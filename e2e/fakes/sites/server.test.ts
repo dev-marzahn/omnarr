@@ -1,12 +1,11 @@
-// The fake definitions server and Star Site, over HTTP.
 import type { AddressInfo } from 'node:net';
 
 import { afterAll, beforeAll, describe, expect, test } from 'vite-plus/test';
 
-import { createSitesFake, starTorrents } from './server.ts';
+import { createSitesFake, PRIVY_MEMBER, privyTorrents, starTorrents } from './server.ts';
 import { crc32 } from './zip.ts';
 
-const fake = createSitesFake({ origin: 'http://sites:4160' });
+const fake = createSitesFake({ origin: 'http://sites:4160', filesOrigin: 'http://site-files:4160' });
 let base: string;
 beforeAll(async () => {
   await new Promise<void>((resolve) => fake.server.listen(0, '127.0.0.1', resolve));
@@ -66,5 +65,24 @@ describe('the Star Site', () => {
     const log = (await (await fetch(`${base}/_fake/requests`)).json()) as { path: string; userAgent: string }[];
     expect(log).toContainEqual(expect.objectContaining({ path: '/star/t/1', userAgent: 'omnarr/test' }));
     expect(log.every((entry) => !entry.path.startsWith('/_fake') && entry.userAgent === 'omnarr/test')).toBe(true);
+  });
+});
+
+describe('Privy', () => {
+  test('serves its .torrent only while the session of a login lasts', async () => {
+    const asked = async (cookie: string) => (await get('/privy/dl/1.torrent', { headers: { 'user-agent': 'omnarr/test', cookie } })).bytes;
+    const login = await fetch(`${base}/privy/takelogin`, {
+      method: 'POST',
+      headers: { 'user-agent': 'omnarr/test' },
+      body: new URLSearchParams(PRIVY_MEMBER),
+      redirect: 'manual',
+    });
+    const session = login.headers.getSetCookie()[0]!.split(';')[0]!;
+    const torrent = privyTorrents()[0]!.torrent.bytes;
+
+    expect(text(await asked(''))).toContain('<form id="login"');
+    expect(await asked(session)).toEqual(torrent);
+    await fetch(`${base}/_fake/privy/endSessions`, { method: 'POST' });
+    expect(text(await asked(session))).toContain('<form id="login"');
   });
 });
