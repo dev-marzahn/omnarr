@@ -14,11 +14,10 @@ import type { StreamTarget } from '@omnarr/contracts/stream';
 import type { Doc, Id } from '../_generated/dataModel';
 import type { MutationCtx, QueryCtx } from '../_generated/server';
 import { live, pendingRungsOf, withJobs } from '../lib/renditions';
-import { markersOf } from '../library/markers';
-import { durationSecondsOf, primaryFileOf } from '../library/primary';
+import { primaryFileOf } from '../library/primary';
 import { streamSigner } from '../stream/sign';
 import { preferencesOf } from './preferences';
-import { unitWatch, watchStateOf } from './watch';
+import { timelineOf, unitWatch, watchStateOf } from './watch';
 
 type SubtitleTrack = Omit<PlaySubtitle, 'url'> & { target: StreamTarget };
 type AudioTrack = Omit<PlayAudio, 'remuxUrl'> & { target: StreamTarget };
@@ -127,7 +126,7 @@ export async function playInfo(ctx: MutationCtx, viewerId: string, unitId: Id<'u
   const signer = streamSigner(now);
   if (!signer) return { error: 'streamNotSetUp' };
   const { sign, expiresAt } = signer;
-  const [sources, subtitles, audio, preferences, markers] = await Promise.all([
+  const [sources, subtitles, audio, preferences, timeline] = await Promise.all([
     Promise.all(
       playable.files.map(async (file): Promise<PlaySource> => ({
         fileId: file._id,
@@ -138,11 +137,10 @@ export async function playInfo(ctx: MutationCtx, viewerId: string, unitId: Id<'u
     Promise.all(subtitleTracksOf(primary, viewerId).map(async ({ target, ...track }): Promise<PlaySubtitle> => ({ ...track, url: await sign(target) }))),
     Promise.all(audioTracksOf(primary, viewerId).map(async ({ target, ...track }): Promise<PlayAudio> => ({ ...track, remuxUrl: await sign(target) }))),
     preferencesOf(ctx, viewerId),
-    markersOf(ctx, unitId, primary),
+    timelineOf(ctx, unitId, primary),
   ]);
   if (!primary.everPlayed) await ctx.db.patch(primary._id, { everPlayed: true });
-  const durationSeconds = durationSecondsOf(primary);
-  const { watched, resumeSeconds } = unitWatch(await watchStateOf(ctx, viewerId, unitId), durationSeconds);
+  const { watched, resumeSeconds } = unitWatch(await watchStateOf(ctx, viewerId, unitId), timeline);
   return {
     play: {
       sources,
@@ -151,8 +149,8 @@ export async function playInfo(ctx: MutationCtx, viewerId: string, unitId: Id<'u
       audio,
       preferences,
       linksExpireInMs: expiresAt - now,
-      durationSeconds,
-      markers,
+      durationSeconds: timeline.durationSeconds,
+      markers: timeline.markers,
       resumeSeconds,
       watched,
     },

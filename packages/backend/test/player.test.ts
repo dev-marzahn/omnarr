@@ -2,6 +2,7 @@ import {
   HOME_ROW_CARDS,
   type PlayableSources,
   type AudioStream,
+  type Marker,
   type ProbeStream,
   type ProbeSummary,
   PROTOCOL_VERSION,
@@ -15,6 +16,8 @@ import { afterEach, beforeEach, describe, expect, test, vi } from 'vite-plus/tes
 import { api } from '../convex/_generated/api';
 import type { Doc, Id } from '../convex/_generated/dataModel';
 import { PAGE_OF_ROWS } from '../convex/lib/limits';
+import { primaryFileOf } from '../convex/library/primary';
+import { creditsFound } from '../convex/player/watch';
 import { SEASON_1, seedFile, seedShow, seedUnit, settleUnitStates, WEBDL_PATH } from './fakePrepare';
 import { asAdmin, seedLibraries, settleSearches, setup, signedIn, type Backend, type Libraries } from './setup';
 
@@ -616,8 +619,19 @@ describe('the heights a Unit plays at', () => {
   });
 });
 
+const creditsFrom = (startSeconds: number): Marker => ({ startSeconds, endSeconds: startSeconds + 40, source: 'chapters' });
+
+const findCreditsOf = (unitId: Id<'units'>, startSeconds: number) =>
+  t.run(async (ctx) => {
+    const credits = creditsFrom(startSeconds);
+    const file = (await primaryFileOf(ctx, unitId))!;
+    await ctx.db.patch(file._id, { markers: { credits } });
+    await creditsFound(ctx, unitId, credits);
+  });
+
 describe('Watch state', () => {
   const save = (seconds: number) => mara.as.mutation(api.api.player.savePosition, { unitId: pilot, seconds });
+  const findCredits = (startSeconds: number) => findCreditsOf(pilot, startSeconds);
 
   test('resume is offered only between 5% and 90% of the duration, and past 90% marks watched and clears position', async () => {
     await fc.assert(
@@ -638,6 +652,75 @@ describe('Watch state', () => {
     await mara.as.mutation(api.api.player.setWatched, { unitId: pilot, watched: false });
     await save(900);
     expect((await mara.as.query(api.api.player.unit, { unitId: pilot }))!.watch).toEqual({ watched: false, resumeSeconds: 900 });
+  });
+
+  test.each([
+    { when: 'before 90%', durationMs: PROBE.durationMs, creditsAt: 800, resumeAt49: null },
+    { when: 'after 90%', durationMs: PROBE.durationMs, creditsAt: 950, resumeAt49: null },
+    { when: 'in a file of unknown length', durationMs: undefined, creditsAt: 800, resumeAt49: 49 },
+  ])('credits that start $when mark watched from their start, and resume is offered up to it', async ({ durationMs, creditsAt, resumeAt49 }) => {
+    await t.run(async (ctx) => {
+      const file = (await ctx.db.query('files').first())!;
+      await ctx.db.patch(file._id, { probe: { ...PROBE, durationMs }, markers: { credits: creditsFrom(creditsAt) } });
+    });
+    expect(await save(49)).toEqual({ watched: false, resumeSeconds: resumeAt49 });
+    expect(await save(50)).toEqual({ watched: false, resumeSeconds: 50 });
+    expect(await save(creditsAt - 0.1)).toEqual({ watched: false, resumeSeconds: creditsAt - 0.1 });
+    expect(await save(creditsAt)).toEqual({ watched: true, resumeSeconds: null });
+    expect(await save(300)).toEqual({ watched: true, resumeSeconds: 300 });
+  });
+
+  test('in a file of two episodes the last is watched from the credits, the first from 90% of the whole file', async () => {
+    const first = await seedUnit(t, workId, 2);
+    const last = await seedUnit(t, workId, 3);
+    const { fileId } = await seedFile(t, { unitIds: [first, last], probe: PROBE, path: `${SEASON_1}/Show - S01E02-E03.mkv`, inode: '2049:203' });
+    await t.run((ctx) => ctx.db.patch(fileId, { markers: { credits: creditsFrom(800) } }));
+    const saveIn = (unitId: Id<'units'>, seconds: number) => mara.as.mutation(api.api.player.savePosition, { unitId, seconds });
+    expect(await saveIn(last, 850)).toEqual({ watched: true, resumeSeconds: null });
+    expect(await saveIn(first, 850)).toEqual({ watched: false, resumeSeconds: 850 });
+    expect(await saveIn(first, 901)).toEqual({ watched: true, resumeSeconds: null });
+  });
+
+  test('credits found later mark every Viewer who stopped inside them, at the time they last watched, and no one else', async () => {
+    const [stoppedBefore, rewatchingBefore, rewatchingInside] = await Promise.all([
+      signedIn(t, 'viewer', 'kim'),
+      signedIn(t, 'viewer', 'noa'),
+      signedIn(t, 'viewer', 'ada'),
+    ]);
+    const alsoInside = await signedIn(t, 'admin', 'leon');
+    await save(850);
+    await alsoInside.as.mutation(api.api.player.savePosition, { unitId: pilot, seconds: 800 });
+    await stoppedBefore.as.mutation(api.api.player.savePosition, { unitId: pilot, seconds: 799 });
+    await rewatchingBefore.as.mutation(api.api.player.setWatched, { unitId: pilot, watched: true });
+    await rewatchingBefore.as.mutation(api.api.player.savePosition, { unitId: pilot, seconds: 300 });
+    await rewatchingInside.as.mutation(api.api.player.setWatched, { unitId: pilot, watched: true });
+    await rewatchingInside.as.mutation(api.api.player.savePosition, { unitId: pilot, seconds: 850 });
+    const before = await watchRows();
+
+    await findCredits(800);
+
+    const inside: string[] = [mara.id, alsoInside.id, rewatchingInside.id];
+    expect(await watchRows()).toEqual(before.map((row) => (inside.includes(row.viewerId) ? { ...row, positionSeconds: 0, watched: true } : row)));
+  });
+
+  test('a Unit the Viewer set back to unwatched stays so when its credits are reported again', async () => {
+    await save(850);
+    await findCredits(800);
+    await mara.as.mutation(api.api.player.setWatched, { unitId: pilot, watched: false });
+    await findCredits(800);
+    expect(await watchRows()).toMatchObject([{ positionSeconds: 0, watched: false }]);
+  });
+
+  test.each([
+    { upgrade: 'has no known credits', markers: {} },
+    { upgrade: 'has later credits', markers: { credits: creditsFrom(950) } },
+  ])('a Unit watched by its credits stays watched after an upgrade whose file $upgrade', async ({ markers }) => {
+    await save(850);
+    await findCredits(800);
+    const { fileId } = await seedFile(t, { unitIds: [pilot], probe: PROBE, path: `${SEASON_1}/Show - S01E01 upgrade.mkv`, inode: '2049:999' });
+    await t.run((ctx) => ctx.db.patch(fileId, { markers }));
+    expect((await mara.as.query(api.api.player.unit, { unitId: pilot }))!.watch).toEqual({ watched: true, resumeSeconds: null });
+    expect(await save(850)).toEqual({ watched: true, resumeSeconds: 850 });
   });
 
   test('a rewatch keeps the watched mark and offers its own resume point', async () => {
@@ -874,6 +957,37 @@ describe('the home', () => {
     expect(nextUp[0]).toMatchObject({ season: 2, episode: 1, work: { title: 'Show' } });
     expect(continueWatching).toEqual([]);
     expect((await home(kim)).nextUp).toEqual([]);
+  });
+
+  const watchOnEachPage = async (unitId: Id<'units'>) => {
+    const played = await mara.as.mutation(api.api.player.play, { unitId });
+    if (!('play' in played)) throw new Error(`refused: ${played.error}`);
+    const { watched, resumeSeconds } = played.play;
+    const work = (await mara.as.query(api.api.player.work, { workId }))!;
+    return {
+      play: { watched, resumeSeconds },
+      title: work.units.find((unit) => unit.unitId === unitId)!.watch,
+      unit: (await mara.as.query(api.api.player.unit, { unitId }))!.watch,
+      home: (await home()).continueWatching.find((card) => card.unitId === unitId)?.watch,
+    };
+  };
+
+  test('credits found behind a saved position move the series to its next episode, in the place it had, and every page agrees', async () => {
+    const otherShow = await seedShow(t, libraries, { title: 'Other', folder: 'Other' });
+    const otherFirst = await playableEpisode(otherShow, 1, 1);
+    const otherSecond = await playableEpisode(otherShow, 1, 2);
+    await settleUnitStates(t);
+    await save(pilot, 850);
+    await markWatched(otherFirst);
+    await touchedAt(pilot, Date.now() - DAY_MS);
+    const partway = { watched: false, resumeSeconds: 850 };
+    expect(await watchOnEachPage(pilot)).toEqual({ play: partway, title: partway, unit: partway, home: partway });
+
+    await findCreditsOf(pilot, 800);
+
+    const watched = { watched: true, resumeSeconds: null };
+    expect(await watchOnEachPage(pilot)).toEqual({ play: watched, title: watched, unit: watched, home: undefined });
+    expect(unitIds((await home()).nextUp)).toEqual([otherSecond, second]);
   });
 
   test('Next up skips specials and hidden Units, and keeps a next episode that is not playable, with its state', async () => {
