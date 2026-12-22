@@ -20,6 +20,7 @@ import { recomputeUnits } from '../lib/derivedState';
 import { linkUnits } from '../library/fileUnits';
 import { moveToLibraryNaming, workFolderOf } from '../library/naming';
 import { syncRungs } from '../pipeline/ladder';
+import { checkSeasonsOf } from '../pipeline/markers';
 import { startSearch } from '../pipeline/search';
 import { targetOf } from '../playback/target';
 import { hasPrimary, recount } from './match';
@@ -142,6 +143,7 @@ export async function importFolderOf(
   }
   for (const fileId of importedFiles) await syncRungs(ctx, fileId, 'import');
   for (const fileId of moving) await moveToLibraryNaming(ctx, fileId);
+  await checkSeasonsOf(ctx, importedFiles);
   await recomputeUnits(ctx, touched);
   await recount(ctx, scanRunId);
   return imported;

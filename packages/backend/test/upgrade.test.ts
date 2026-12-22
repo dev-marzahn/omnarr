@@ -22,6 +22,7 @@ import { isTracked } from '../convex/scan/report';
 import { HEVC_PROBE, prepareWorker } from './fakePrepare';
 import { FITTING_PROBE, WEB_DL_PROBE, type FakeWorker } from './fakeWorker';
 import { pipelineHarness, release } from './harness';
+import { waitingMarkersPayloads } from './markersJobs';
 import { countingReads } from './reads';
 import { INDEXER_KEY, useFetchFakes, worker } from './setup';
 
@@ -205,6 +206,18 @@ describe('an upgrade to a better release', () => {
     await h.admin.mutation(api.api.player.savePosition, { unitId: e1._id, seconds: 10 });
     await expectRetired(earlier, true);
     expect((await h.t.run((ctx) => primaryFileOf(ctx, e1._id)))?.everPlayed).toBe(false);
+  });
+
+  test("the better file queues its season's detection job, without the old file's markers", async () => {
+    const { old } = await earlierFile(false);
+    await h.t.run((ctx) => ctx.db.patch(old._id, { markers: { intro: { startSeconds: 10, endSeconds: 70, source: 'fingerprint' } } }));
+    list(TIER1);
+    await searchNow();
+    await runGrab({ probe: FITTING_PROBE, files: fitting(TIER1.title) });
+    const better = (await h.t.run((ctx) => primaryFileOf(ctx, e1._id)))!;
+    expect(better._id).not.toBe(old._id);
+    expect(better.markers).toBeUndefined();
+    expect(await waitingMarkersPayloads(h.t)).toMatchObject([{ files: [{ fileId: better._id, needsMarkers: true }] }]);
   });
 
   test('a failed upgrade import leaves the primary and subtitle untouched', async () => {

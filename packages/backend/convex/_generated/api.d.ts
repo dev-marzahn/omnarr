@@ -136,6 +136,7 @@ import type * as pipeline_grabs from "../pipeline/grabs.js";
 import type * as pipeline_groups from "../pipeline/groups.js";
 import type * as pipeline_ladder from "../pipeline/ladder.js";
 import type * as pipeline_manualGrab from "../pipeline/manualGrab.js";
+import type * as pipeline_markers from "../pipeline/markers.js";
 import type * as pipeline_pick from "../pipeline/pick.js";
 import type * as pipeline_preparation from "../pipeline/preparation.js";
 import type * as pipeline_retention from "../pipeline/retention.js";
@@ -315,6 +316,7 @@ declare const fullApi: ApiFromModules<{
   "pipeline/groups": typeof pipeline_groups;
   "pipeline/ladder": typeof pipeline_ladder;
   "pipeline/manualGrab": typeof pipeline_manualGrab;
+  "pipeline/markers": typeof pipeline_markers;
   "pipeline/pick": typeof pipeline_pick;
   "pipeline/preparation": typeof pipeline_preparation;
   "pipeline/retention": typeof pipeline_retention;

@@ -32,6 +32,7 @@ import { sameTarget } from '../playback/profiles';
 import { targetOf } from '../playback/target';
 import { contextOf, twinIn } from './fileContext';
 import { releaseRungsOfOtherPrimaries, syncRungs, syncRungsOfUnits } from './ladder';
+import { checkSeasonsOf, markWatchedInsideCreditsOf } from './markers';
 
 /** Pages of `recomputeFits` and `prepareAll`. */
 const PAGE = 100;
@@ -507,6 +508,7 @@ export async function prepared(ctx: MutationCtx, job: Doc<'jobs'>, result: Extra
       .collect()) {
       if (version.kind !== 'alternate') await ctx.db.patch(version._id, { kind: 'primary', fits: true, playbackProfileId: payload.targetProfileId });
     }
+    await markWatchedInsideCreditsOf(ctx, source);
   } else if (result.originalPath) {
     await ctx.db.patch(source._id, { path: result.originalPath, sidecars: result.originalSidecars ?? [] });
     for (const version of await ctx.db
@@ -535,6 +537,7 @@ export async function prepared(ctx: MutationCtx, job: Doc<'jobs'>, result: Extra
     rungReason: rendition?.reason ?? 'import',
     replacesPath: isHeld(source.path) ? undefined : payload.replacesPath,
   });
+  await checkSeasonsOf(ctx, [outputFileId]);
   for (const unit of units) await resolveIssuesForUnit(ctx, unit._id, ['transcodeFailed']);
   await recomputeUnits(ctx, ids(units));
 }
