@@ -114,6 +114,24 @@ describe('upsertBatch', () => {
     expect((await stored())[0]).toMatchObject({ sha256: 'g2', support: { ok: false, reason: 'captcha' }, supported: false });
   });
 
+  test('an unchanged file with a new verdict: an unsupported site becomes supported, a supported one stays in use with the reason pending', async () => {
+    const locked = { support: { ok: false, reason: 'privateInP2' } } as const;
+    await upsert([row('alpha', 'a1', locked)]);
+    await upsert([row('alpha', 'a1')]);
+    expect((await stored())[0]).toMatchObject({ support: { ok: true }, supported: true });
+
+    await upsert([row('alpha', 'a1', { support: { ok: false, reason: 'loginMethod', detail: 'oneurl' } })]);
+    expect((await stored())[0]).toMatchObject({
+      support: { ok: true },
+      supported: true,
+      pendingUpdate: { sha256: 'a1', reason: 'loginMethod', detail: 'oneurl' },
+    });
+    expect(await files()).toEqual({ alpha: 'id: alpha\n# a1' });
+
+    await upsert([row('alpha', 'a1')]);
+    expect((await stored())[0]).not.toHaveProperty('pendingUpdate');
+  });
+
   test('refuses a stale lease, and the lease of a job that is not the sync', async () => {
     await expect(
       t.mutation(api.sites.definitions.upsertBatch, { ...worker, ...lease, leaseEpoch: lease.leaseEpoch + 1, syncedAt: 0, rows: [] }),
@@ -238,28 +256,97 @@ describe('the catalogue', () => {
       ['maintenance', { class: 'maintenance', action: 'syncDefinitions' }, 'syncDefinitions:manual:1'],
     ]);
   });
+});
 
-  test('the daily cron and a connect after 24 h enqueue the dated sync once', async () => {
-    const connect = async () => {
-      await t.mutation(api.jobs.worker.connect, { ...worker, workerId: 'w1', capabilities });
-      await t.finishInProgressScheduledFunctions();
-      await t.finishAllScheduledFunctions(() => vi.advanceTimersByTime(1));
-    };
+describe('the automatic sync', () => {
+  afterEach(() => {
+    delete process.env.CONVEX_RELEASE_VERSION;
+  });
+
+  const connect = async () => {
+    const connected = await t.mutation(api.jobs.worker.connect, { ...worker, workerId: 'w1', capabilities });
+    await t.finishInProgressScheduledFunctions();
+    await t.finishAllScheduledFunctions(() => vi.advanceTimersByTime(1));
+    if (!connected.accepted) throw new Error('not accepted');
+    return connected.sessionId;
+  };
+  const keys = async () =>
+    (await t.run((ctx) => ctx.db.query('jobs').collect())).map((job) => job.idempotencyKey).filter((key) => key !== 'syncDefinitions:test');
+
+  const runQueuedSyncs = async (session: Id<'workerSessions'>) => {
+    const claimed = await t.mutation(api.jobs.queue.claim, { ...worker, sessionId: session, class: 'maintenance', max: 5 });
+    for (const { jobId, leaseEpoch } of claimed) {
+      lease = { jobId, leaseEpoch };
+      await finish([]);
+    }
+    return claimed.length;
+  };
+
+  test('the daily cron and a connect after 24 h enqueue one sync a day', async () => {
     await connect();
-    // Without the test's own leased sync job.
-    const keys = async () =>
-      (await t.run((ctx) => ctx.db.query('jobs').collect())).map((job) => job.idempotencyKey).filter((key) => key !== 'syncDefinitions:test');
     expect(await keys()).toEqual(['syncDefinitions:2026-11-20']);
     await t.mutation(internal.sites.definitions.dailySync, {});
     expect(await keys()).toEqual(['syncDefinitions:2026-11-20']);
-    // A sync within the last 24 h: a connect enqueues nothing.
     await finish([]);
     vi.advanceTimersByTime(86_400_000 - 60_000);
     await connect();
     expect(await keys()).toEqual(['syncDefinitions:2026-11-20']);
-    // A day later, it does.
     vi.advanceTimersByTime(120_000);
     await connect();
     expect(await keys()).toEqual(['syncDefinitions:2026-11-20', 'syncDefinitions:2026-11-21']);
+  });
+
+  test("an upgrade re-checks the catalogue on the day of a sync, also when the old release's worker finishes one late; a restart does not", async () => {
+    await connect();
+    process.env.CONVEX_RELEASE_VERSION = '100.1.0';
+    await finish([]);
+    const upgraded = await connect();
+    await connect();
+    const withRecheck = await keys();
+    expect(withRecheck).toHaveLength(2);
+
+    await runQueuedSyncs(upgraded);
+    vi.advanceTimersByTime(86_400_000 - 60_000);
+    await connect();
+    expect(await keys()).toEqual(withRecheck);
+  });
+
+  test("an upgrade re-checks the catalogue after the old release's worker ran the daily cron's sync", async () => {
+    await finish([]);
+    const outdated = await connect();
+    process.env.CONVEX_RELEASE_VERSION = '100.1.0';
+    await t.mutation(internal.sites.definitions.dailySync, {});
+    expect(await runQueuedSyncs(outdated)).toBe(1);
+
+    const upgraded = await connect();
+    expect(await runQueuedSyncs(upgraded)).toBe(1);
+    await connect();
+    expect(await runQueuedSyncs(upgraded)).toBe(0);
+  });
+
+  test("a re-check the old release's worker ran is asked for again at the next connect", async () => {
+    await finish([]);
+    const outdated = await connect();
+    process.env.CONVEX_RELEASE_VERSION = '100.1.0';
+    await connect();
+    vi.advanceTimersByTime(1000);
+    expect(await runQueuedSyncs(outdated)).toBe(1);
+
+    const upgraded = await connect();
+    expect(await runQueuedSyncs(upgraded)).toBe(1);
+  });
+
+  test('a re-check that ended without a result is asked for again at a connect the next day', async () => {
+    await finish([]);
+    process.env.CONVEX_RELEASE_VERSION = '100.1.0';
+    const upgraded = await connect();
+    const [recheck] = await t.mutation(api.jobs.queue.claim, { ...worker, sessionId: upgraded, class: 'maintenance', max: 1 });
+    await t.mutation(api.jobs.queue.fail, { ...worker, jobId: recheck!.jobId, leaseEpoch: recheck!.leaseEpoch, failureCode: 'cancelled', detail: 'stopped' });
+
+    await connect();
+    expect(await runQueuedSyncs(upgraded)).toBe(0);
+    vi.advanceTimersByTime(86_400_000);
+    await connect();
+    expect(await runQueuedSyncs(upgraded)).toBe(1);
   });
 });

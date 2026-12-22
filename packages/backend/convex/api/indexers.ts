@@ -280,8 +280,8 @@ export const update = adminAction({
       const meta = await supportedDefinition(ctx, current.site.definitionId);
       const values = siteValues(meta, patch, current.site);
       const result = await draftTest(ctx, current.site.definitionId, values, meta);
-      await ctx.runMutation(internal.indexers.store.recordCalls, { indexerId: id, calls: testCalls(result) });
       if (!result.ok) throw new ConvexError({ code: 'testFailed', ...result.failure });
+      await ctx.runMutation(internal.indexers.store.recordCalls, { indexerId: id, calls: testCalls(result) });
       Object.assign(fields, { apiUrl: values.baseUrl, site: { ...current.site, ...values } });
     }
     if (changed) {

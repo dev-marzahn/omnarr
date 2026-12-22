@@ -12,6 +12,7 @@ import {
   FinishDefinitionSyncResponse,
   SiteDefinitionDetail,
   SiteDefinitionRow,
+  type SiteDefinitionUpsert,
   UpsertDefinitionsRequest,
 } from '@omnarr/contracts';
 import { zodToConvex } from 'convex-helpers/server/zod4';
@@ -22,6 +23,7 @@ import type { Doc } from '../_generated/dataModel';
 import { internalMutation, internalQuery, type MutationCtx, type QueryCtx } from '../_generated/server';
 import { enqueueJob } from '../jobs/queue';
 import { adminMutation, adminQuery, workerMutation } from '../lib/functions';
+import { appliedRelease } from '../lib/release';
 import { leaseForSync } from './lease';
 
 const DAY_MS = 86_400_000;
@@ -70,6 +72,18 @@ async function refreshIndexers(ctx: MutationCtx, definitionId: string, meta: Def
   }
 }
 
+type SupportCheck = Pick<SiteDefinitionUpsert, 'sha256' | 'support'>;
+
+function lastCheckOf({ sha256, support, pendingUpdate }: Doc<'siteDefinitions'>): SupportCheck {
+  if (!pendingUpdate) return { sha256, support };
+  const { sha256: pendingSha256, ...why } = pendingUpdate;
+  return { sha256: pendingSha256, support: { ok: false, ...why } };
+}
+
+const sameSupport = (a: DefinitionSupport, b: DefinitionSupport) => (a.ok ? b.ok : !b.ok && a.reason === b.reason && a.detail === b.detail);
+
+const sameCheck = (a: SupportCheck, b: SupportCheck) => a.sha256 === b.sha256 && sameSupport(a.support, b.support);
+
 export const upsertBatch = workerMutation({
   args: UpsertDefinitionsRequest.shape,
   returns: Ack,
@@ -83,14 +97,10 @@ export const upsertBatch = workerMutation({
         await writeDefinitionYaml(ctx, row.definitionId, yaml);
         continue;
       }
-      if (existing.sha256 === row.sha256) continue;
-      // A newer file that fails the check doesn't replace one that passes.
+      if (sameCheck(lastCheckOf(existing), row)) continue;
       if (existing.supported && !row.support.ok) {
-        if (existing.pendingUpdate?.sha256 !== row.sha256)
-          await ctx.db.patch(existing._id, {
-            pendingUpdate: { sha256: row.sha256, reason: row.support.reason, ...(row.support.detail ? { detail: row.support.detail } : {}) },
-            syncedAt,
-          });
+        const { ok: _failed, ...why } = row.support;
+        await ctx.db.patch(existing._id, { pendingUpdate: { sha256: row.sha256, ...why }, syncedAt });
         continue;
       }
       await ctx.db.replace(existing._id, { ...fields, ...(existing.removedUpstream ? { removedUpstream: true } : {}) });
@@ -115,11 +125,16 @@ async function inUse(ctx: QueryCtx): Promise<Set<string>> {
   return new Set(indexers.flatMap((indexer) => (indexer.site ? [indexer.site.definitionId] : [])));
 }
 
+async function backendReleaseAtConnect(ctx: QueryCtx, job: Doc<'jobs'>): Promise<string | undefined> {
+  const sessionId = job.leaseOwner && ctx.db.normalizeId('workerSessions', job.leaseOwner);
+  return sessionId ? (await ctx.db.get(sessionId))?.backendRelease : undefined;
+}
+
 export const finishSync = workerMutation({
   args: FinishDefinitionSyncRequest.shape,
   returns: FinishDefinitionSyncResponse,
   handler: async (ctx, { jobId, leaseEpoch, status, seenIds }) => {
-    await leaseForSync(ctx, { jobId, leaseEpoch });
+    const job = await leaseForSync(ctx, { jobId, leaseEpoch });
     if (status.ok && seenIds) {
       const seen = new Set(seenIds);
       const used = await inUse(ctx);
@@ -133,7 +148,7 @@ export const finishSync = workerMutation({
     }
     const total = await counts(ctx);
     const current = await ctx.db.query('definitionSync').first();
-    const record = { ...status, ...total };
+    const record = { ...status, ...total, checkedByRelease: await backendReleaseAtConnect(ctx, job) };
     if (current) await ctx.db.replace(current._id, record);
     else await ctx.db.insert('definitionSync', record);
     return total;
@@ -147,7 +162,7 @@ export const status = adminQuery({
   handler: async (ctx) => {
     const row = await ctx.db.query('definitionSync').first();
     if (!row) return null;
-    const { _id, _creationTime, ...rest } = row;
+    const { _id, _creationTime, checkedByRelease: _checkedByRelease, ...rest } = row;
     return rest;
   },
 });
@@ -219,29 +234,28 @@ export const syncNow = adminMutation({
   },
 });
 
-const dated = (now: number) => `syncDefinitions:${new Date(now).toISOString().slice(0, 10)}`;
+const oncePerDay = (now: number) => `syncDefinitions:${new Date(now).toISOString().slice(0, 10)}`;
 
-/** The daily cron's sync, one per UTC date. */
+const oncePerDayUntilNextSync = (now: number, release: string, lastSyncAt: number) => `${oncePerDay(now)}:release:${release}:${lastSyncAt}`;
+
 export const dailySync = internalMutation({
   args: {},
   returns: v.null(),
   handler: async (ctx) => {
-    await enqueueSync(ctx, dated(Date.now()));
+    await enqueueSync(ctx, oncePerDay(Date.now()));
     return null;
   },
 });
 
-/**
- * At each worker connect: the dated sync when the last one failed, is older
- * than 24 h, or there was none. The dated key keeps it to one a day.
- */
 export const syncIfStale = internalMutation({
   args: {},
   returns: v.null(),
   handler: async (ctx) => {
     const last = await ctx.db.query('definitionSync').first();
     const now = Date.now();
-    if (!(last?.ok && now - last.at <= DAY_MS)) await enqueueSync(ctx, dated(now));
+    const release = appliedRelease();
+    if (last && last.checkedByRelease !== release) await enqueueSync(ctx, oncePerDayUntilNextSync(now, release, last.at));
+    else if (!last?.ok || now - last.at > DAY_MS) await enqueueSync(ctx, oncePerDay(now));
     return null;
   },
 });

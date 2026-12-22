@@ -2,7 +2,7 @@
 // tell Newznab from Torznab. At most two requests, both returned as calls for
 // `usage`. Failures name the host and endpoint path only. A site indexer's
 // test is one RSS request through its adapter.
-import type { ApiLimits, IndexerCall, IndexerCaps, IndexerFailure, IndexerTestResult } from '@omnarr/contracts';
+import { type ApiLimits, type IndexerCall, type IndexerCaps, type IndexerFailure, IndexerFailureDetail, type IndexerTestResult } from '@omnarr/contracts';
 
 import type { IndexerAdapter } from './adapter';
 import { capsApiLimits, defaultCategories, parseCaps } from './caps';
@@ -13,10 +13,7 @@ import { detectKind, requestParams } from './newznab';
 export type ConnectionTest = { result: IndexerTestResult; calls: IndexerCall[]; caps?: IndexerCaps };
 
 const failureOf = (failure: IndexerFailure): NonNullable<IndexerTestResult['failure']> => ({
-  kind: failure.kind,
-  ...(failure.httpStatus === undefined ? {} : { httpStatus: failure.httpStatus }),
-  ...(failure.errorCode === undefined ? {} : { errorCode: failure.errorCode }),
-  ...(failure.challenge === undefined ? {} : { challenge: failure.challenge }),
+  ...IndexerFailureDetail.parse(failure),
   host: failure.host,
   path: failure.path,
 });

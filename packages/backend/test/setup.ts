@@ -13,6 +13,7 @@ import { components, internal } from '../convex/_generated/api';
 import type { Doc, Id } from '../convex/_generated/dataModel';
 import authSchema from '../convex/betterAuth/schema';
 import { NYAA_CAPS, NYAA_CATEGORIES } from '../convex/indexers/nyaa';
+import { appliedRelease } from '../convex/lib/release';
 import { parseAnimeList } from '../convex/mapping/animeListsParse';
 import { METADATA_POOL_RETRY } from '../convex/metadata/pool';
 import { setupDefaults } from '../convex/playback/profiles';
@@ -442,6 +443,7 @@ export const skipDefinitionSync = (t: Backend) =>
       supported: 0,
       unsupported: 0,
       pending: 0,
+      checkedByRelease: appliedRelease(),
     });
   });
 
