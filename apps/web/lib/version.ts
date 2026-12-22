@@ -1,0 +1,1 @@
+export const DEVELOPMENT_VERSION = '0.0.0-dev';

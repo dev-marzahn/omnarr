@@ -26,6 +26,7 @@ import {
   workerLine,
 } from '~/lib/system';
 import { rewriteStorageUrl } from '~/lib/urls';
+import { DEVELOPMENT_VERSION } from '~/lib/version';
 
 const UPDATE_TONE_CLASS: Record<UpdateCheckLine['tone'], string> = { primary: 'text-primary', warning: 'text-warning', muted: 'text-muted' };
 
@@ -131,7 +132,7 @@ const card = { header: 'py-3 sm:py-3', body: 'p-0 sm:p-0' };
           <div class="flex flex-wrap items-center gap-x-4 gap-y-1 rounded-lg ring ring-default px-4 py-3">
             <div class="min-w-0">
               <!-- The release the backend applied (CONVEX_RELEASE_VERSION). -->
-              <p class="font-medium text-highlighted">omnarr {{ data.release.version === '0.0.0-dev' ? 'development build' : data.release.version }}</p>
+              <p class="font-medium text-highlighted">omnarr {{ data.release.version === DEVELOPMENT_VERSION ? 'development build' : data.release.version }}</p>
               <p class="text-xs text-dimmed">Worker protocol v{{ worker?.expectedVersion ?? '—' }}</p>
             </div>
             <template v-for="line in updateCheckLines(data.release)" :key="line.text">

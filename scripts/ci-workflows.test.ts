@@ -164,10 +164,10 @@ function collectPackageImports(scriptAbsPath: string, visited = new Set<string>(
   return packages;
 }
 
-function androidUnitTestTasks(steps: WorkflowStep[]): string[] {
+function androidBuildTasks(steps: WorkflowStep[]): string[] {
   const build = steps.find((step) => step.uses === './.github/actions/build-android-apk');
   const tasks = expectOptionalString(build?.with?.tasks, 'build-android-apk tasks') ?? '';
-  return tasks.split(/\s+/).filter((task) => /^test\w+UnitTest$/.test(task));
+  return tasks.split(/\s+/);
 }
 
 function isCheckoutStep(step: WorkflowStep): boolean {
@@ -330,10 +330,15 @@ describe('workflow invariants', () => {
 
   it("the nightly's Android failure report reads the JUnit results of the unit-test task the build runs", () => {
     const steps = expectJobSteps(loadWorkflow('nightly.yml'), 'build-android');
-    const unitTestTasks = androidUnitTestTasks(steps);
+    const unitTestTasks = androidBuildTasks(steps).filter((task) => /^test\w+UnitTest$/.test(task));
     expect(unitTestTasks).toHaveLength(1);
     const report = steps.find((step) => step.uses === './.github/actions/report-nightly-failure');
     expect(report?.with?.['junit-dir']).toBe(`apps/android/app/build/test-results/${unitTestTasks[0]}`);
+  });
+
+  it.each(['nightly.yml', 'release.yml'])('%s runs typed detekt on the release variant in the build that makes the APK', (fileName) => {
+    const tasks = androidBuildTasks(expectJobSteps(loadWorkflow(fileName), 'build-android'));
+    expect(tasks).toEqual(expect.arrayContaining(['detektNonDebug', 'assembleRelease']));
   });
 
   it('nightly.yml keys Playwright install on matrix.kind only and all release/channel workflows share build steps', () => {

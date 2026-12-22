@@ -215,6 +215,20 @@ export type PlayRefusal = z.infer<typeof PlayRefusal>;
 export const PlayResult = z.union([z.object({ play: PlayDto }).strict(), z.object({ error: PlayRefusal }).strict()]);
 export type PlayResult = z.infer<typeof PlayResult>;
 
+export const OfflineAudio = PlayAudio.omit({ remuxUrl: true }).strict();
+export type OfflineAudio = z.infer<typeof OfflineAudio>;
+
+export const OfflineSource = PlaySource.extend({ sizeBytes: z.number().int().nonnegative(), audio: z.array(OfflineAudio) }).strict();
+export type OfflineSource = z.infer<typeof OfflineSource>;
+
+export const OfflineLinks = PlayDto.pick({ subtitles: true, preferences: true, durationSeconds: true })
+  .extend({ sources: z.array(OfflineSource).min(1) })
+  .strict();
+export type OfflineLinks = z.infer<typeof OfflineLinks>;
+
+export const OfflineLinksResult = z.union([z.object({ links: OfflineLinks }).strict(), z.object({ error: PlayRefusal }).strict()]);
+export type OfflineLinksResult = z.infer<typeof OfflineLinksResult>;
+
 export const SavePositionRequest = z.object({ unitId: zid('units'), seconds: z.number().nonnegative() });
 export type SavePositionRequest = z.infer<typeof SavePositionRequest>;
 
