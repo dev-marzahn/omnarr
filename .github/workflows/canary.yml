@@ -16,7 +16,7 @@ concurrency:
 jobs:
   version:
     if: github.ref == 'refs/heads/main'
-    uses: dev-marzahn/conventions/.github/workflows/prerelease-version.yml@101.0.1
+    uses: dev-marzahn/conventions/.github/workflows/prerelease-version.yml@102.0.0
 
   build:
     needs: version
@@ -32,13 +32,17 @@ jobs:
     environment: canary
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-      - uses: dev-marzahn/conventions/.github/android-signing@101.0.1
+      - uses: dev-marzahn/conventions/.github/android-signing@102.0.0
         env:
           ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
           ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
           ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
           ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
       - uses: ./.github/actions/build-android-apk
+        env:
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         with:
           version: ${{ needs.version.outputs.version }}
           artifact-suffix: canary
@@ -66,7 +70,7 @@ jobs:
     needs: [version, assets]
     permissions:
       contents: write
-    uses: dev-marzahn/conventions/.github/workflows/publish-prerelease.yml@101.0.1
+    uses: dev-marzahn/conventions/.github/workflows/publish-prerelease.yml@102.0.0
     with:
       channel: canary
       built-version: ${{ needs.version.outputs.version }}
