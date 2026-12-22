@@ -1,6 +1,5 @@
 <script setup lang="ts">
 import type { DownloadView, Leaving } from '~/lib/offlineLooks';
-import { ON_THIS_PHONE } from '~/lib/viewerRoutes';
 
 defineProps<{ view: DownloadView }>();
 const emit = defineEmits<{ leave: []; retry: [] }>();
@@ -20,9 +19,8 @@ const LEAVE: Record<Leaving, string> = { cancel: 'Cancel', remove: 'Remove', cle
     </div>
     <UProgress v-if="view.bar" :model-value="view.bar.percent" size="xs" color="neutral" :aria-label="view.words" :class="view.bar.dimmed && 'opacity-50'" />
     <p class="text-sm text-muted tabular-nums">{{ view.line }}</p>
-    <div v-if="view.canRetry" class="flex flex-wrap gap-2">
+    <div v-if="view.canRetry" class="flex">
       <UButton label="Try again" color="neutral" @click="emit('retry')" />
-      <UButton v-if="view.lacksSpace" :to="ON_THIS_PHONE" label="See what's on this phone" color="neutral" variant="outline" />
     </div>
   </div>
 </template>

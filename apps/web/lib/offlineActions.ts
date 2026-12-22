@@ -19,8 +19,6 @@ export type OfflineScreen = {
   sayKeepOpen: () => void;
   sayNotStarted: (failure: StartFailure) => void;
   isIphoneTab: () => boolean;
-  showsList: () => boolean;
-  openList: () => Promise<unknown>;
 };
 
 export type OfflineActions = {
@@ -108,7 +106,7 @@ export function offlineActions(offline: OfflineEngine, screen: OfflineScreen): O
   }
 
   async function sayNoSpace(needsBytes: number | undefined): Promise<void> {
-    if (await screen.ask(noSpaceDialog(needsBytes, offline.usage.value, screen.showsList()))) await screen.openList();
+    await screen.ask(noSpaceDialog(needsBytes, offline.usage.value));
   }
 
   async function sayRefused({ refused, needsBytes }: Refused): Promise<void> {

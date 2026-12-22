@@ -48,7 +48,7 @@ function openOmnarr({ viewerId = 'ana', support = 'supported', checksSupport = f
   opened.push(offline);
   const asked: { title: string; text: string; buttons: string[] }[] = [];
   const failures: StartFailure[] = [];
-  const shown = { hints: 0, lists: 0 };
+  const shown = { hints: 0 };
   const screen: OfflineScreen = {
     viewerId: () => viewerId,
     ask: (dialog) => {
@@ -58,8 +58,6 @@ function openOmnarr({ viewerId = 'ana', support = 'supported', checksSupport = f
     sayKeepOpen: () => void (shown.hints += 1),
     sayNotStarted: (failure) => void failures.push(failure),
     isIphoneTab: () => iphoneTab,
-    showsList: () => false,
-    openList: () => Promise.resolve((shown.lists += 1)),
   };
   const actions = offlineActions({ ...offline, support: device.support }, screen);
   const statusOf = (unit = PILOT) => offline.downloads.value.find((download) => download.title.unitId === unit)?.status;
@@ -169,7 +167,7 @@ describe('a tap on Download', () => {
 
 describe('a phone without the space', () => {
   test('refuses at the tap with what is needed and used, and leaves the title as it was', async () => {
-    const { offline, actions, asked, shown, statusOf } = openOmnarr({ answers: [true] });
+    const { offline, actions, asked, statusOf } = openOmnarr();
     await finished(actions.download(title('pilot')));
     await until(() => expect(statusOf()).toEqual({ name: 'finished' }));
 
@@ -179,10 +177,9 @@ describe('a phone without the space', () => {
       {
         title: 'Not enough space on this phone',
         text: 'This download needs 20 MB. Yours already use 20 MB.',
-        buttons: ["See what's on this phone", 'Close'],
+        buttons: ['Close'],
       },
     ]);
-    expect(shown.lists).toBe(1);
     await until(() => expect(offline.downloads.value.map((download) => download.title.unitId)).toEqual([PILOT]));
   });
 
