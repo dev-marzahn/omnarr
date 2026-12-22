@@ -54,6 +54,7 @@ export type Definition = {
     categorymappings?: CategoryMapping[];
     modes?: Record<string, string[]>;
     allowrawsearch?: boolean;
+    allowtvsearchimdb?: boolean;
   };
   settings: SettingsField[];
   login?: Record<string, unknown> & { method?: string; captcha?: unknown };
@@ -113,7 +114,10 @@ const SHAPE: Shape = {
   ],
   children: {
     settings: { keys: ['name', 'type', 'label', 'default', 'defaults', 'options'] },
-    caps: { keys: ['categories', 'categorymappings', 'modes', 'allowrawsearch'], children: { categorymappings: { keys: ['id', 'cat', 'desc', 'default'] } } },
+    caps: {
+      keys: ['categories', 'categorymappings', 'modes', 'allowrawsearch', 'allowtvsearchimdb'],
+      children: { categorymappings: { keys: ['id', 'cat', 'desc', 'default'] } },
+    },
     login: {
       keys: [
         'path',
