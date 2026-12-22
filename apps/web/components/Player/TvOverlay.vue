@@ -8,20 +8,19 @@ import {
   type FocusZone,
   formatSeekDelta,
   resolveHiddenPlayerKey,
-  seekStepForHold,
   tracksMenuEdge,
   type TvDirection,
   type TvKey,
 } from '~/lib/focus';
-import { clock, SEEK_STEP_SECONDS } from '~/lib/player';
+import { clock } from '~/lib/player';
 import { heightMenu } from '~/lib/playerHeights';
 import type { PlayerSession } from '~/lib/playerSession';
 import { audioLabel, subtitleLabel } from '~/lib/playerTracks';
 import type { PlayOn } from '~/lib/playOn';
+import { remoteSeek } from '~/lib/remoteSeek';
 import { scrubMarks, skipping } from '~/lib/skip';
 
 const TV_CONTROLS_HIDE_MS = 5000;
-const TV_SEEK_HUD_HIDE_MS = 2000;
 const PLAY_PAUSE: FocusTarget = { zoneId: 'buttons', itemId: 'playPause' };
 const SCRUB: FocusTarget = { zoneId: 'scrub', itemId: 'scrub' };
 const SKIP: FocusTarget = { zoneId: 'skip', itemId: 'skip' };
@@ -46,24 +45,21 @@ type Controls = 'hidden' | 'broughtUpByBuffering' | 'inUse';
 
 const controls = ref<Controls>('hidden');
 const controlsShown = computed(() => controls.value !== 'hidden');
-const seekHudShown = ref(false);
-const seekDelta = ref(0);
 const openMenu = ref<OpenMenu>('none');
 const container = ref<HTMLElement | null>(null);
 const menuContainer = ref<HTMLElement | null>(null);
 const overlayContainer = ref<HTMLElement | null>(null);
 
 let hideTimer: ReturnType<typeof setTimeout> | undefined;
-let seekTimer: ReturnType<typeof setTimeout> | undefined;
-const seekHoldStart = ref<number>();
 const seekRepeatGate = createRepeatGate();
+const { lineShown: seekLineShown, movedBy: seekMovedBy, landing: seekLanding, ...seek } = remoteSeek(() => props.player);
 
 const {
   covered: skipCovered,
   skip,
-  press: pressSkip,
+  press: skipStretch,
 } = skipping(() => props.player, props.end, {
-  seeking: () => seekHoldStart.value !== undefined,
+  seeking: () => seek.keyDown.value,
   inMenu: () => openMenu.value !== 'none',
 });
 const skipLeads = computed(() => skip.value !== undefined && controls.value !== 'inUse');
@@ -130,23 +126,14 @@ function hideControls() {
   controls.value = 'hidden';
 }
 
-function performSeek(direction: -1 | 1, repeat: boolean) {
-  const now = Date.now();
-  if (!repeat || seekHoldStart.value === undefined) seekHoldStart.value = now;
-  const step = repeat ? seekStepForHold(now - seekHoldStart.value) : SEEK_STEP_SECONDS;
-  const delta = direction * step;
-  const nextTime = Math.max(0, Math.min(props.player.duration || Number.MAX_SAFE_INTEGER, props.player.currentTime + delta));
-  void props.player.seekTo(nextTime);
-
-  seekDelta.value += delta;
-  seekHudShown.value = true;
-  clearTimeout(seekTimer);
-  seekTimer = setTimeout(() => {
-    seekHudShown.value = false;
-    seekDelta.value = 0;
-  }, TV_SEEK_HUD_HIDE_MS);
-
+function performSeek(direction: -1 | 1, held: boolean) {
+  seek.press(direction, held);
   if (controlsShown.value) scheduleHide();
+}
+
+function pressSkip() {
+  seek.endLanding();
+  skipStretch();
 }
 
 function handleMediaKey(key: Exclude<TvKey, TvDirection | 'select' | 'back'>): boolean {
@@ -167,11 +154,11 @@ function handleMediaKey(key: Exclude<TvKey, TvDirection | 'select' | 'back'>): b
 }
 
 watch(
-  () => [props.player.paused, props.buffering] as const,
-  ([isPaused, isBuffering], [wasPaused]) => {
+  () => [props.player.paused, props.buffering, seekLanding.value] as const,
+  ([isPaused, isBuffering, isSeekLanding], [wasPaused]) => {
     const pausedWhilePlaying = isPaused && !wasPaused && props.player.screen === 'playing';
     if (pausedWhilePlaying && controls.value !== 'inUse') showControls();
-    else if (isBuffering && !controlsShown.value) controls.value = 'broughtUpByBuffering';
+    else if (isBuffering && !isSeekLanding && !controlsShown.value) controls.value = 'broughtUpByBuffering';
     if (controlsShown.value) scheduleHide();
   },
 );
@@ -349,8 +336,9 @@ const overlayScope = useFocusScope({
 });
 
 function onHiddenKeyDown(event: KeyboardEvent) {
+  const keyHeld = $heldKeys.isHeld(event);
   const action = resolveHiddenPlayerKey(event, {
-    keyHeld: $heldKeys.isHeld(event),
+    keyHeld,
     controlsShown: controlsShown.value,
     skipLeads: skipLeads.value,
     loading: props.player.screen === 'loading',
@@ -359,12 +347,8 @@ function onHiddenKeyDown(event: KeyboardEvent) {
   });
   if (!action) return;
   event.preventDefault();
-  if (action === 'seekBack') {
-    if (seekRepeatGate.allow(event.key, event.repeat)) performSeek(-1, event.repeat);
-    return;
-  }
-  if (action === 'seekForward') {
-    if (seekRepeatGate.allow(event.key, event.repeat)) performSeek(1, event.repeat);
+  if (action === 'seekBack' || action === 'seekForward') {
+    if (seekRepeatGate.allow(event.key, keyHeld)) performSeek(action === 'seekBack' ? -1 : 1, keyHeld);
     return;
   }
   if (action === 'togglePlayAndShow') {
@@ -376,26 +360,23 @@ function onHiddenKeyDown(event: KeyboardEvent) {
   else if (action === 'leave') emit('leave');
 }
 
-const releaseSeekKey = () => (seekHoldStart.value = undefined);
-
 function onKeyUp(event: KeyboardEvent) {
   seekRepeatGate.reset(event.key);
   const key = classifyTvKey(event.key);
-  if (key === 'left' || key === 'right' || key === 'rewind' || key === 'fastForward') releaseSeekKey();
+  if (key === 'left' || key === 'right' || key === 'rewind' || key === 'fastForward') seek.release();
 }
 
 onMounted(() => {
   window.addEventListener('keydown', onHiddenKeyDown);
   window.addEventListener('keyup', onKeyUp);
-  window.addEventListener('blur', releaseSeekKey);
+  window.addEventListener('blur', seek.release);
 });
 
 onBeforeUnmount(() => {
   window.removeEventListener('keydown', onHiddenKeyDown);
   window.removeEventListener('keyup', onKeyUp);
-  window.removeEventListener('blur', releaseSeekKey);
+  window.removeEventListener('blur', seek.release);
   clearTimeout(hideTimer);
-  clearTimeout(seekTimer);
 });
 </script>
 
@@ -404,7 +385,7 @@ onBeforeUnmount(() => {
     <p
       v-if="player.subtitleLine && !overlay && !endScreen"
       class="absolute whitespace-pre-line text-center text-[length:var(--tv-text-row)] font-semibold text-white [text-shadow:0_2px_6px_rgb(0_0_0/0.95)] transition-[bottom]"
-      :class="[controlsShown || seekHudShown ? 'bottom-[14rem]' : 'bottom-[var(--tv-safe-y)]', skip ? 'inset-x-[27rem]' : 'inset-x-[var(--tv-safe-x)]']"
+      :class="[controlsShown || seekLineShown ? 'bottom-[14rem]' : 'bottom-[var(--tv-safe-y)]', skip ? 'inset-x-[27rem]' : 'inset-x-[var(--tv-safe-x)]']"
     >
       {{ player.subtitleLine }}
     </p>
@@ -470,7 +451,7 @@ onBeforeUnmount(() => {
     </div>
 
     <div
-      v-else-if="seekHudShown && !controlsShown && player.screen === 'playing'"
+      v-else-if="seekLineShown && !controlsShown && player.screen === 'playing'"
       class="absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/80 to-transparent px-[var(--tv-safe-x)] pb-[var(--tv-safe-y)] pt-[5rem]"
     >
       <div class="flex items-center gap-[1.5rem] text-[length:var(--tv-text-min)] font-semibold text-white tabular-nums">
@@ -484,7 +465,7 @@ onBeforeUnmount(() => {
             class="absolute -top-[2.75rem] -translate-x-1/2 whitespace-nowrap rounded-lg bg-slate-900/90 px-[0.875rem] py-[0.25rem] text-[length:var(--tv-text-min)] font-semibold text-white"
             :style="{ left: `${scrubPercent}%` }"
           >
-            {{ formatSeekDelta(seekDelta) }}
+            {{ formatSeekDelta(seekMovedBy) }}
           </div>
           <div
             class="absolute top-1/2 size-[1.75rem] -translate-x-1/2 -translate-y-1/2 rounded-full bg-white shadow-lg"
@@ -597,11 +578,11 @@ onBeforeUnmount(() => {
                 <PlayerScrubMarks :marks="marks" class="absolute inset-0" />
               </div>
               <div
-                v-if="seekHudShown"
+                v-if="seekLineShown"
                 class="absolute -top-[2.75rem] -translate-x-1/2 whitespace-nowrap rounded-lg bg-slate-900/90 px-[0.875rem] py-[0.25rem] text-[length:var(--tv-text-min)] font-semibold text-white"
                 :style="{ left: `${scrubPercent}%` }"
               >
-                {{ formatSeekDelta(seekDelta) }}
+                {{ formatSeekDelta(seekMovedBy) }}
               </div>
               <div
                 class="absolute top-1/2 -translate-x-1/2 -translate-y-1/2 rounded-full bg-white shadow-lg transition-[width,height] duration-[var(--tv-focus-duration)]"

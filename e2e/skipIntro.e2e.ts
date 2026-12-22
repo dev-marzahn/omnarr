@@ -1,13 +1,13 @@
 import { join } from 'node:path';
 
-import type { Markers, ScanStatus } from '@omnarr/contracts';
+import type { Markers } from '@omnarr/contracts';
 import { chromium, type Browser, type Page } from 'playwright';
 import { afterAll, beforeAll, expect, test } from 'vite-plus/test';
 
 import { DETECTION_TOLERANCE_SECONDS, expectThemeAt } from '../apps/worker/test/expectMarker.ts';
 import { SEASON, type SeasonEpisode } from '../apps/worker/test/fixtures/media/season.ts';
 import { after, compose, connectWorker, down, exec, rows, up, waitFor, type Deployment } from './stack.ts';
-import { adminCalls, newViewer, seriesLibrary, signedInViewer, unitPage, unitsOf } from './viewer.ts';
+import { adminCalls, importScannedFolder, newViewer, signedInViewer, unitPage, unitsOf } from './viewer.ts';
 
 type FileRow = { path: string; markers?: Markers };
 
@@ -43,25 +43,6 @@ function putInLibraryAsBrowserPlayableMp4(episode: SeasonEpisode): void {
   exec('worker', ['ffmpeg', '-v', 'error', '-nostdin', '-i', `/tmp/${recorded}`, ...toAac, libraryPath(episode)]);
 }
 
-async function importScannedSeason(): Promise<void> {
-  const { query, mutation, action } = adminCalls(d);
-  const { scanRunId } = await mutation<{ scanRunId: string }>('api/scan:start', { trigger: 'manual' });
-  await waitFor(
-    'the scan to be ready',
-    async () => ((await query<ScanStatus>('api/scan:status')).run?.state === 'ready' ? true : undefined),
-    IMPORTED_MS / 2,
-    500,
-  );
-  const { libraryId, defaultReleaseProfileId } = await seriesLibrary(d);
-  const imported = await action('api/scan:import', {
-    scanRunId,
-    folders: [{ libraryId, folder: FOLDER }],
-    releaseProfileId: defaultReleaseProfileId,
-    monitor: false,
-  });
-  expect(imported).toEqual({ imported: SEASON.length, works: 1, failed: [] });
-}
-
 const markersOf = (episode: SeasonEpisode): Markers => rows<FileRow>(d.env, 'files').find(({ path }) => path === libraryPath(episode))?.markers ?? {};
 
 async function unitIdOf(episode: SeasonEpisode): Promise<string> {
@@ -81,7 +62,7 @@ test(
     await connectWorker(d);
     exec('worker', ['mkdir', '-p', SEASON_FOLDER]);
     for (const episode of SEASON) putInLibraryAsBrowserPlayableMp4(episode);
-    await importScannedSeason();
+    await importScannedFolder(d, 'series', FOLDER, SEASON.length);
     workId = rows<{ _id: string; title: string }>(d.env, 'works').find(({ title }) => title === 'Harbour Lights')!._id;
     await adminCalls(d).action('api/viewers:create', VIEWER);
   },

@@ -665,6 +665,42 @@ describe('the audio and subtitles a play starts with, and the track menu', () =>
     await Promise.all([dropped, kept]);
     expect(session.playback.value?.url).toBe('http://stream/v1/file/ja?t=1500.000');
   });
+
+  test('a remux that shows its frame while a later seek finds its own start does not land that seek', async () => {
+    const starts: ((seconds: number) => void)[] = [];
+    const remuxStart = (url: string) => (url.endsWith('t=0.000') ? Promise.resolve(0) : new Promise<number>((found) => starts.push(found)));
+    const { session, video } = await playingWith({ decodes: primaryHere, remuxStart }, 0, { play: tracked('a', JAPANESE_FIRST) });
+    const earlier = session.seekTo(1200);
+    starts[0]!(1200);
+    await earlier;
+    video.fire('loadedmetadata');
+
+    const later = session.seekTo(1210);
+    video.fire('seeked');
+    video.fire('playing');
+    expect([session.seekLanding.value, session.buffering.value]).toEqual([true, true]);
+
+    starts[1]!(1210);
+    await later;
+    video.fire('loadedmetadata');
+    video.fire('waiting');
+    expect(session.seekLanding.value).toBe(true);
+    video.fire('seeked');
+    video.fire('playing');
+    expect(session.seekLanding.value).toBe(false);
+  });
+
+  test('a seek back to the start of the remux already playing opens it again and lands', async () => {
+    const { session, video } = await playingWith({ decodes: primaryHere }, 0, { play: tracked('a', JAPANESE_FIRST) });
+    video.currentTime = 4;
+    video.fire('timeupdate');
+    await session.seekTo(-6);
+    expect([video.loads, session.seekLanding.value]).toEqual([1, true]);
+    video.fire('loadedmetadata');
+    video.fire('seeked');
+    video.fire('playing');
+    expect([video.currentTime, session.seekLanding.value]).toEqual([0, false]);
+  });
 });
 
 describe('Preparing for this device', () => {

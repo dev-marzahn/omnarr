@@ -14,7 +14,9 @@ import {
   after,
   afterRestore,
   compose,
+  connectWorker,
   down,
+  exec,
   exportSnapshot,
   finishSetup,
   freePort,
@@ -30,12 +32,14 @@ import {
 import {
   adminCalls,
   approveOnPhone,
+  importScannedFolder,
   PAGE_MS,
   readDeviceCode,
   saveShot,
   signedInAdmin,
   subscribeToSeasonOne,
   switchableBackend,
+  unitsOf,
   type Viewer,
 } from './viewer.ts';
 
@@ -43,6 +47,8 @@ const TV_FROM_COMMIT = '9d9ec897';
 const TV_USER_AGENT = 'Mozilla/5.0 (Linux; Android 11) AppleWebKit/537.36 Chrome/131.0.0.0 OmnarrTV/1.0';
 const TV_VIEWPORT = { width: 1920, height: 1080 };
 const HARBOUR_LIGHTS = '900001';
+const MOVIE_FOLDER = 'The Quiet Orchard (2020)';
+const SEEK_SLACK_SECONDS = 4;
 
 const makeViewer = (username: string): Viewer => ({ username, password: `e2e-${username}-${randomBytes(8).toString('hex')}` });
 const VIEWER_ONE = makeViewer('tv_alice');
@@ -311,9 +317,106 @@ const unreachableDialog = (page: Page) => page.getByRole('dialog', { name: "Can'
 const unreachableAlert = (page: Page) => page.getByRole('alert').filter({ hasText: "Can't reach omnarr" });
 const focusedText = (page: Page) => page.evaluate(() => document.activeElement?.textContent?.trim() ?? '');
 
+const holdAndroidKey = (page: Page, key: string, keydownsAtMs: number[]) =>
+  page.evaluate(
+    ({ key, keydownsAtMs }) => {
+      const send = (type: 'keydown' | 'keyup') =>
+        document.activeElement!.dispatchEvent(new KeyboardEvent(type, { key, repeat: false, bubbles: true, cancelable: true }));
+      const realNow = Date.now;
+      const pressedAt = realNow();
+      try {
+        for (const heldMs of keydownsAtMs) {
+          Date.now = () => pressedAt + heldMs;
+          send('keydown');
+        }
+        send('keyup');
+      } finally {
+        Date.now = realNow;
+      }
+    },
+    { key, keydownsAtMs },
+  );
+
+test('an arrow held on an Android TV, which marks no repeat, moves the focus at the paced rate, and separate presses each move it', async (ctx) => {
+  after(ctx, 'keys alone set a PIN');
+
+  await tvPage.waitForFunction(() => document.activeElement?.classList.contains('tv-card'));
+  await tvPage.keyboard.press('ArrowLeft');
+  const menu = tvPage.getByRole('dialog', { name: 'Menu' });
+  await menu.waitFor();
+  const focusedEntry = () => menu.getByRole('button').evaluateAll((entries) => entries.indexOf(document.activeElement as HTMLElement));
+  await expect.poll(focusedEntry).toBe(0);
+
+  await holdAndroidKey(tvPage, 'ArrowDown', [0, 50, 100]);
+  expect(await focusedEntry()).toBe(1);
+  await holdAndroidKey(tvPage, 'ArrowDown', [0, 50, 450, 500]);
+  expect(await focusedEntry()).toBe(3);
+  await tvPage.keyboard.press('ArrowUp');
+  await tvPage.keyboard.press('ArrowUp');
+  expect(await focusedEntry()).toBe(1);
+  await tvPage.keyboard.press('Escape');
+  await menu.waitFor({ state: 'detached' });
+});
+
+test('an hour-long movie is imported from the library folder', async (ctx) => {
+  after(ctx, 'a pre-epic profile ticking Jellyfin Android and Fire TV');
+
+  await connectWorker(d);
+  const path = `/data/library/movies/${MOVIE_FOLDER}`;
+  exec('worker', ['mkdir', '-p', path]);
+  const picture = ['-f', 'lavfi', '-i', 'testsrc=size=640x360:rate=5:duration=3600'];
+  const sound = ['-f', 'lavfi', '-i', 'sine=frequency=220:duration=3600'];
+  const encoded = ['-c:v', 'libx264', '-preset', 'ultrafast', '-pix_fmt', 'yuv420p', '-g', '10', '-c:a', 'aac', '-movflags', '+faststart'];
+  exec('worker', ['ffmpeg', '-v', 'error', '-nostdin', ...picture, ...sound, ...encoded, `${path}/${MOVIE_FOLDER}.mp4`]);
+  await importScannedFolder(d, 'movies', MOVIE_FOLDER, 1);
+}, 300_000);
+
+const videoTime = (page: Page) => page.locator('video').evaluate((video: HTMLVideoElement) => video.currentTime);
+const pauseButton = (page: Page) => page.getByRole('button', { name: 'Pause', exact: true });
+
+async function secondsMovedBy(page: Page, presses: () => Promise<void>): Promise<number> {
+  const from = await videoTime(page);
+  await presses();
+  return (await videoTime(page)) - from;
+}
+
+test('with the controls hidden, Left and Right seek press after press and a held one speeds up, while other buffering brings the controls up', async (ctx) => {
+  after(ctx, 'keys alone set a PIN', 'an hour-long movie is imported');
+
+  const movie = rows<{ _id: string; title: string }>(d.env, 'works').find(({ title }) => title === 'The Quiet Orchard')!;
+  const [unit] = await unitsOf(d, movie._id);
+  await tvPage.goto(`/watch/play/${unit!.unitId}?at=600`);
+  await tvPage.waitForFunction(() => (document.querySelector('video')?.currentTime ?? 0) > 600);
+
+  const pressFiveTimes = (key: string) => async () => {
+    for (let press = 0; press < 5; press++) await tvPage.keyboard.press(key);
+  };
+  const forward = await secondsMovedBy(tvPage, pressFiveTimes('ArrowRight'));
+  await tvPage.getByText('+50 s', { exact: true }).waitFor();
+  expect(Math.abs(forward - 50)).toBeLessThan(SEEK_SLACK_SECONDS);
+  expect(await pauseButton(tvPage).count()).toBe(0);
+  await tvPage.getByText('+50 s', { exact: true }).waitFor({ state: 'detached' });
+  const back = await secondsMovedBy(tvPage, pressFiveTimes('ArrowLeft'));
+  expect(Math.abs(back + 50)).toBeLessThan(SEEK_SLACK_SECONDS);
+
+  const held = await secondsMovedBy(tvPage, () => holdAndroidKey(tvPage, 'ArrowRight', [0, 50, 2000, 2050, 4000]));
+  expect(Math.abs(held - (10 + 30 + 60))).toBeLessThan(SEEK_SLACK_SECONDS);
+  const pressedAgain = await secondsMovedBy(tvPage, () => tvPage.keyboard.press('ArrowRight'));
+  expect(Math.abs(pressedAgain - 10)).toBeLessThan(SEEK_SLACK_SECONDS);
+  expect(await pauseButton(tvPage).count()).toBe(0);
+  await saveShot(tvPage, 'tv', '13-tv-seek-line.png');
+
+  await tvPage.getByText(/^\+\d+ s$/).waitFor({ state: 'detached' });
+  expect(await pauseButton(tvPage).count()).toBe(0);
+  await tvPage.locator('video').evaluate((video) => video.dispatchEvent(new Event('waiting')));
+  await pauseButton(tvPage).waitFor();
+}, 120_000);
+
 test('a TV that opens without its server says so, and Try again opens the page with the same Viewer', async (ctx) => {
   after(ctx, 'keys alone set a PIN');
 
+  await tvPage.goto('/watch');
+  await waitForTvHomeAs(tvPage, VIEWER_TWO.username);
   const backend = await switchableBackend(tvPage, d);
   await tvPage.addInitScript(() => {
     const shell = window as Window & { OmnarrTV?: { changeServer(): void }; changeServerCalls?: number };
