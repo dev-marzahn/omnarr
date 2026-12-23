@@ -29,6 +29,8 @@ jobs:
       - uses: ./.github/actions/setup-workspace
       - name: Install ffmpeg and unar
         run: sudo apt-get update && sudo apt-get install -y --no-install-recommends ffmpeg unar
+      - name: Fail a test that this change can't reach
+        run: sed -i 's/not\.toBe(normalizeTitle(/toBe(normalizeTitle(/' packages/parser/test/normalize.test.ts
       - uses: dev-marzahn/conventions/.github/flaky-tests@106.1.1
         with:
           run: bun run ready --reporter=default --reporter="$FLAKY_TESTS_REPORTER"
