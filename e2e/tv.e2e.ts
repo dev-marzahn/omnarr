@@ -400,16 +400,20 @@ async function playMovieFrom(page: Page, seconds: number): Promise<void> {
   await page.waitForFunction((from) => (document.querySelector('video')?.currentTime ?? 0) > from, seconds);
 }
 
-const nextBuffering = (page: Page) =>
-  page.locator('video').evaluate((video) => new Promise<void>((started) => video.addEventListener('waiting', () => started(), { once: true })));
+const bufferDuringNextSeek = (page: Page) =>
+  page.locator('video').evaluate((video) => video.addEventListener('seeking', () => video.dispatchEvent(new Event('waiting')), { once: true }));
 
 test('with the controls hidden, Skip intro lands without the controls or a seek line, and Right seeks straight after it', async (ctx) => {
   after(ctx, 'keys alone set a PIN', 'an hour-long movie with an intro');
 
   await playMovieFrom(tvPage, INTRO.startSeconds + 10);
   await expect.poll(() => focusedText(tvPage)).toBe('Skip intro');
-  const [, skippedTo] = await Promise.all([nextBuffering(tvPage), tvPage.keyboard.press('Enter').then(() => videoTime(tvPage))]);
-  expect(Math.abs(skippedTo - INTRO.endSeconds)).toBeLessThan(SEEK_SLACK_SECONDS);
+  await bufferDuringNextSeek(tvPage);
+  await tvPage.keyboard.press('Enter');
+  await expect
+    .poll(() => videoTime(tvPage), { timeout: PAGE_MS, message: 'Skip intro did not land: the movie does not play on from the end of the intro' })
+    .toBeGreaterThan(INTRO.endSeconds);
+  expect(await videoTime(tvPage)).toBeLessThan(INTRO.endSeconds + SEEK_SLACK_SECONDS);
   expect(await pauseButton(tvPage).count()).toBe(0);
   expect(await tvPage.getByText(SEEK_LINE_DISTANCE).count()).toBe(0);
 
