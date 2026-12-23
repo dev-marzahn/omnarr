@@ -48,7 +48,7 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
     const lines = slowTests.map(({ name, file, tookMs }) => `  ${relative(repo, file)}: "${name}" took ${tookMs} ms`);
     throw new Error(`Slow tests, over the limit of ${SLOW_TEST_LIMIT_MS} ms in two runs:\n${lines.join('\n')}`);
   }
-  if (android) run('./gradlew', ['fastCheck', ':app:lintRelease'], { cwd: join(repo, 'apps/android') });
+  if (android) run('./gradlew', ['affectedCheck'], { cwd: join(repo, 'apps/android') });
 
   console.log(`Checked the change since ${BASE}: format, lint, types and ${everyTest ? 'every test' : 'the tests it reaches'}.`);
   if (!nuxtBuild) console.log('Skipped the Nuxt build: the change reaches nothing it builds from.');

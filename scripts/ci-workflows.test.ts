@@ -327,6 +327,13 @@ describe('ci.yml', () => {
   });
 });
 
+it('release-build.yml builds the TV app on every pull request and merge group, so its required check is never skipped', () => {
+  const workflow = loadWorkflow('release-build.yml');
+  expect(workflow.on).toEqual({ pull_request: null, merge_group: null });
+  const { name, if: condition, needs } = expectJob(workflow, 'release');
+  expect({ name, condition, needs }).toEqual({});
+});
+
 describe('release.yml', () => {
   const release = loadWorkflow('release.yml');
   const resolveNightly = expectJobSteps(release, 'preflight').find(({ id }) => id === 'nightly');
