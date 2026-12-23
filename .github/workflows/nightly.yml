@@ -64,7 +64,7 @@ jobs:
   version:
     needs: plan
     if: needs.plan.outputs.run == 'true'
-    uses: dev-marzahn/conventions/.github/workflows/prerelease-version.yml@106.1.1
+    uses: dev-marzahn/conventions/.github/workflows/prerelease-version.yml@106.1.2
 
   build:
     needs: version
@@ -130,7 +130,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
       - uses: ./.github/actions/setup-workspace
-      - uses: dev-marzahn/conventions/.github/android-signing@106.1.1
+      - uses: dev-marzahn/conventions/.github/android-signing@106.1.2
         env:
           ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
           ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
@@ -160,7 +160,7 @@ jobs:
     if: needs.plan.outputs.run == 'true'
     permissions:
       contents: read
-    uses: dev-marzahn/conventions/.github/workflows/smoke.yml@106.1.1
+    uses: dev-marzahn/conventions/.github/workflows/smoke.yml@106.1.2
     with:
       channel: nightly
       application-id: dev.marzahn.omnarr.tv
@@ -266,7 +266,7 @@ jobs:
     needs: [version, tv-walk, assets]
     permissions:
       contents: write
-    uses: dev-marzahn/conventions/.github/workflows/publish-prerelease.yml@106.1.1
+    uses: dev-marzahn/conventions/.github/workflows/publish-prerelease.yml@106.1.2
     with:
       channel: nightly
       built-version: ${{ needs.version.outputs.version }}

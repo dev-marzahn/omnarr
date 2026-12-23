@@ -736,6 +736,11 @@ describe('workflow invariants', () => {
     ]);
   });
 
+  it('a finished canary or nightly starts the retry, under the name each has', () => {
+    const channels = ['canary.yml', 'nightly.yml'].map((fileName) => loadWorkflow(fileName).name);
+    expect(loadWorkflow('retry.yml').on).toEqual({ workflow_run: { workflows: channels, types: ['completed'] } });
+  });
+
   it('both channels build, walk and publish with the same tagged workflow release', () => {
     const shared = 'dev-marzahn/conventions/.github/workflows';
     const pin = expectJob(loadWorkflow('canary.yml'), 'version').uses?.split('@')[1];

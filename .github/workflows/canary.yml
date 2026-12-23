@@ -16,13 +16,13 @@ concurrency:
 jobs:
   version:
     if: github.ref == 'refs/heads/main'
-    uses: dev-marzahn/conventions/.github/workflows/prerelease-version.yml@106.1.1
+    uses: dev-marzahn/conventions/.github/workflows/prerelease-version.yml@106.1.2
 
   tv-walk:
     name: Walk through the TV app
     permissions:
       contents: read
-    uses: dev-marzahn/conventions/.github/workflows/smoke.yml@106.1.1
+    uses: dev-marzahn/conventions/.github/workflows/smoke.yml@106.1.2
     with:
       channel: canary
       application-id: dev.marzahn.omnarr.tv
@@ -43,7 +43,7 @@ jobs:
     environment: canary
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-      - uses: dev-marzahn/conventions/.github/android-signing@106.1.1
+      - uses: dev-marzahn/conventions/.github/android-signing@106.1.2
         env:
           ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
           ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
@@ -81,7 +81,7 @@ jobs:
     needs: [version, tv-walk, assets]
     permissions:
       contents: write
-    uses: dev-marzahn/conventions/.github/workflows/publish-prerelease.yml@106.1.1
+    uses: dev-marzahn/conventions/.github/workflows/publish-prerelease.yml@106.1.2
     with:
       channel: canary
       built-version: ${{ needs.version.outputs.version }}
