@@ -5,8 +5,6 @@
 #
 #   docker build -f apps/web/Dockerfile -t omnarr-web .
 
-ARG OMNARR_VERSION=0.0.0-dev
-
 FROM oven/bun:1.4.4 AS build
 WORKDIR /src
 # Every workspace's manifest, so the lockfile resolves; then the sources.
@@ -25,8 +23,7 @@ RUN bun install --frozen-lockfile --ignore-scripts --filter @omnarr/web
 COPY tsconfig.json vite.config.ts ./
 COPY packages packages
 COPY apps/web apps/web
-ARG OMNARR_VERSION
-RUN cd apps/web && VITE_OMNARR_VERSION="${OMNARR_VERSION:?}" bunx nuxt build
+RUN cd apps/web && bunx nuxt build
 # /licenses: the bundled npm packages' notices, and the platform's own licence.
 COPY LICENSE ./
 COPY scripts/notices.ts scripts/
@@ -34,7 +31,7 @@ RUN mkdir licenses && cp LICENSE licenses/LICENSE \
   && bun scripts/notices.ts --workspace @omnarr/web --root /src --out licenses/THIRD_PARTY_NOTICES.md
 
 FROM node:24-trixie-slim
-ARG OMNARR_VERSION
+ARG OMNARR_VERSION=0.0.0-dev
 WORKDIR /app
 COPY --from=build /src/apps/web/.output ./.output
 COPY --from=build /src/licenses /licenses
@@ -42,9 +39,9 @@ USER node
 ENV NODE_ENV=production \
   HOST=0.0.0.0 \
   PORT=3000 \
-  NUXT_PUBLIC_OMNARR_VERSION=$OMNARR_VERSION
+  APP_VERSION=$OMNARR_VERSION
 EXPOSE 3000
 LABEL org.opencontainers.image.version=$OMNARR_VERSION \
   org.opencontainers.image.source=https://github.com/dev-marzahn/omnarr \
   org.opencontainers.image.licenses=GPL-3.0-only
-CMD ["node", ".output/server/index.mjs"]
+CMD ["sh", "-c", "NUXT_PUBLIC_OMNARR_VERSION=$APP_VERSION NUXT_PUBLIC_OMNARR_CHANNEL=$APP_CHANNEL exec node .output/server/index.mjs"]

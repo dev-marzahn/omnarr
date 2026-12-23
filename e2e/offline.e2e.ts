@@ -2,7 +2,7 @@ import type { CreateViewerResult, LibraryList, OfflineWatchEntry, ScanImportResp
 import { chromium, devices, type Browser, type BrowserContext, type CDPSession, type Locator, type Page } from 'playwright';
 import { afterAll, beforeAll, expect, test } from 'vite-plus/test';
 
-import { rebuiltWebRelease } from './releases.ts';
+import { promotedWebRelease, rebuiltWebRelease, type Release } from './releases.ts';
 import {
   after,
   compose,
@@ -204,10 +204,16 @@ const hasNewerBuildWaiting = (page: Page): Promise<boolean> => page.evaluate(asy
 
 const buildOf = (page: Page): Promise<string> => page.evaluate<string>('window.__NUXT__.config.app.buildId');
 
-async function serveChangedWebBuild(): Promise<void> {
-  useRelease(rebuiltWebRelease());
+const keptOnPhone = (page: Page): Promise<{ workers: number; apps: number }> =>
+  page.evaluate(async () => ({
+    workers: (await navigator.serviceWorker.getRegistrations()).length,
+    apps: (await caches.keys()).filter((name) => name.startsWith('omnarr-app-')).length,
+  }));
+
+async function serveWeb(release: Release): Promise<void> {
+  useRelease(release);
   compose(['up', '-d', '--wait', '--no-deps', 'web']);
-  await waitFor('the changed web build to be served', async () => (await fetch(d.webUrl)).ok || undefined, PAGE_MS, 500);
+  await waitFor(`the web app ${release.version} to be served`, async () => (await fetch(d.webUrl)).ok || undefined, PAGE_MS, 500);
 }
 
 const loadedAt = (page: Page): Promise<number> => page.evaluate(() => performance.timeOrigin);
@@ -533,7 +539,7 @@ test(
   async (ctx) => {
     after(ctx, 'without a network, omnarr opens');
     await travellingPhone.setOffline(true);
-    await serveChangedWebBuild();
+    await serveWeb(rebuiltWebRelease());
 
     const page = await coldStart(travellingPhone);
     await page.waitForURL((url) => url.pathname === '/watch/downloads');
@@ -569,6 +575,30 @@ test(
     const signedOut = await coldStart(travellingPhone);
     await signedOut.getByRole('heading', { name: 'Sign in to omnarr' }).waitFor();
     expect(new URL(signedOut.url()).pathname).toBe('/login');
+  },
+  TEST_MS,
+);
+
+test(
+  'once the same web image is started as a release, the phone that kept omnarr drops it',
+  async (ctx) => {
+    after(ctx, 'without a network, omnarr opens');
+    await travellingPhone.setOffline(false);
+    const kept = await keptOnPhone(await coldStart(travellingPhone));
+    expect(kept.workers).toBe(1);
+    expect(kept.apps).toBeGreaterThan(0);
+
+    await serveWeb(promotedWebRelease());
+    const released = await coldStart(travellingPhone);
+    await expect.poll(() => hasNewerBuildWaiting(released), { timeout: PAGE_MS }).toBe(true);
+    await waitFor(
+      'the phone to drop omnarr',
+      async () => {
+        const { workers, apps } = await keptOnPhone(await coldStart(travellingPhone));
+        return workers + apps === 0 || undefined;
+      },
+      PAGE_MS,
+    );
   },
   TEST_MS,
 );

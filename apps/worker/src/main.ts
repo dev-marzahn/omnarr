@@ -219,7 +219,7 @@ const worker = startWorker({
         fetch: siteFetch,
       },
       bundle: {
-        worker: { workerId, protocolVersion: backend.protocolVersion, ...(process.env.OMNARR_VERSION ? { version: process.env.OMNARR_VERSION } : {}) },
+        worker: { workerId, protocolVersion: backend.protocolVersion, ...(process.env.APP_VERSION ? { version: process.env.APP_VERSION } : {}) },
         logs,
       },
     }),

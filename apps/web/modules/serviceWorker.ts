@@ -4,10 +4,9 @@ import { join, relative, sep } from 'node:path';
 import { defineNuxtModule } from 'nuxt/kit';
 import { build } from 'vite-plus';
 
-import { featuresOfBuild } from '../lib/features';
 import type { AppBuild } from '../serviceWorker/keptApp';
 
-const WORKER = 'sw.js';
+const WORKERS = ['keep', 'remove'];
 const NAMES_THE_NEWEST_BUILD = '/_nuxt/builds/latest.json';
 
 async function publicFiles(directory: string): Promise<string[]> {
@@ -17,22 +16,26 @@ async function publicFiles(directory: string): Promise<string[]> {
 }
 
 export default defineNuxtModule((_options, nuxt) => {
-  const { offlineDownloads } = featuresOfBuild(nuxt.options.dev);
-  const entry = join(nuxt.options.rootDir, 'serviceWorker', offlineDownloads ? 'keep.ts' : 'remove.ts');
+  const outDir = join(nuxt.options.buildDir, 'serviceWorker');
+
+  nuxt.hook('nitro:config', (nitro) => {
+    nitro.serverAssets = [...(nitro.serverAssets ?? []), { baseName: 'serviceWorker', dir: outDir }];
+  });
 
   nuxt.hook('nitro:build:public-assets', async (nitro) => {
-    const { publicDir } = nitro.options.output;
-    const app: AppBuild = { id: nuxt.options.buildId, files: await publicFiles(publicDir) };
-    await build({
-      configFile: false,
-      logLevel: 'warn',
-      publicDir: false,
-      define: { APP_BUILD: JSON.stringify(app) },
-      build: {
-        outDir: publicDir,
-        emptyOutDir: false,
-        rolldownOptions: { input: entry, output: { format: 'iife', entryFileNames: WORKER } },
-      },
-    });
+    const app: AppBuild = { id: nuxt.options.buildId, files: await publicFiles(nitro.options.output.publicDir) };
+    const buildWorker = (name: string) =>
+      build({
+        configFile: false,
+        logLevel: 'warn',
+        publicDir: false,
+        define: { APP_BUILD: JSON.stringify(app) },
+        build: {
+          outDir,
+          emptyOutDir: false,
+          rolldownOptions: { input: join(nuxt.options.rootDir, 'serviceWorker', `${name}.ts`), output: { format: 'iife', entryFileNames: `${name}.js` } },
+        },
+      });
+    await Promise.all(WORKERS.map(buildWorker));
   });
 });
