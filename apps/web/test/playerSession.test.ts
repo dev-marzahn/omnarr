@@ -893,6 +893,24 @@ describe('the Player session', () => {
     expect(new Set(savedPositions)).toEqual(new Set([3600]));
   });
 
+  test('a page closed before the save at the end was answered saves the end again, in a way that outlives the page', async () => {
+    const outlivesPage: number[] = [];
+    const { session, video } = await playingWith(
+      {
+        savePosition: () => new Promise<never>(() => undefined),
+        savePositionAsPageCloses: (seconds) => {
+          outlivesPage.push(seconds);
+          return Promise.resolve({ watched: true, resumeSeconds: null });
+        },
+      },
+      3599,
+      { play: dto('/v1/file/a') },
+    );
+    video.fire('ended');
+    void session.saveAsPageCloses();
+    expect(outlivesPage).toEqual([3600]);
+  });
+
   test('a link that was still renewing does not bring a finished play back', async () => {
     const answers: ((result: PlayResult) => void)[] = [];
     const play = () => new Promise<PlayResult>((answer) => answers.push(answer));

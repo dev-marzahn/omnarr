@@ -22,6 +22,7 @@ export function usePlayer(from: Readonly<Ref<PlayFrom<Id<'units'>>>>, video: Rea
   const streamed = (unitId: Id<'units'>): PlayerLinks => ({
     play: () => leaveOnSignOut(() => play({ unitId })),
     savePosition: (seconds) => leaveOnSignOut(() => savePosition({ unitId, seconds })),
+    savePositionAsPageCloses: (seconds) => $convex.mutationOutlivingPage(api.api.player.savePosition, { unitId, seconds }),
     streamUrl: (url) => streamFileUrl(url, stream),
     decodes: decodesHere,
     settledHeight: browserSettledHeight,
@@ -46,7 +47,7 @@ export function usePlayer(from: Readonly<Ref<PlayFrom<Id<'units'>>>>, video: Rea
   function saveOnHide() {
     if (document.visibilityState === 'hidden') void current.value.save();
   }
-  const saveOnLeave = () => void current.value.save();
+  const saveOnLeave = () => void current.value.saveAsPageCloses();
 
   onMounted(() => {
     document.addEventListener('visibilitychange', saveOnHide);

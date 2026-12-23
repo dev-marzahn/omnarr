@@ -116,12 +116,9 @@ async function movePinFocusToDigit(page: Page, digit: string): Promise<void> {
       if (!(active instanceof HTMLElement) || !(target instanceof HTMLElement)) {
         throw new Error(`Missing active or target PIN key for ${targetDigit}`);
       }
-      const a = active.getBoundingClientRect();
-      const b = target.getBoundingClientRect();
-      const dx = b.left - a.left;
-      const dy = b.top - a.top;
-      if (dy < -1) return 'ArrowUp';
-      if (Math.abs(dx) > 1) return dx > 0 ? 'ArrowRight' : 'ArrowLeft';
+      const dx = target.offsetLeft - active.offsetLeft;
+      if (target.offsetTop < active.offsetTop) return 'ArrowUp';
+      if (dx !== 0) return dx > 0 ? 'ArrowRight' : 'ArrowLeft';
       return 'ArrowDown';
     }, digit);
     if (key === null) return;
