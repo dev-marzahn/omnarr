@@ -5,7 +5,7 @@
 #
 #   docker build -f apps/web/Dockerfile -t omnarr-web .
 
-FROM oven/bun:1.4.4 AS build
+FROM oven/bun:1.5.0 AS build
 WORKDIR /src
 # Every workspace's manifest, so the lockfile resolves; then the sources.
 COPY package.json bun.lock ./

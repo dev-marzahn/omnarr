@@ -10,7 +10,7 @@
 # the catalog's @dev-marzahn/convex-release version; `convex-release bundle`
 # refuses another. Bump all three together.
 
-FROM oven/bun:1.4.4 AS build
+FROM oven/bun:1.5.0 AS build
 WORKDIR /src
 # Every workspace's manifest, so the lockfile resolves; then the sources.
 COPY package.json bun.lock ./
