@@ -1,8 +1,10 @@
 // The Issues page's wording and structure: each Issue's title, context and
 // explanation, its fix buttons and their confirms, the tabs and the class
 // filter. Kept in .ts so the type checker sees it.
-import type { FailureClass, FailureCode, FixAction, IssueList, IssueRow } from '@omnarr/contracts';
+import type { FailureClass, FailureCode, FixAction, IssueInProgress, IssueList, IssueRow } from '@omnarr/contracts';
 
+import { downloadLine } from './downloads';
+import { progressName } from './progressName';
 import type { BadgeColor } from './unitStates';
 
 const TITLES: Record<FailureCode, string> = {
@@ -72,6 +74,21 @@ export function issueContext(row: IssueRow, formatTime: (ms: number) => string):
   if (!unit) return since;
   if (unit.workKind === 'movie') return `${unit.workTitle}${unit.year !== undefined ? ` (${unit.year})` : ''} · Movie · ${since}`;
   return `${unit.workTitle} · ${episodeLabel(unit)}${unit.title ? ` ${unit.title}` : ''} · ${since}`;
+}
+
+const FIX_STAGES: Record<IssueInProgress['stage'], string> = {
+  searching: 'Searching for a release',
+  grabbed: 'Sending to the download client',
+  downloading: 'Downloading',
+  repairUnpack: 'Repair / unpack',
+  importing: 'Importing',
+  preparing: 'Preparing',
+};
+
+export function issueFixProgress({ stage, download }: IssueInProgress): { text: string; percent?: number } {
+  if (!download) return { text: FIX_STAGES[stage] };
+  const { stage: downloadStage, line, ...percent } = downloadLine(download);
+  return { text: progressName(downloadStage, line), ...percent };
 }
 
 /** Where a unit-scope Issue's item is: the episode page, or a movie's Work page. */

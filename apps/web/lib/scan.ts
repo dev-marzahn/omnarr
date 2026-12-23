@@ -65,7 +65,7 @@ export function scanView(status: ScanStatus): ScanView {
     case 'reading': {
       const progress = run.progress;
       const percent = progress ? { percent: Math.floor(progress.fraction * 100) } : {};
-      const text = progress?.detail ? `${progress.detail} files` : progress ? `${percent.percent} %` : 'Waiting for the worker';
+      const text = progress ? (progress.detail ?? `${percent.percent} %`) : 'Waiting for the worker';
       return { kind: 'reading', title: 'Reading the library folders…', progress: { text, ...percent }, description: LEAVE };
     }
     case 'matching':
