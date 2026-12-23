@@ -37,17 +37,7 @@ onScopeDispose(() => clearTimeout(slowTimer));
 const heading = useTemplateRef('heading');
 const list = useTemplateRef('list');
 const shownIds = computed(() => groups.value.flatMap((group) => group.downloads.map(({ title }) => title.unitId)));
-watch(
-  shownIds,
-  (now, before) => {
-    const removedAt = before.findIndex((unitId) => !now.includes(unitId));
-    if (removedAt < 0 || document.activeElement !== document.body) return;
-    const entries = list.value?.querySelectorAll('li') ?? [];
-    const next = entries[Math.min(removedAt, entries.length - 1)] ?? heading.value;
-    next?.focus();
-  },
-  { flush: 'post' },
-);
+useEntryFocus({ shownIds, list, heading });
 
 const asking = shallowRef<PlayerUnitRow>();
 const askOpen = ref(false);
@@ -60,7 +50,13 @@ function askResume(unit: PlayerUnitRow) {
 <template>
   <div>
     <div class="flex items-baseline justify-between gap-3">
-      <h1 ref="heading" tabindex="-1" class="text-xl font-bold text-highlighted outline-none">On this phone</h1>
+      <h1
+        ref="heading"
+        tabindex="-1"
+        class="scroll-mt-24 rounded-sm text-xl font-bold text-highlighted focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
+      >
+        On this phone
+      </h1>
       <p v-if="usage.ownBytes > 0" class="shrink-0 text-sm text-muted tabular-nums">{{ sizeOf(usage.ownBytes) }} used</p>
     </div>
     <p role="status" class="sr-only">{{ announced }}</p>

@@ -2,7 +2,7 @@ import type { PlayerUnitRow } from '@omnarr/contracts';
 import { describe, expect, test } from 'vite-plus/test';
 
 import type { OfflineDownload, OfflineStatus } from '../lib/offline/downloads';
-import { entryLook, entryMenu, newlyFinished, offlineGroups } from '../lib/offlineList';
+import { entryInPlaceOf, entryLook, entryMenu, newlyFinished, offlineGroups } from '../lib/offlineList';
 import { viewOf } from '../lib/offlineLooks';
 import { downloadOf, title, unitId } from './offlineFakes';
 
@@ -48,6 +48,19 @@ describe('the list "On this phone"', () => {
     expect(newlyFinished([done], [running])).toBe(done);
     expect(newlyFinished([done], [])).toBeUndefined();
     expect(newlyFinished([done], [done])).toBeUndefined();
+  });
+
+  test.each([
+    ['moved to the end', ['b', 'c', 'a'], 'a'],
+    ['removed', ['b', 'c'], 'b'],
+    ['removed together with the next one', ['c'], 'c'],
+    ['removed with all the others', [], undefined],
+  ])('who gets the focus of an entry that is %s', (_case, now, focused) => {
+    expect(entryInPlaceOf(unitId('a'), ['a', 'b', 'c'].map(unitId), now.map(unitId))).toBe(focused);
+  });
+
+  test('the entry above gets the focus of the last one when that is removed', () => {
+    expect(entryInPlaceOf(unitId('c'), ['a', 'b', 'c'].map(unitId), ['a', 'b'].map(unitId))).toBe('b');
   });
 
   test.each([

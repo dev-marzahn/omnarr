@@ -1,5 +1,5 @@
 import type { LibraryList, ScanImportResponse, ScanRunState, ScanStatus, UnitState } from '@omnarr/contracts';
-import { chromium, devices, type Browser, type CDPSession, type Page } from 'playwright';
+import { chromium, devices, type Browser, type CDPSession, type Locator, type Page } from 'playwright';
 import { afterAll, beforeAll, expect, test } from 'vite-plus/test';
 
 import { after, connectWorker, down, exec, runInternal, startStreamService, stopStreamService, up, waitFor, type Deployment } from './stack.ts';
@@ -19,6 +19,7 @@ const PHONE_BYTES_PER_SECOND = 2_000_000;
 const UNLIMITED = -1;
 const CUT_FROM_PERCENT = 40;
 const SECOND_MISS_CONFIRMS_AFTER_MS = 1_000;
+const MOST_TABS = 20;
 const TEST_MS = 180_000;
 const ENDED_SCAN_STATES: ScanRunState[] = ['ready', 'failed', 'cancelled'];
 const MONITORED_WITH_ITS_FILE_MISSING: UnitState = 'failed';
@@ -116,6 +117,27 @@ async function playsAndSeeksFromPhone(page: Page): Promise<void> {
   await page.waitForFunction((from) => (document.querySelector('video')?.currentTime ?? 0) > from, soughtTo);
 }
 
+const deleteStoredFiles = (page: Page): Promise<void> =>
+  page.evaluate(async () => {
+    const files = await (await navigator.storage.getDirectory()).getDirectoryHandle('offline');
+    for await (const name of files.keys()) await files.removeEntry(name);
+  });
+
+const entryUnder = (page: Page, group: 'Downloading' | 'Finished'): Locator =>
+  page.locator('section', { has: page.getByRole('heading', { name: group, exact: true }) }).getByRole('listitem');
+
+const isFocused = (element: Locator): Promise<boolean> => element.evaluate((node) => node === document.activeElement);
+
+async function tabTo(control: Locator): Promise<void> {
+  for (let presses = 0; presses < MOST_TABS && !(await isFocused(control)); presses++) await control.page().keyboard.press('Tab');
+  expect(await isFocused(control)).toBe(true);
+}
+
+async function expectFocusRing(element: Locator): Promise<void> {
+  await expect.poll(() => isFocused(element), { timeout: PAGE_MS }).toBe(true);
+  expect(await element.evaluate((node) => getComputedStyle(node).outlineStyle)).toBe('solid');
+}
+
 test('a movie is in the library, and a Viewer signs in on an Android phone', async () => {
   await connectWorker(d);
   exec('worker', ['mkdir', '-p', `/data/library/movies/${MOVIE_FOLDER}`]);
@@ -124,6 +146,40 @@ test('a movie is in the library, and a Viewer signs in on an Android phone', asy
   await adminCalls(d).action('api/viewers:create', VIEWER);
   phone = await signedInViewer(browser, d, VIEWER, devices['Pixel 7']);
 }, 300_000);
+
+test(
+  'keyboard focus stays on a movie downloaded again until it is removed, then goes to the head',
+  async (ctx) => {
+    after(ctx, 'a movie is in the library');
+    const page = await signedInViewer(browser, d, VIEWER, devices['Pixel 7']);
+    await page.goto(moviePage());
+    await page.getByRole('button', { name: /^Download/ }).click();
+    await page.getByRole('main').getByText('On this phone', { exact: true }).waitFor();
+    await deleteStoredFiles(page);
+
+    await page.goto('/watch/downloads');
+    const network = await page.context().newCDPSession(page);
+    await limitDownload(network, PHONE_BYTES_PER_SECOND);
+    await tabTo(page.getByRole('button', { name: `Download again: ${MOVIE}` }));
+    await page.keyboard.press('Enter');
+    await expectFocusRing(entryUnder(page, 'Downloading'));
+
+    await limitDownload(network, UNLIMITED);
+    await expectFocusRing(entryUnder(page, 'Finished'));
+
+    await tabTo(page.getByRole('button', { name: `More for ${MOVIE}` }));
+    await page.keyboard.press('Enter');
+    await page.getByRole('menu').waitFor();
+    await page.keyboard.press('End');
+    await page.keyboard.press('Enter');
+    await page.getByRole('dialog', { name: 'Remove from this phone?' }).waitFor();
+    await tabTo(page.getByRole('button', { name: 'Remove', exact: true }));
+    await page.keyboard.press('Enter');
+    await expectFocusRing(page.getByRole('heading', { name: 'On this phone', exact: true }));
+    await page.context().close();
+  },
+  TEST_MS,
+);
 
 test(
   "a download cut off halfway carries on by byte range and ends with the library file's bytes",
