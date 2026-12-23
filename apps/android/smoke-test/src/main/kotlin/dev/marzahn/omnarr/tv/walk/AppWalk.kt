@@ -1,29 +1,101 @@
 package dev.marzahn.omnarr.tv.walk
 
-import android.content.Intent
 import androidx.test.ext.junit.runners.AndroidJUnit4
-import androidx.test.platform.app.InstrumentationRegistry
 import androidx.test.uiautomator.By
-import androidx.test.uiautomator.UiDevice
-import androidx.test.uiautomator.Until
-import org.junit.Assert.assertNotNull
 import org.junit.Test
 import org.junit.runner.RunWith
 
-private const val APPLICATION_ID = "dev.marzahn.omnarr.tv"
-private const val FIRST_SCREEN_TIMEOUT_MS = 10_000L
-
 @RunWith(AndroidJUnit4::class)
 class AppWalk {
-    @Test
-    fun opensOnTheAddressScreen() {
-        val instrumentation = InstrumentationRegistry.getInstrumentation()
-        val context = instrumentation.context
-        val launch = checkNotNull(context.packageManager.getLaunchIntentForPackage(APPLICATION_ID))
-        context.startActivity(launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+    private val app = AppOnScreen()
 
-        val title = UiDevice.getInstance(instrumentation)
-            .wait(Until.findObject(By.text("Connect to omnarr")), FIRST_SCREEN_TIMEOUT_MS)
-        assertNotNull("The address screen never showed", title)
+    @Test
+    fun walksTheMainScreensWithTheRemote() {
+        startForTheFirstTime()
+        tryAnotherServersAddress()
+        connectToTheServer()
+        moveOnThePlayerPage()
+        playAVideoInFullScreen()
+        leaveTheVideo()
+        openAPageThatFails()
+        tryAgain()
+        openChangeServer()
+        startForTheSecondTime()
+    }
+
+    private fun startForTheFirstTime() = app.step("Start for the first time") {
+        forgetEverything()
+        coldStart()
+        waitFor(By.text("Connect to omnarr"))
+    }
+
+    private fun tryAnotherServersAddress() = app.step("Try the address of another server") {
+        connectTo("router.test")
+        waitFor(By.text("router.test isn't an omnarr server."))
+    }
+
+    private fun connectToTheServer() = app.step("Connect to the server") {
+        connectTo("omnarr.test")
+        waitForThePlayerPage()
+    }
+
+    private fun moveOnThePlayerPage() = app.step("Move on the Player page") {
+        press(RemoteKey.DOWN)
+        waitForFocusOn("Break the server")
+        press(RemoteKey.UP)
+        waitForFocusOn("Play video")
+    }
+
+    private fun playAVideoInFullScreen() = app.step("Play a video in full screen") {
+        press(RemoteKey.CENTER)
+        waitFor(view("fullscreen_container").hasDescendant(By.text("Video playing")))
+    }
+
+    private fun leaveTheVideo() = app.step("Leave the video with Back") {
+        press(RemoteKey.BACK)
+        waitFor(By.text("Video paused"))
+        waitForThePlayerPage()
+    }
+
+    private fun openAPageThatFails() = app.step("Open a page that fails to load") {
+        press(RemoteKey.DOWN)
+        waitForFocusOn("Break the server")
+        press(RemoteKey.CENTER)
+        waitFor(By.text("Can't reach omnarr"))
+        waitFor(By.text("Server returned HTTP 503."))
+    }
+
+    private fun tryAgain() = app.step("Try again") {
+        waitForFocusOn("Try again")
+        press(RemoteKey.CENTER)
+        waitForThePlayerPage()
+    }
+
+    private fun openChangeServer() = app.step("Open \"Change server\"") {
+        press(RemoteKey.DOWN)
+        waitForFocusOn("Break the server")
+        press(RemoteKey.DOWN)
+        waitForFocusOn("Change server")
+        press(RemoteKey.CENTER)
+        waitFor(By.text("Connect to omnarr"))
+        waitForFocusOn("http://omnarr.test")
+    }
+
+    private fun startForTheSecondTime() = app.step("Start for the second time") {
+        coldStart()
+        waitForThePlayerPage()
+    }
+
+    private fun AppOnScreen.connectTo(address: String) {
+        waitFor(view("address_input").focused(true)).text = address
+        waitForFocusOn(address)
+        press(RemoteKey.DOWN)
+        waitForFocusOn("Continue")
+        press(RemoteKey.CENTER)
+    }
+
+    private fun AppOnScreen.waitForThePlayerPage() {
+        waitFor(By.text("Fake Player"))
+        waitForFocusOn("Play video")
     }
 }

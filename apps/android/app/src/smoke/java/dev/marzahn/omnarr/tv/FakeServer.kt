@@ -9,8 +9,10 @@ import java.net.UnknownHostException
 
 object FakeServer : ServerAccess {
     private const val ADDRESS = "http://omnarr.test"
+    private const val OTHER_SERVER_ADDRESS = "http://router.test"
 
     private val pages = mapOf(
+        "$OTHER_SERVER_ADDRESS/watch" to FakePage("text/html", file = "other-server.html"),
         "$ADDRESS/watch" to FakePage("text/html", file = "watch.html"),
         "$ADDRESS/watch/video.webm" to FakePage("video/webm", file = "video.webm"),
         "$ADDRESS/watch/unavailable" to FakePage(
