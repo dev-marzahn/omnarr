@@ -7,15 +7,16 @@ import {
   type PlayResult,
   type PlaySourceFormat,
   type ViewerPreferences,
-  type WatchResult,
+  type WatchTimeline,
 } from '@omnarr/contracts';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vite-plus/test';
 
 import type { OfflinePlayback } from '../lib/offline/downloads';
+import { ANSWERS_WITHIN_MS } from '../lib/offline/timing';
 import { DROPPED_AFTER_MS, SAVE_EVERY_MS } from '../lib/player';
 import { READ_EVERY_MS, STEP_UP_AFTER_MS } from '../lib/playerAuto';
-import { ANSWERS_WITHIN_MS, copySession, type CopyServer } from '../lib/playerCopy';
-import type { PlayOn, SavePosition } from '../lib/playerSession';
+import { copySession, type CopyServer } from '../lib/playerCopy';
+import type { PlayOn } from '../lib/playerSession';
 import { skipAt } from '../lib/skip';
 import { streamFileUrl } from '../lib/urls';
 import { FakeVideo } from './fakePlayer';
@@ -83,14 +84,14 @@ function openPlayer(openCopy: Opens, { startAt = 0, playOn, ...overrides }: Play
   const settled: number[] = [];
   const play = vi.fn(() => Promise.resolve(streamed()));
   const remuxStart = vi.fn(() => Promise.resolve(0));
-  const savePosition: SavePosition = (seconds) => {
-    saved.push(seconds);
-    return Promise.resolve({ watched: seconds > 3400, resumeSeconds: null });
-  };
   const server: CopyServer = {
     play,
-    savePosition,
-    savePositionAsPageCloses: savePosition,
+    keepPosition: (seconds) => {
+      saved.push(seconds);
+      return Promise.resolve();
+    },
+    hasAllThatWasKept: () => true,
+    savePositionAsPageCloses: () => Promise.resolve(undefined),
     streamUrl: (url) => streamFileUrl(url, 'http://stream'),
     decodes: (format) => format?.video.codec === 'h264',
     settledHeight: { get: () => settled.at(-1), set: (height) => settled.push(height) > 0 },
@@ -142,7 +143,7 @@ describe('a title on this phone', () => {
     expect(session.playback.value?.url).toBe(copy.source.url);
   });
 
-  test('counts as played on the server, which hears of its position and its end', async () => {
+  test('counts as played on the server, and the phone keeps its position and its end', async () => {
     const { session, video, play, saved } = await playing(() => Promise.resolve(copyOnPhone()));
     expect(play).toHaveBeenCalledOnce();
     video.currentTime = 12;
@@ -215,18 +216,46 @@ describe('a title on this phone', () => {
     expect(failing.playback.value?.subtitle?.language).toBe('en');
   });
 
-  test('sends each position at once, so the last one before leaving is not lost', async () => {
-    const sent: number[] = [];
-    const savePosition = (seconds: number) => {
-      sent.push(seconds);
+  test('keeps each position at once, also as the page closes, and shows the end while the phone is still storing them', async () => {
+    const kept: number[] = [];
+    const sentAsPageCloses: number[] = [];
+    const keepPosition = (seconds: number) => {
+      kept.push(seconds);
       return never();
     };
-    const { session, video } = await playing(() => Promise.resolve(copyOnPhone()), { savePosition });
-    for (const at of [10, 20]) {
-      video.currentTime = at;
-      void session.save();
-    }
-    expect(sent).toEqual([10, 20]);
+    const savePositionAsPageCloses = (seconds: number) => {
+      sentAsPageCloses.push(seconds);
+      return never();
+    };
+    const { session, video } = await playing(() => Promise.resolve(copyOnPhone()), { keepPosition, savePositionAsPageCloses });
+    video.currentTime = 10;
+    void session.save();
+    video.currentTime = 20;
+    void session.saveAsPageCloses();
+    expect(kept).toEqual([10, 20]);
+    expect(sentAsPageCloses).toEqual([20]);
+    video.fire('ended');
+    await vi.advanceTimersByTimeAsync(0);
+    expect(session.endedWatched.value).toBe(true);
+  });
+
+  test('keeps positions with the length and the credits of what plays: the copy, then the stream', async () => {
+    const timelines: WatchTimeline[] = [];
+    const { session, video } = await playing(opensOnce(copyOnPhone({ markers: MARKERS })), {
+      keepPosition: (_seconds, { durationSeconds, markers }) => {
+        timelines.push({ durationSeconds, markers });
+        return Promise.resolve();
+      },
+      play: () => Promise.resolve(streamed({ durationSeconds: 3700 })),
+    });
+    void session.save();
+    video.fire('error');
+    await vi.advanceTimersByTimeAsync(0);
+    void session.save();
+    expect(timelines).toEqual([
+      { durationSeconds: 3600, markers: MARKERS },
+      { durationSeconds: 3700, markers: {} },
+    ]);
   });
 
   test('leaves a height the Viewer picked for the next title that streams', async () => {
@@ -270,43 +299,6 @@ describe('without a connection to the server', () => {
     void session.start();
     await vi.advanceTimersByTimeAsync(3 * ANSWERS_WITHIN_MS);
     expect(session.playback.value?.url).toBe(copy.source.url);
-  });
-
-  function savesUnanswered() {
-    const sent: { seconds: number; answer: () => void }[] = [];
-    const savePosition = (seconds: number) =>
-      new Promise<WatchResult>((resolve) => sent.push({ seconds, answer: () => resolve({ watched: false, resumeSeconds: seconds }) }));
-    return { sent, savePosition };
-  }
-
-  test('one position is on its way, the newest follows, and the end still shows', async () => {
-    const { sent, savePosition } = savesUnanswered();
-    const { session, video } = await playing(() => Promise.resolve(copyOnPhone()), { savePosition, reachable: () => false });
-    for (const at of [10, 20, 30]) {
-      video.currentTime = at;
-      await vi.advanceTimersByTimeAsync(SAVE_EVERY_MS);
-    }
-    video.fire('ended');
-    await vi.advanceTimersByTimeAsync(ANSWERS_WITHIN_MS);
-    expect(session.screen.value).toBe('ended');
-    expect(sent.map(({ seconds }) => seconds)).toEqual([10]);
-    sent[0]!.answer();
-    await vi.advanceTimersByTimeAsync(0);
-    expect(sent.map(({ seconds }) => seconds)).toEqual([10, 3600]);
-  });
-
-  test('a position held back never follows a newer one sent once the server is back', async () => {
-    const { sent, savePosition } = savesUnanswered();
-    let connected = false;
-    const { video } = await playing(() => Promise.resolve(copyOnPhone()), { savePosition, reachable: () => connected });
-    for (const at of [10, 20, 30]) {
-      connected = at === 30;
-      video.currentTime = at;
-      await vi.advanceTimersByTimeAsync(SAVE_EVERY_MS);
-    }
-    for (const { answer } of sent) answer();
-    await vi.advanceTimersByTimeAsync(0);
-    expect(sent.map(({ seconds }) => seconds)).toEqual([10, 30]);
   });
 });
 

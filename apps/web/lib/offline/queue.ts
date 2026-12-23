@@ -3,7 +3,7 @@ import { type Connection, connectionFor, type Running } from './connection';
 import type { OfflineFiles } from './files';
 import type { AskLinks } from './links';
 import { fileNameOf, isWaiting, type OfflineKey, type OfflineRecord, startOverWith, type StopReason, withCommitted } from './record';
-import { pause, runWithin } from './timing';
+import { nextCall, pause, runWithin } from './timing';
 
 export type QueueDevice = AttemptDevice & {
   files: OfflineFiles;
@@ -99,19 +99,6 @@ export function downloadQueue(
     return all;
   }
 
-  function nextChange(signal: AbortSignal): Promise<void> {
-    return new Promise((resolve) => {
-      const done = () => {
-        stopListening();
-        signal.removeEventListener('abort', done);
-        resolve();
-      };
-      const stopListening = records.onChange(done);
-      signal.addEventListener('abort', done);
-      if (signal.aborted) done();
-    });
-  }
-
   async function downloadUnlessRemoved(record: OfflineRecord, signal: AbortSignal): Promise<void> {
     const run = runWithin(signal);
     const connection = connectionFor(record, device.keepScreenOn, onRunning);
@@ -133,7 +120,7 @@ export function downloadQueue(
   }
 
   async function step(signal: AbortSignal): Promise<void> {
-    const changed = nextChange(signal);
+    const changed = nextCall(records.onChange, signal);
     const [next] = (await sweep()).filter((record) => record.viewerId === viewerId && isWaiting(record)).sort((a, b) => a.addedAt - b.addedAt);
     if (next) await downloadUnlessRemoved(next, signal);
     else await changed;

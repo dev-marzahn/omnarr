@@ -22,7 +22,10 @@ const names = computed(() => entryNames(title.value));
 
 const followsWatch = computed(() => isInFinished(props.download));
 const { data: inLibrary, error } = useViewerQuery(api.api.player.unit, () => (followsWatch.value ? { unitId: unitId.value } : 'skip'));
-const unit = computed(() => inLibrary.value && { ...inLibrary.value, durationSeconds: inLibrary.value.durationSeconds ?? props.download.durationSeconds });
+const withWaitingMark = useWithWaitingMark();
+const unit = computed(
+  () => inLibrary.value && withWaitingMark({ ...inLibrary.value, durationSeconds: inLibrary.value.durationSeconds ?? props.download.durationSeconds }),
+);
 
 const isStartingToPlay = ref(false);
 const view = computed(() => viewOf(props.download, usage.value));

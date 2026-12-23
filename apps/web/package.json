@@ -25,6 +25,7 @@
   },
   "devDependencies": {
     "@types/node": "catalog:",
+    "fake-indexeddb": "catalog:",
     "fast-check": "catalog:",
     "vite-plus": "catalog:"
   }

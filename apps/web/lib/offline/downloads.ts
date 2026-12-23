@@ -1,4 +1,4 @@
-import type { OfflineLinks, PlayDto, PlaySource } from '@omnarr/contracts';
+import type { OfflineLinks, PlayDto, PlaySource, UnitWatch } from '@omnarr/contracts';
 import { type Ref, ref, shallowRef } from 'vue';
 
 import { reached } from '../reached';
@@ -39,6 +39,7 @@ export type OfflineDownload = {
   startedOver: boolean;
   finishedAt: number;
   status: OfflineStatus;
+  watch?: UnitWatch;
 };
 
 export type OfflineRefusal = Exclude<OfflineSupport, 'supported'> | LinksRefusal | 'noConnection' | 'noSpace';
@@ -143,6 +144,7 @@ export function offlineDownloads(viewerId: string, device: OfflineDevice): Offli
     startedOver: record.startedOver,
     finishedAt: record.finishedAt ?? record.addedAt,
     status: statusOf(record),
+    watch: record.watch,
   });
 
   async function refresh(): Promise<void> {
@@ -198,14 +200,14 @@ export function offlineDownloads(viewerId: string, device: OfflineDevice): Offli
 
   async function restoreCleared(cleared: OfflineRecord): Promise<void> {
     clearedFiles.add(fileNameOf(cleared));
-    await records.update(cleared, () => cleared);
+    await records.update(cleared, ({ watch }) => ({ ...cleared, watch }));
   }
 
   async function addOrReplace(cleared: OfflineRecord | undefined, record: OfflineRecord): Promise<UndoStart> {
-    const kept = await records.update(record, (current) => (isCleared(current) ? record : current));
+    const kept = await records.update(record, (current) => (isCleared(current) ? { ...record, watch: current.watch } : current));
     if (!kept) await records.add(record);
     clearedFiles.delete(fileNameOf(record));
-    return cleared && kept === record ? () => restoreCleared(cleared) : () => remove(record.unitId);
+    return cleared && kept?.addedAt === record.addedAt ? () => restoreCleared(cleared) : () => remove(record.unitId);
   }
 
   async function retry(unitId: UnitId): Promise<void> {

@@ -1,4 +1,4 @@
-import type { Markers, OfflineAudio, OfflineSource, PlayerUnitCard, PlaySourceFormat, PlaySubtitle, ViewerPreferences } from '@omnarr/contracts';
+import type { Markers, OfflineAudio, OfflineSource, PlayerUnitCard, PlaySourceFormat, PlaySubtitle, UnitWatch, ViewerPreferences } from '@omnarr/contracts';
 
 export type UnitId = PlayerUnitCard['unitId'];
 export type OfflineKey = { viewerId: string; unitId: UnitId };
@@ -27,6 +27,7 @@ export type OfflineRecord = OfflineKey &
     startedOver: boolean;
     finishedAt?: number;
     stopped?: StopReason;
+    watch?: UnitWatch;
   };
 
 export type StoredSubtitle = Omit<PlaySubtitle, 'url'> & { webVtt: string };
@@ -42,6 +43,8 @@ const EXTENSIONS: Record<PlaySourceFormat['container'], string> = {
 };
 
 export const fileNameOf = ({ viewerId, unitId, file }: OfflineRecord): string => `${viewerId}.${unitId}.${file.fileId}.${EXTENSIONS[file.format.container]}`;
+
+export const viewerOfFile = (name: string): string => name.slice(0, name.indexOf('.'));
 
 export const pictureOf = ({ stillUrl, work }: OfflineTitle): string | undefined => stillUrl ?? work.backdropUrl ?? work.posterUrl;
 

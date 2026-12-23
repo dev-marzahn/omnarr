@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, test, vi } from 'vite-plus/tes
 import { effectScope, ref, shallowRef, watch } from 'vue';
 
 import { type OfflineDownload, offlineDownloads, type OfflineDownloads, type OfflineStatus } from '../lib/offline/downloads';
+import type { OfflineRecord } from '../lib/offline/record';
 import type { OfflineSupport } from '../lib/offline/support';
 import { offlineActions, type OfflineScreen } from '../lib/offlineActions';
 import type { StartFailure } from '../lib/offlineDialogs';
@@ -289,6 +290,31 @@ describe('a phone without the space', () => {
 
     await finished(actions.download(title('pilot')));
     expect(phone.records.size).toBe(0);
+  });
+
+  test('keeps what was watched while a deleted copy is downloaded again, and while that is undone', async () => {
+    await finished(openOmnarr().actions.download(title('pilot')));
+    await until(() => expect([...phone.records.values()].map(({ finishedAt }) => typeof finishedAt)).toEqual(['number']));
+    for (const offline of opened) offline.stop();
+    phone.videos.clear();
+    const { offline, statusOf } = openOmnarr();
+    await until(() => expect(statusOf()).toEqual({ name: 'cleared' }));
+    const [[key]] = [...phone.records] as [[string, OfflineRecord]];
+    const watchOnPhone = () => phone.records.get(key)?.watch;
+    const stopsAt = (resumeSeconds: number) => phone.records.set(key, { ...phone.records.get(key)!, watch: { watched: false, resumeSeconds } });
+
+    server.reachable = false;
+    const asked = server.linksAsked;
+    const starting = offline.start(title('pilot'));
+    await until(() => expect(server.linksAsked).toBe(asked + 1));
+    stopsAt(900);
+    server.comesBack();
+    const started = await starting;
+    expect(watchOnPhone()).toEqual({ watched: false, resumeSeconds: 900 });
+    stopsAt(1200);
+    if ('undo' in started) await started.undo();
+    expect(statusOf()).toEqual({ name: 'cleared' });
+    expect(watchOnPhone()).toEqual({ watched: false, resumeSeconds: 1200 });
   });
 
   test('says "Starting" until the refused download is gone again', async () => {
