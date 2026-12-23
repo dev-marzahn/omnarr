@@ -1,9 +1,10 @@
-import { spawnSync } from 'node:child_process';
-import { existsSync, readdirSync, readFileSync } from 'node:fs';
+import { execFileSync, spawnSync } from 'node:child_process';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import { describe, expect, it } from 'vite-plus/test';
+import { afterAll, beforeAll, describe, expect, it } from 'vite-plus/test';
 import { parse } from 'yaml';
 
 const repoRoot = fileURLToPath(new URL('..', import.meta.url));
@@ -177,6 +178,127 @@ function isCheckoutStep(step: WorkflowStep): boolean {
 function isInstallStep(step: WorkflowStep): boolean {
   return step.uses === './.github/actions/setup-workspace' || Boolean(step.run?.includes('bun install'));
 }
+
+type GithubContext = { sha?: string; event: Record<string, unknown> };
+
+function evaluate(expression: string, github: GithubContext): unknown {
+  const alternatives = expression.replace(/^\$\{\{|\}\}$/g, '').split('||');
+  return alternatives.map((alternative) => readGithubPath(alternative.trim(), github)).find(Boolean);
+}
+
+function readGithubPath(path: string, github: GithubContext): unknown {
+  if (!/^github(\.\w+)+$/.test(path)) throw new Error(`Unsupported workflow expression "${path}": only github paths joined by || can be evaluated`);
+  return path.split('.').reduce(readKey, { github });
+}
+
+function readKey(value: unknown, key: string): unknown {
+  return typeof value === 'object' && value !== null ? Reflect.get(value, key) : undefined;
+}
+
+function runStep(step: WorkflowStep, github: GithubContext, options: { cwd?: string; env?: NodeJS.ProcessEnv; stubs?: string } = {}): string {
+  if (!step.run) throw new Error(`Step "${step.name ?? step.id}" runs no script`);
+  const stepEnv = Object.fromEntries(
+    Object.entries(step.env ?? {}).map(([name, value]) => [name, expectOptionalString(evaluate(String(value), github), name) ?? '']),
+  );
+  const result = spawnSync('bash', ['-e', '-c', `${options.stubs ?? ''}\n${step.run}`], {
+    cwd: options.cwd,
+    encoding: 'utf8',
+    env: { PATH: process.env.PATH, ...options.env, ...stepEnv },
+  });
+  expect(result.status, result.stderr).toBe(0);
+  return result.stdout.trim();
+}
+
+describe('ci.yml', () => {
+  const ci = loadWorkflow('ci.yml');
+
+  it('reports both required checks on pull requests, merge groups, pushes to main and manual runs', () => {
+    expect(ci.on).toEqual({ push: { branches: ['main'] }, pull_request: null, merge_group: null, workflow_dispatch: null });
+    const required = [expectJob(ci, 'ready'), expectJob(ci, 'ports')];
+    expect(required.map(({ name, if: condition, needs }) => ({ name, condition, needs }))).toEqual([
+      { name: 'Build, check, unit tests' },
+      { name: 'No client WebUI port published' },
+    ]);
+    expect(expectJobSteps(ci, 'ready')).toContainEqual({ run: 'bun run ready' });
+  });
+
+  describe('migration verification', () => {
+    const step = expectJobSteps(ci, 'ready').find(({ run }) => run?.includes('convex-release verify'));
+    if (!step?.if) throw new Error('ci.yml: missing conditional migration verification');
+    const { if: condition } = step;
+
+    it.each([
+      { trigger: 'pull request', event: { pull_request: {} }, baseRef: 'main', base: 'origin/main' },
+      { trigger: 'merge group', event: { merge_group: { base_sha: 'abc123' } }, baseRef: '', base: 'abc123' },
+    ])('compares a $trigger with its base', ({ event, baseRef, base }) => {
+      expect(evaluate(condition, { event })).toBeTruthy();
+      const stdout = runStep(step, { event }, { env: { GITHUB_BASE_REF: baseRef }, stubs: `bunx() { printf '%s ' "$@"; }` });
+      expect(stdout).toBe(`convex-release verify --base ${base}`);
+    });
+
+    it.each([
+      { trigger: 'push', event: { before: 'abc123' } },
+      { trigger: 'manual run', event: {} },
+    ])('skips a $trigger', ({ event }) => {
+      expect(evaluate(condition, { event })).toBeFalsy();
+    });
+  });
+
+  describe('Android job', () => {
+    const diff = expectJobSteps(ci, 'android-changes').find(({ id }) => id === 'diff');
+    if (!diff) throw new Error('ci.yml: missing Android diff step');
+    let repo: string;
+    let start: string;
+    let androidChange: string;
+    let docsChange: string;
+
+    function git(...args: string[]): string {
+      const env = { PATH: process.env.PATH, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1' };
+      return execFileSync('git', ['-c', 'user.name=ci', '-c', 'user.email=ci@example.invalid', ...args], { cwd: repo, encoding: 'utf8', env }).trim();
+    }
+
+    function commitFile(path: string): string {
+      mkdirSync(dirname(join(repo, path)), { recursive: true });
+      writeFileSync(join(repo, path), path);
+      git('add', path);
+      git('commit', '-qm', path);
+      return git('rev-parse', 'HEAD');
+    }
+
+    function androidChanged(step: WorkflowStep, github: GithubContext): string {
+      const outputFile = join(repo, 'output');
+      writeFileSync(outputFile, '');
+      runStep(step, github, { cwd: repo, env: { GITHUB_OUTPUT: outputFile } });
+      return readFileSync(outputFile, 'utf8').trim();
+    }
+
+    beforeAll(() => {
+      repo = mkdtempSync(join(tmpdir(), 'omnarr-ci-'));
+      git('init', '-q');
+      start = commitFile('README.md');
+      androidChange = commitFile('apps/android/build.gradle.kts');
+      docsChange = commitFile('CONTRIBUTING.md');
+    });
+
+    afterAll(() => rmSync(repo, { recursive: true, force: true }));
+
+    it.each([
+      { trigger: 'pull request', github: (base: string, head: string) => ({ event: { pull_request: { base: { sha: base }, head: { sha: head } } } }) },
+      { trigger: 'merge group', github: (base: string, head: string) => ({ sha: head, event: { merge_group: { base_sha: base } } }) },
+      { trigger: 'push', github: (base: string, head: string) => ({ sha: head, event: { before: base } }) },
+    ])('runs for a $trigger only when apps/android differs from its base', ({ github }) => {
+      expect(androidChanged(diff, github(start, androidChange))).toBe('changed=true');
+      expect(androidChanged(diff, github(androidChange, docsChange))).toBe('changed=false');
+    });
+
+    it.each([
+      { trigger: 'manual run', event: {} },
+      { trigger: 'first push of a branch', event: { before: '0'.repeat(40) } },
+    ])('always runs for a $trigger, which has no base', ({ event }) => {
+      expect(androidChanged(diff, { sha: docsChange, event })).toBe('changed=true');
+    });
+  });
+});
 
 describe('workflow invariants', () => {
   it('every job using a local composite action checks out the repo first', () => {
