@@ -1,9 +1,18 @@
 // Site definitions in the web app: the picker's reasons
 // and filter, a definition's settings as form fields, and the System page's
 // definitions card. Kept here, not in .vue files, so `vp check` type-checks it.
-import type { DefinitionMeta, DefinitionSyncStatus, DefinitionType, SiteDefinitionRow, SiteSettings, StoredDefinitionSupport } from '@omnarr/contracts';
+import type {
+  DefinitionMeta,
+  DefinitionSetting,
+  DefinitionSyncStatus,
+  DefinitionType,
+  SiteDefinitionRow,
+  SiteSettings,
+  StoredDefinitionSupport,
+} from '@omnarr/contracts';
 
-import type { InfoRow } from './indexers';
+import type { FailureInfo, InfoRow } from './indexers';
+import { hasText, type NoteNode, parseNote } from './siteNotes';
 
 /** The regex translation's reasons (the support check's detail starts with one), as words. */
 const REGEX: Record<string, string> = {
@@ -68,57 +77,187 @@ export const typeLabel = (type: DefinitionType): string => ({ public: 'Public', 
 
 export type TypeFilter = DefinitionType | 'all';
 
-/** The picker's list: matching the search on the name or id, of the type; supported ones first, then by name. */
-export function filterCatalogue(rows: SiteDefinitionRow[], search: string, type: TypeFilter): SiteDefinitionRow[] {
+export type Catalogue = { addable: SiteDefinitionRow[]; blocked: SiteDefinitionRow[] };
+
+export function filterCatalogue(rows: SiteDefinitionRow[], search: string, type: TypeFilter): Catalogue {
   const needle = search.trim().toLowerCase();
-  return rows
+  const matching = rows
     .filter(
       (row) => (type === 'all' || row.type === type) && (!needle || row.name.toLowerCase().includes(needle) || row.definitionId.toLowerCase().includes(needle)),
     )
-    .sort((a, b) => Number(b.support.ok) - Number(a.support.ok) || a.name.localeCompare(b.name));
+    .sort((a, b) => a.name.localeCompare(b.name));
+  return { addable: matching.filter((row) => row.support.ok), blocked: matching.filter((row) => !row.support.ok) };
 }
 
-export type SettingField =
-  | { kind: 'select'; name: string; label: string; items: { value: string; label: string }[] }
-  | { kind: 'checkbox' | 'text' | 'password'; name: string; label: string }
-  | { kind: 'info'; name: string; label: string; text: string };
+export const catalogueCount = ({ addable, blocked }: Catalogue): string =>
+  `${addable.length} ${addable.length === 1 ? 'site' : 'sites'}${blocked.length ? `, ${blocked.length} more can't be added` : ''}`;
 
-/** A definition's settings as form fields: `info` and the other `info_*` types are text to show. */
-export function settingFields(meta: Pick<DefinitionMeta, 'settings'>): SettingField[] {
-  return meta.settings.flatMap((setting): SettingField[] => {
-    const label = setting.label ?? setting.name;
-    if (setting.type === 'select') return [{ kind: 'select', name: setting.name, label, items: setting.options ?? [] }];
-    if (setting.type === 'checkbox' || setting.type === 'text' || setting.type === 'password') return [{ kind: setting.type, name: setting.name, label }];
-    if (setting.type.startsWith('info')) return [{ kind: 'info', name: setting.name, label, text: typeof setting.default === 'string' ? setting.default : '' }];
-    return [];
-  });
+export const noMatchText = (type: TypeFilter): string => (type === 'all' ? 'No site matches.' : `No ${type} site matches.`);
+
+type SelectLayout = { kind: 'select'; name: string; label: string; items: { value: string; label: string }[] };
+type CheckboxLayout = { kind: 'checkbox'; name: string; label: string };
+type LoginLayout = {
+  kind: 'login';
+  name: string;
+  label: string;
+  hidden: boolean;
+  required: boolean;
+  help: 'cookie' | 'userAgent' | undefined;
+};
+type Note = { kind: 'note'; name: string; nodes: NoteNode[] };
+type FieldLayout = (SelectLayout & { preset: string }) | (CheckboxLayout & { preset: boolean }) | LoginLayout | Note;
+type About = { label: string; nodes: NoteNode[] }[];
+
+type Filled<Value> = { value: Value; changed: boolean };
+export type LoginField = LoginLayout & Filled<string>;
+type ValueField = (SelectLayout & Filled<string>) | (CheckboxLayout & Filled<boolean>) | LoginField;
+export type SettingField = ValueField | Note;
+
+export type SiteValues = { baseUrl: string; settings: SiteSettings };
+export type SiteTyped = Partial<SiteValues>;
+export type SiteLayout = { links: string[]; fields: FieldLayout[]; about: About };
+export type SiteForm = { baseUrl: string; fields: SettingField[]; about: About };
+type FormMeta = Pick<DefinitionMeta, 'type' | 'links' | 'settings'>;
+
+const LOGIN_HELP: Partial<Record<string, LoginField['help']>> = { info_cookie: 'cookie', info_useragent: 'userAgent' };
+const REQUIRED_LOGIN = new Set(['username', 'user', 'password', 'pass', 'cookie', 'useragent', 'apikey', 'passkey']);
+const RENAMED_LABEL: Partial<Record<string, string>> = { APIKey: 'API key', PassKey: 'Passkey' };
+
+const isLogin = ({ type }: DefinitionSetting): boolean => type === 'text' || type === 'password';
+const isRequiredLogin = (meta: Pick<DefinitionMeta, 'type'>, setting: DefinitionSetting): boolean =>
+  meta.type !== 'public' && isLogin(setting) && REQUIRED_LOGIN.has(setting.name);
+
+function settingLabel({ name, label = name }: DefinitionSetting): string {
+  return RENAMED_LABEL[label] ?? label;
 }
 
-/**
- * The form's first values: the stored ones (the DTO's non-secret settings),
- * else each setting's default. Text and password fields start empty: an empty
- * value keeps the stored one.
- */
-export function initialSettings(meta: Pick<DefinitionMeta, 'settings'>, stored: SiteSettings = {}): SiteSettings {
-  const values: SiteSettings = {};
-  for (const setting of meta.settings) {
-    if (setting.type === 'select') values[setting.name] = String(stored[setting.name] ?? setting.default ?? setting.options?.[0]?.value ?? '');
-    else if (setting.type === 'checkbox') {
-      const value = stored[setting.name] ?? setting.default;
-      values[setting.name] = value === true || value === 'true';
-    } else if (setting.type === 'text' || setting.type === 'password') values[setting.name] = '';
+const isChecked = (value: string | boolean | undefined): boolean => value === true || value === 'true';
+
+export function siteLayout(meta: FormMeta): SiteLayout {
+  const lastLogin = meta.settings.findLastIndex(isLogin);
+  const layout: SiteLayout = { links: meta.links, fields: [], about: [] };
+  for (const [index, setting] of meta.settings.entries()) {
+    const { name, type } = setting;
+    const label = settingLabel(setting);
+    if (type === 'select') {
+      const items = setting.options ?? [];
+      const preset = (items.find(({ value }) => value === setting.default) ?? items[0])?.value ?? '';
+      layout.fields.push({ kind: 'select', name, label, items, preset });
+    } else if (type === 'checkbox') layout.fields.push({ kind: 'checkbox', name, label, preset: isChecked(setting.default) });
+    else if (isLogin(setting)) {
+      const help = LOGIN_HELP[meta.settings[index + 1]?.type ?? ''];
+      layout.fields.push({ kind: 'login', name, label, hidden: type === 'password', required: isRequiredLogin(meta, setting), help });
+    } else if (type.startsWith('info') && typeof setting.default === 'string') {
+      const nodes = parseNote(setting.default);
+      if (!hasText(nodes)) continue;
+      const explainsLogin = lastLogin !== -1 && index <= lastLogin + 1;
+      if (explainsLogin) layout.fields.push({ kind: 'note', name, nodes });
+      else layout.about.push({ label, nodes });
+    }
   }
-  return values;
+  return layout;
 }
 
-/** The form's values to send: empty secret fields are left out, so the stored values stay. */
-export const settingsToSend = (meta: Pick<DefinitionMeta, 'settings'>, values: SiteSettings): SiteSettings =>
-  Object.fromEntries(
-    Object.entries(values).filter(([name, value]) => {
-      const type = meta.settings.find((setting) => setting.name === name)?.type;
-      return !((type === 'text' || type === 'password') && value === '');
-    }),
-  );
+function filledField(field: FieldLayout, typed: SiteSettings, stored: SiteSettings): SettingField {
+  const typedValue = typed[field.name];
+  const storedValue = stored[field.name];
+  switch (field.kind) {
+    case 'select': {
+      const { preset, ...select } = field;
+      const initial = String(storedValue ?? preset);
+      const value = select.items.find((item) => item.value === typedValue)?.value ?? initial;
+      return { ...select, value, changed: value !== initial };
+    }
+    case 'checkbox': {
+      const { preset, ...checkbox } = field;
+      const initial = isChecked(storedValue ?? preset);
+      const value = typeof typedValue === 'boolean' ? typedValue : initial;
+      return { ...checkbox, value, changed: value !== initial };
+    }
+    case 'login': {
+      const value = typeof typedValue === 'string' ? typedValue : '';
+      return { ...field, value, changed: value !== '' };
+    }
+    case 'note':
+      return field;
+  }
+}
+
+export function siteForm({ links, fields, about }: SiteLayout, typed: SiteTyped, stored?: SiteValues): SiteForm {
+  const typedLink = links.find((link) => link === typed.baseUrl);
+  return {
+    baseUrl: typedLink ?? stored?.baseUrl ?? links[0] ?? '',
+    fields: fields.map((field) => filledField(field, typed.settings ?? {}, stored?.settings ?? {})),
+    about,
+  };
+}
+
+export const hasRequiredLogin = ({ fields }: Pick<SiteForm, 'fields'>): boolean =>
+  fields.every((field) => field.kind !== 'login' || !field.required || field.value !== '');
+
+const valueFields = ({ fields }: SiteForm): ValueField[] => fields.filter((field) => field.kind !== 'note');
+const settingsOf = (fields: ValueField[]): SiteSettings => Object.fromEntries(fields.map(({ name, value }) => [name, value]));
+
+export const newSite = (form: SiteForm): SiteValues => ({
+  baseUrl: form.baseUrl,
+  settings: settingsOf(valueFields(form).filter(({ value }) => value !== '')),
+});
+
+export function siteEdit(form: SiteForm, stored: Pick<SiteValues, 'baseUrl'>): Partial<SiteValues> {
+  const settings = settingsOf(valueFields(form).filter(({ changed }) => changed));
+  return {
+    ...(form.baseUrl === stored.baseUrl ? {} : { baseUrl: form.baseUrl }),
+    ...(Object.keys(settings).length ? { settings } : {}),
+  };
+}
+
+export type LoginRejection = { title: string; siteMessage: string | undefined; advice: string };
+type RejectedLogin = Pick<FailureInfo, 'host' | 'siteMessage'>;
+
+function rejectedLogin({ settings }: Pick<DefinitionMeta, 'settings'>): { what: string; advice: string } {
+  const login = settings.filter(isLogin);
+  const has = (...names: string[]) => login.some(({ name }) => names.includes(name));
+  if (has('cookie'))
+    return {
+      what: 'cookie',
+      advice: `It may have expired. Copy a new one${has('useragent') ? ', and the User-Agent of the same browser' : ''}.`,
+    };
+  if (has('username', 'user')) {
+    const has2fa = login.some((setting) => /2fa/i.test(settingLabel(setting)));
+    return { what: 'login', advice: has2fa ? 'Check the username, password and 2FA code.' : 'Check the username and password.' };
+  }
+  const apiKey = login.find(({ name }) => name === 'apikey');
+  if (apiKey) {
+    const what = settingLabel(apiKey) === 'API Token' ? 'API Token' : 'API key';
+    return { what, advice: `Check the ${what}.` };
+  }
+  if (login.length > 0 && login.every(({ name }) => name === 'passkey')) return { what: 'passkey', advice: 'Check the passkey.' };
+  return { what: 'login', advice: 'Check the settings above.' };
+}
+
+export function rejectedTest(meta: Pick<DefinitionMeta, 'settings'>, { host, siteMessage }: RejectedLogin): LoginRejection {
+  const { what, advice } = rejectedLogin(meta);
+  return { title: `${host} rejected the ${what}`, siteMessage, advice };
+}
+
+export function rejectedSave(meta: Pick<DefinitionMeta, 'settings'>, failure: RejectedLogin, editing: boolean): LoginRejection {
+  const { title, siteMessage, advice } = rejectedTest(meta, failure);
+  return { title: `Not saved: ${title}`, siteMessage, advice: editing ? `${advice} The stored login is unchanged.` : advice };
+}
+
+export function rejectedLastTry(
+  meta: Pick<DefinitionMeta, 'settings'>,
+  failure: RejectedLogin,
+  lastTry: { time: string; triesAgain: boolean },
+): LoginRejection {
+  const { title, siteMessage, advice } = rejectedTest(meta, failure);
+  return { title, siteMessage, advice: `${advice} Last try ${lastTry.time}${lastTry.triesAgain ? '; omnarr tries again at the next RSS check' : ''}.` };
+}
+
+const clock = new Intl.DateTimeFormat(undefined, { hour: '2-digit', minute: '2-digit' });
+const dayAndClock = new Intl.DateTimeFormat(undefined, { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
+
+export const lastTryTime = (at: number, now: number): string => (new Date(at).toDateString() === new Date(now).toDateString() ? clock : dayAndClock).format(at);
 
 /** The System page's definitions card. */
 export function syncCardRows(status: DefinitionSyncStatus | null, formatTime: (ms: number) => string): InfoRow[] {

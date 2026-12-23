@@ -55,7 +55,8 @@ async function onRemove() {
     <template #body>
       <PageBody>
         <p class="text-sm text-muted">
-          Newznab and Torznab APIs, Nyaa, and the public sites of Prowlarr's definitions. The type, search modes and categories are read from each indexer.
+          Newznab and Torznab APIs, Nyaa, and public and private sites from Prowlarr's definitions. The type, search modes and categories are read from each
+          indexer.
         </p>
 
         <UAlert v-if="error" color="error" variant="subtle" title="The indexers couldn't be loaded." :description="error.message" />
