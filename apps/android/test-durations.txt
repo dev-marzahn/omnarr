@@ -1,4 +1,0 @@
-:app	dev.marzahn.omnarr.tv.OmnarrTvBridgeTest	52
-:app	dev.marzahn.omnarr.tv.RemoteKeyMapperTest	14
-:app	dev.marzahn.omnarr.tv.ServerAddressTest	8
-:app	dev.marzahn.omnarr.tv.ServerProbeTest	10

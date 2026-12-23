@@ -29,7 +29,7 @@ jobs:
       - uses: ./.github/actions/setup-workspace
       - name: Install ffmpeg and unar
         run: sudo apt-get update && sudo apt-get install -y --no-install-recommends ffmpeg unar
-      - uses: dev-marzahn/conventions/.github/flaky-tests@106.1.2
+      - uses: dev-marzahn/conventions/.github/flaky-tests@107.0.0
         with:
           run: bun run ready --reporter=default --reporter="$FLAKY_TESTS_REPORTER"
           packages: |
@@ -83,6 +83,6 @@ jobs:
     permissions:
       contents: read
       issues: write
-    uses: dev-marzahn/conventions/.github/workflows/gradle-check.yml@106.1.2
+    uses: dev-marzahn/conventions/.github/workflows/gradle-check.yml@107.0.0
     with:
       working-directory: apps/android
