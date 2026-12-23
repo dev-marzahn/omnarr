@@ -4,14 +4,34 @@
 
 You need Bun 1.4.4, Node 22.18 or later, and Docker (codegen and the smoke test start a throwaway Convex backend).
 
-Before each code commit, run these from the repository root. `ready` builds, runs `vp check` (format, lint, types) and runs the workspace tests.
+Before each code commit, run these from the repository root. After changing a Convex schema or function, run the codegen script below first.
 
 ```sh
 bun install
-bun run ready
+git fetch origin main
+bun run check-changed
 ```
 
-After changing a Convex schema or function, run the codegen script below before `ready`. For pipeline, worker, contract or Compose changes, also run the affected end-to-end scenarios.
+`check-changed` finds the files that differ from your branch's merge base with `origin/main`, committed, uncommitted or untracked, and runs only what they reach:
+
+- **Always:** `vp check` (format, lint, types) on the whole repository.
+- **Tests:** the test files that import a changed file, directly or through other files. A changed file that matches a package's `forceRerunTriggers` runs all of that package's tests; for the web app, that is every `.ts` and `.vue` file under `apps/web/`. A change to `bun.lock`, the root `tsconfig.json`, any `package.json` or any `vite.config.ts` runs every test in every package.
+- **Nuxt build:** for a change in `apps/web/`, `packages/contracts/src/` or `packages/backend/convex/_generated/`, or to `bun.lock`, any `package.json`, or the root `tsconfig.json` or `vite.config.ts`.
+- **Android check:** for a change in `apps/android/`, as described below.
+
+It names the Nuxt build or the Android check when it skips one. It never bundles the worker or the backend image's scripts, and it runs no end-to-end scenario: [nightly](#test-tiers) runs those.
+
+`bun run ready` is the full check that CI runs: it builds the web app, the worker and the backend image's scripts, then runs `vp check` and every workspace test. You don't need it before a commit.
+
+**Slow tests.** `check-changed` fails when a test takes more than 2 seconds, and more than 2 seconds again when its file runs in a fresh process. It prints the test's file, name and time. Make the test faster, for example with less input or a fake clock instead of a real wait. A test that is slow because of what it needs may belong in an [end-to-end scenario](#test-tiers).
+
+**Tests that read files.** If a test reads a file without importing it, add a glob for that file to `test.forceRerunTriggers` in the package's `vite.config.ts`. Otherwise `check-changed` skips the test when only that file changes. For example, with `configDefaults` imported from `vite-plus`:
+
+```ts
+forceRerunTriggers: [...configDefaults.forceRerunTriggers, '**/packages/<name>/test/fixtures/**'],
+```
+
+Start the glob with `**/`, because Vitest matches it against absolute paths. Keep the spread, because setting the option replaces Vitest's defaults.
 
 Other scripts:
 
@@ -27,7 +47,7 @@ For workspace-wide tests and optional coverage, see the `test` and `coverage` sc
 
 **Android TV app (`apps/android/`).** The Android build runs separately from `ready`. See [the Gradle settings](apps/android/settings.gradle.kts) for the shared conventions and [the wrapper properties](apps/android/gradle/wrapper/gradle-wrapper.properties) for the Gradle distribution. The build downloads the conventions from their signed Maven repository on GitHub Pages and fails on any conventions artifact that the release key in `apps/android/gradle/verification-keyring.keys` didn't sign. If Pages is down, use the [JitPack fallback](https://github.com/dev-marzahn/conventions/blob/103.0.0/docs/catalog.md#jitpack-fallback).
 
-`bun run check-android`, from the repository root, runs `./gradlew fastCheck` only when a file under `apps/android/` differs from its merge base with `origin/main`, committed, uncommitted or untracked.
+When a file under `apps/android/` has changed, `bun run check-changed` runs `./gradlew fastCheck :app:lintRelease` there, which needs the Android SDK. `lintRelease` is Android Lint on the release variant. CI's Android job runs `fastCheck` alone, so a lint finding you miss first fails canary, when it packages the APK.
 
 `fastCheck` and `check` run typed detekt on the debug variant and its unit tests only. The nightly and release workflows run `detektNonDebug`, which checks the release variant and the device tests. The debug and release variants share `src/main`, so `fastCheck` and `check` also fail on a finding that both variants have. A finding that only the release variant has, or one in a device test, passes both tasks but fails those workflows, so run `./gradlew detektNonDebug` from `apps/android/` before you push.
 
@@ -35,7 +55,7 @@ Both `fastCheck` and `check` run `cpdCheck`, the copy-paste check. It flags repe
 
 Extract shared logic where you can. If a repeat belongs in both places, review all matches before running `./gradlew cpdBaseline` from `apps/android/`: it accepts every current match. Review the diff and commit [the baseline](apps/android/app/config/cpd/baseline.txt). A file rename can break a baseline match because it includes paths, not line numbers.
 
-`bun run e2e` runs every end-to-end scenario in Docker; `node e2e/run.ts <scenario>` runs one. The `vpn` scenario runs gluetun and a WireGuard test server, so its Docker host must allow `NET_ADMIN` and `/dev/net/tun`. For `ui` and `screenshot` scenarios, first run `e2e/node_modules/.bin/playwright install chromium` from the root with the browser's system libraries installed. `e2e/host.ts` derives the default Compose project from the normalized, truncated checkout folder name. Set distinct `E2E_PROJECT` values for concurrent runs if names collide.
+**End-to-end scenarios (`e2e/`).** Run one yourself to reproduce a nightly failure or to try a scenario you are writing: `node e2e/run.ts <scenario>` runs it in Docker, and `bun run e2e` runs them all. The `vpn` scenario runs gluetun and a WireGuard test server, so its Docker host must allow `NET_ADMIN` and `/dev/net/tun`. For `ui` and `screenshot` scenarios, first run `e2e/node_modules/.bin/playwright install chromium` from the root with the browser's system libraries installed. `e2e/host.ts` derives the default Compose project from the normalized, truncated checkout folder name. Set distinct `E2E_PROJECT` values for concurrent runs if names collide.
 
 `E2E_CACHE` sets the shared cache root (default `~/.cache/omnarr-e2e`). `E2E_SLOTS` sets the number of slots under `<cache>/slots/` (default 2). Before starting a stack, a run reuses its project's slot or takes a free one. If it has to wait, it prints a message. After the run exits, another project can reclaim the slot once none of the first project's containers are running, even if you kept the stack with `E2E_KEEP=1`.
 
@@ -45,14 +65,16 @@ The `install` scenario (`node e2e/run.ts install`) checks installation and first
 
 The `stackUpgrade` scenario (`node e2e/run.ts stackUpgrade`) runs an upgrade with a migration and a downgrade by restore: it builds an older commit's images (`E2E_FROM_COMMIT`, default `2b7b5044`, as `0.1.0-p1`), this checkout's as `0.2.0-p2`, and a fixture backend with a migration that fails on purpose from `HEAD`, so commit first. With `E2E_FROM_VERSION` it starts from that GitHub release's files and images instead, as the nightly workflow does. The Viewer watch-state survival check runs when upgrading from a release that ships the `stream` service (including the local default commit `2b7b5044`); against an older release without it, that check skips.
 
-The `tv` scenario (`node e2e/run.ts tv`) runs the TV device-code sign-in, the "Who's watching?" Viewer picker and PIN screens with keyboard-only focus under the `OmnarrTV/` user agent, the message a TV or desktop browser shows when it can't reach the server, and the migration of Platform selections from a backup of the build at `TV_FROM_COMMIT` in `e2e/tv.e2e.ts`.
+The `tv` scenario (`node e2e/run.ts tv`) runs the TV device-code sign-in, the "Who's watching?" Viewer picker and PIN screens with keyboard-only focus under the `OmnarrTV/` user agent, held arrow keys, Skip intro and seeking with the remote's keys, the message a TV or desktop browser shows when it can't reach the server, and the migration of Platform selections from a backup of the build at `TV_FROM_COMMIT` in `e2e/tv.e2e.ts`.
 
 ## Test tiers
 
-- **Pull requests and pushes to `main`** ([CI](.github/workflows/ci.yml)): `ready`, port checks and, for Android changes, the shared Gradle check. Only `pull_request` runs migration verification against the base branch.
+- **Pull requests, merge queue groups (`merge_group`) and pushes to `main`** ([CI](.github/workflows/ci.yml)): `ready`, port checks and, for Android changes, the shared Gradle check. Pull requests and merge groups also verify the migrations against their base. A run triggered by hand always includes the Gradle check.
 - **Push to `main`** ([canary](.github/workflows/canary.yml)): publishes images and the signed TV APK without waiting for nightly tests.
 - **[Nightly](.github/workflows/nightly.yml)**: scheduled at 03:00 UTC or triggered by hand. The change check compares `main` with the last completed, non-cancelled nightly and skips unchanged builds. Nightly runs `testDebugUnitTest`, typed detekt on the Android release variant (`detektNonDebug`), the worker image tests, the deploy smoke test, the end-to-end scenarios and an upgrade from the latest stable release before publishing.
 - **[Conventions drift](.github/workflows/drift.yml)**: scheduled every night at 02:45 UTC or triggered by hand, in its own workflow. The [drift check](https://github.com/dev-marzahn/conventions/blob/main/docs/keeping-up.md#the-drift-check) fails when the oldest pin of `dev-marzahn/conventions` has been superseded for more than 7 days.
+
+Nightly is the only workflow that runs the end-to-end scenarios. If a change breaks one, the nightly after its merge fails and publishes nothing, but canary may already have published the change.
 
 **Tagging a new heavy test.** Any test that needs a browser, an emulator, Docker or the real network belongs in `e2e/` as a `<name>.e2e.ts` scenario rather than in `bun run ready`. Register it in `SCENARIOS` in `e2e/run.ts` with its `file`, its `kind` (`e2e`, `ui` or `screenshot`; `ui` and `screenshot` get Playwright Chromium) and its `feature` (grouped by feature, never by release). `bun run ready` fails if an `e2e/*.e2e.ts` file is unregistered or declares no valid `kind` or `feature`. List scenarios with `node e2e/run.ts --list` (or `--list --kind <kind>`) and run one kind with `node e2e/run.ts --kind <kind>`.
 

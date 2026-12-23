@@ -4,6 +4,7 @@ on:
   push:
     branches: [main]
   pull_request:
+  merge_group:
   workflow_dispatch:
 
 concurrency:
@@ -26,9 +27,11 @@ jobs:
         run: sudo apt-get update && sudo apt-get install -y --no-install-recommends ffmpeg unar
       - run: bun run ready
       - name: Verify the migrations against the base branch
-        if: github.event_name == 'pull_request'
+        if: github.event.pull_request || github.event.merge_group
         working-directory: packages/backend
-        run: bunx convex-release verify
+        env:
+          MERGE_GROUP_BASE: ${{ github.event.merge_group.base_sha }}
+        run: bunx convex-release verify --base "${MERGE_GROUP_BASE:-origin/$GITHUB_BASE_REF}"
 
   ports:
     name: No client WebUI port published
@@ -48,21 +51,14 @@ jobs:
         with:
           fetch-depth: 0
       - id: diff
+        env:
+          BASE: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || github.event.before }}
+          HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
         run: |
-          if [ "${{ github.event_name }}" = "pull_request" ]; then
-            base="${{ github.event.pull_request.base.sha }}"
-            head="${{ github.event.pull_request.head.sha }}"
-          elif [ "${{ github.event_name }}" = "push" ] && [ "${{ github.event.before }}" != "0000000000000000000000000000000000000000" ]; then
-            base="${{ github.event.before }}"
-            head="${{ github.sha }}"
-          else
-            echo "changed=true" >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
-          if [ -n "$(git diff --name-only "$base...$head" -- apps/android/)" ]; then
-            echo "changed=true" >> "$GITHUB_OUTPUT"
-          else
+          if [ -n "$BASE" ] && git diff --quiet "$BASE...$HEAD" -- apps/android/; then
             echo "changed=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "changed=true" >> "$GITHUB_OUTPUT"
           fi
 
   android:

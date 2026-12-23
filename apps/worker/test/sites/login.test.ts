@@ -270,10 +270,9 @@ describe('no text or password setting is in a failure', () => {
     'URL-encoded': (text) => named(encodeURIComponent(text)),
     'form-encoded': (text) => named(new URLSearchParams([['', text]]).toString().slice(1)),
   };
-  const password = fc.string({ minLength: 6, unit: 'grapheme-ascii' }).filter((text) => text === text.trim());
-  const unicodePassword = fc
-    .array(fc.constantFrom('ß', 'é', 'ж', '日', '🔑', '&', '%', '+', ' ', "'", '<'), { minLength: 6 })
-    .map((chars) => `ä${chars.join('')}ä`);
+  const length = { minLength: 6, maxLength: 10 };
+  const password = fc.string({ ...length, unit: 'grapheme-ascii' }).filter((text) => text === text.trim());
+  const unicodePassword = fc.array(fc.constantFrom('ß', 'é', 'ж', '日', '🔑', '&', '%', '+', ' ', "'", '<'), length).map((chars) => `ä${chars.join('')}ä`);
 
   test('when the site repeats the password, however it spells it', async () => {
     await fc.assert(

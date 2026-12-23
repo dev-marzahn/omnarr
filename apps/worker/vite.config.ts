@@ -1,4 +1,4 @@
-import { defineConfig } from 'vite-plus';
+import { configDefaults, defineConfig } from 'vite-plus';
 
 // Lint and format settings live in the repo root's vite.config.ts.
 export default defineConfig({
@@ -11,6 +11,7 @@ export default defineConfig({
     deps: { alwaysBundle: [/./], onlyBundle: false },
   },
   test: {
+    forceRerunTriggers: [...configDefaults.forceRerunTriggers, '**/apps/worker/test/fixtures/**'],
     coverage: {
       include: ['src/**/*.ts'],
     },
