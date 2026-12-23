@@ -1,5 +1,5 @@
 // The Issues page's wording and structure.
-import { FailureCode, type IssueList, type IssueRow } from '@omnarr/contracts';
+import { FailureCode, IssueInProgress, type IssueList, type IssueRow } from '@omnarr/contracts';
 import { describe, expect, test } from 'vite-plus/test';
 
 import {
@@ -11,6 +11,7 @@ import {
   issueActions,
   issueContext,
   issueExplanation,
+  issueFixProgress,
   issueItemLink,
   issueTabs,
   issueTitle,
@@ -31,6 +32,24 @@ const row = (overrides: object = {}): IssueRow =>
     ...overrides,
   }) as IssueRow;
 const hhmm = (ms: number) => new Date(ms).toISOString().slice(11, 16);
+
+describe('issueFixProgress', () => {
+  const downloading = (download: object) =>
+    issueFixProgress(IssueInProgress.parse({ stage: 'downloading', download: { grabId: 'g1', protocol: 'usenet', ...download } }));
+
+  test('a queued download says that it is queued, not that it is downloading', () => {
+    expect(downloading({ stage: 'queued', fraction: 0, totalBytes: 165_351 })).toEqual({ percent: 0, text: 'Queued in NZBGet · 165 KB' });
+  });
+
+  test('a running download says so before its size, speed and time left', () => {
+    const running = { stage: 'downloading', fraction: 0.43, doneBytes: 900_000_000, totalBytes: 2_100_000_000, bytesPerSec: 18_200_000 };
+    expect(downloading(running)).toEqual({ percent: 43, text: 'Downloading · 0.9 of 2.1 GB · 18.2 MB/s · 1 min left' });
+  });
+
+  test('a fix without a download says its stage', () => {
+    expect(issueFixProgress({ stage: 'searching' })).toEqual({ text: 'Searching for a release' });
+  });
+});
 
 describe('issueTitle', () => {
   test.each([
