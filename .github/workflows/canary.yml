@@ -10,13 +10,24 @@ permissions:
   packages: write
 
 concurrency:
-  group: canary
+  group: canary-${{ github.ref }}
   cancel-in-progress: false
 
 jobs:
   version:
     if: github.ref == 'refs/heads/main'
-    uses: dev-marzahn/conventions/.github/workflows/prerelease-version.yml@103.0.0
+    uses: dev-marzahn/conventions/.github/workflows/prerelease-version.yml@104.0.0
+
+  tv-walk:
+    name: Walk through the TV app
+    permissions:
+      contents: read
+    uses: dev-marzahn/conventions/.github/workflows/smoke.yml@104.0.0
+    with:
+      channel: canary
+      application-id: dev.marzahn.omnarr.tv
+      smoke-task: ':smoke-test:connectedSmokeAndroidTest'
+      working-directory: apps/android
 
   build:
     needs: version
@@ -32,7 +43,7 @@ jobs:
     environment: canary
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-      - uses: dev-marzahn/conventions/.github/android-signing@103.0.0
+      - uses: dev-marzahn/conventions/.github/android-signing@104.0.0
         env:
           ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
           ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
@@ -67,10 +78,10 @@ jobs:
 
   publish:
     name: Publish canary
-    needs: [version, assets]
+    needs: [version, tv-walk, assets]
     permissions:
       contents: write
-    uses: dev-marzahn/conventions/.github/workflows/publish-prerelease.yml@103.0.0
+    uses: dev-marzahn/conventions/.github/workflows/publish-prerelease.yml@104.0.0
     with:
       channel: canary
       built-version: ${{ needs.version.outputs.version }}
