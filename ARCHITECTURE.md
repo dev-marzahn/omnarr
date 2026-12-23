@@ -153,10 +153,45 @@ in `lib/offline/`.
   none the phone can play.
 - **Playback.** The Player (`lib/playerCopy.ts`) uses the download when it is
   finished and its file is still complete on the phone, even if the server
-  no longer has the title or stops answering while omnarr is open. Opening
-  omnarr itself needs the server. Without a usable download the Player
-  streams. It also streams if the download fails to play, or if the phone's
-  storage is slow to open the file and the server answers first.
+  no longer has the title or doesn't answer. Without a usable download the
+  Player streams. It also streams if the download fails to play, or if the
+  phone's storage is slow to open the file and the server answers first.
+- **The web app on the phone.** Once omnarr has opened on the phone,
+  `plugins/serviceWorker.client.ts` registers a service worker (`sw.js`, built
+  by `modules/serviceWorker.ts` from `serviceWorker/keep.ts`). It keeps the web
+  app's page and the build's files in a browser cache
+  (`serviceWorker/keptApp.ts`). The page comes from the web server if it
+  answers within a second, and from the phone if it doesn't or if the answer
+  is a 404 or a server error. The other files come from the phone first.
+- **A new release on the phone.** Each build has its own cache. The browser
+  looks for a new build when omnarr opens, and omnarr asks it to look each time
+  the server can be reached again. The new build is stored whole beside the old
+  one. It takes over when no omnarr page is open, and deletes the older caches.
+  A page the web server delivers in time is always the server's build, even
+  before that.
+- **Reaching the server.** `useServerReach()` in
+  `composables/useServerReach.ts` says whether the server can be reached, by
+  the rules in `lib/serverReach.ts`. It can't as soon as the phone reports no
+  connection, or after 5 seconds without an answer. No answer means that the
+  first page still waits for the server, the WebSocket is down or a mutation
+  is unanswered. The server can be reached again once it answers.
+- **Opening without a connection.** `lib/lastViewer.ts` remembers the last
+  Viewer who was signed in on the phone. If the server can't be reached at the
+  start, `middleware/auth.global.ts` opens `/watch/downloads` for a Viewer who
+  has downloads. For one who has none, omnarr keeps trying the server. Once the
+  server answers, omnarr is online without a reload, and goes to the sign-in
+  page if the session has ended.
+- **Signing out.** After a sign-out, the phone remembers the sign-out instead of
+  the Viewer, even if the request never reaches the server. Without a
+  connection, omnarr then opens to the sign-in page. The downloads and the kept
+  web app stay on the phone, and the Viewer finds the downloads again after
+  signing in. A session that the server ended is not a sign-out: without a
+  connection, omnarr still opens to that Viewer's downloads.
+- **Release builds.** With the `offlineDownloads` flag off, the web app
+  registers no service worker, and `sw.js` is built from
+  `serviceWorker/remove.ts`. On a phone that kept the web app from a build with
+  the flag on, this `sw.js` deletes the kept web app and unregisters itself.
+  The web app forgets the remembered Viewer. The downloaded files stay.
 - **Intro and credits.** The Player offers "Skip intro" and "Skip credits"
   on a downloaded copy at the times in its record, even while the server
   doesn't answer. A finished copy keeps the times of the file it stored when
@@ -164,13 +199,14 @@ in `lib/offline/`.
   stored these times plays without the skips.
 - **The list "On this phone".** The page `/watch/downloads`
   (`pages/watch/downloads.vue`, with its logic in `lib/offlineList.ts`) shows
-  only the signed-in Viewer's downloads, whether under way, failed or
-  finished. "On this phone" in the header of the Viewer pages
-  (`layouts/player.vue`) opens it. Where `downloadsHere()` is false, the
-  header has no such entry and the page redirects to `/watch`. A title's own
-  page offers Play only while the server can play the title. Once the server
-  can't, or the title left the library, the Viewer plays a finished download
-  from the list.
+  only one Viewer's downloads, whether under way, failed or finished: the
+  signed-in Viewer's or, until the server has answered whether there is a
+  session, the remembered Viewer's. "On this phone" in the header of the
+  Viewer pages (`layouts/player.vue`) opens it. Where `downloadsHere()` is
+  false, the header has no such entry and the page redirects to `/watch`. A
+  title's own page offers Play only while the server can play the title. Once
+  the server can't, or the title left the library, the Viewer plays a finished
+  download from the list.
 - **iPhone Home Screen.** Before a download in an iPhone's browser tab,
   omnarr warns that the iPhone deletes downloads kept there after seven days
   without use. It suggests adding omnarr to the Home Screen and downloading
