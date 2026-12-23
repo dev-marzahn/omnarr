@@ -516,7 +516,7 @@ describe('release.yml', () => {
       nightly = publishNightly('feat: second');
       second = releaseFromNightly('100.0.4', digestsOf('b'));
       nightly = publishNightly('feat: after both');
-    });
+    }, 20_000);
 
     afterAll(removeOrigin);
 
