@@ -9,21 +9,25 @@ type EntryList = {
 
 type Held = { unitId: UnitId | undefined; control: Element; isLost: boolean };
 
+const DIALOG = '[role="dialog"]';
 const DIALOG_BACKDROP = '[data-slot="overlay"]';
-const OPENED_FROM_ENTRY = `[role="dialog"], [role="menu"], ${DIALOG_BACKDROP}`;
+const OPENED_FROM_ENTRY = `${DIALOG}, [role="menu"], ${DIALOG_BACKDROP}`;
 
 function isFocusNowhere(): boolean {
   const focused = document.activeElement;
   return !focused || focused === document.body || focused.matches(':disabled');
 }
 
-function focusInView(element: HTMLElement): void {
-  element.focus({ preventScroll: true });
+const isFocusOnMenuButton = (): boolean => document.activeElement?.matches('[aria-haspopup="menu"]') ?? false;
+
+function focusInView(element: HTMLElement, focusVisible: boolean): void {
+  element.focus({ preventScroll: true, focusVisible });
   if (element.matches(':focus-visible')) element.scrollIntoView({ block: 'nearest' });
 }
 
 export function useEntryFocus({ shownIds, list, heading }: EntryList): void {
   let held: Held | undefined;
+  let usesKeys = false;
 
   const entries = () => [...(list.value?.querySelectorAll('li') ?? [])];
 
@@ -36,14 +40,21 @@ export function useEntryFocus({ shownIds, list, heading }: EntryList): void {
     if (target instanceof Element && !target.closest(OPENED_FROM_ENTRY)) hold(target);
   }
 
+  function followInput({ type }: Event): void {
+    usesKeys = type === 'keydown';
+  }
+
   function restore(changes: MutationRecord[]): void {
     if (!held) return;
     const { control, unitId } = held;
-    held.isLost ||= control.matches(':disabled') || changes.some(({ removedNodes }) => [...removedNodes].some((node) => node.contains(control)));
-    if (!held.isLost || !isFocusNowhere()) return;
+    const removed = changes.flatMap(({ removedNodes }) => [...removedNodes]);
+    const isDialogClosed = removed.some((node) => node instanceof Element && node.matches(DIALOG));
+    held.isLost ||= control.matches(':disabled') || removed.some((node) => node.contains(control));
+    const needsEntry = isDialogClosed ? isFocusNowhere() || isFocusOnMenuButton() : held.isLost && isFocusNowhere();
+    if (!needsEntry) return;
     const target = entries()[shownIds.value.findIndex((shown) => shown === unitId)] ?? heading.value;
     if (!target) return;
-    focusInView(target);
+    focusInView(target, usesKeys);
     hold(target);
   }
 
@@ -58,7 +69,9 @@ export function useEntryFocus({ shownIds, list, heading }: EntryList): void {
   const leaving = new AbortController();
   const observer = new MutationObserver(restore);
   onMounted(() => {
-    for (const type of ['focusin', 'click']) document.addEventListener(type, followUser, { capture: true, signal: leaving.signal });
+    const whileHere = { capture: true, signal: leaving.signal };
+    for (const type of ['focusin', 'click']) document.addEventListener(type, followUser, whileHere);
+    for (const type of ['keydown', 'pointerdown']) document.addEventListener(type, followInput, whileHere);
     observer.observe(document.body, { childList: true, subtree: true, attributeFilter: ['disabled'] });
   });
   onBeforeUnmount(() => {
