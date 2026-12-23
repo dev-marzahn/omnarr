@@ -1,4 +1,4 @@
-import { features } from '~/lib/features';
+import { useFeatures } from '~/lib/features';
 import { forgetLastViewer } from '~/lib/lastViewer';
 import { downloadsHere } from '~/lib/offline/here';
 
@@ -9,7 +9,8 @@ async function keepAppOnPhone(isReached: Readonly<Ref<boolean>>): Promise<void> 
 }
 
 export default defineNuxtPlugin(({ hooks }) => {
-  if (!features.offlineDownloads) return forgetLastViewer();
+  if (!useFeatures().offlineDownloads) return forgetLastViewer();
+  useHead({ meta: [{ name: 'apple-mobile-web-app-capable', content: 'yes' }] });
   if (!downloadsHere() || !('serviceWorker' in navigator)) return;
   useHead({ link: [{ rel: 'manifest', href: '/manifest.webmanifest' }] });
   if (import.meta.dev) return;

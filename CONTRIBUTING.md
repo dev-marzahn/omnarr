@@ -45,7 +45,7 @@ Other scripts:
 
 For workspace-wide tests and optional coverage, see the `test` and `coverage` scripts in [package.json](package.json). Run a single test file with `bunx vp test run <file>` in its workspace.
 
-**Android TV app (`apps/android/`).** The Android build runs separately from `ready`. See [the Gradle settings](apps/android/settings.gradle.kts) for the shared conventions and [the wrapper properties](apps/android/gradle/wrapper/gradle-wrapper.properties) for the Gradle distribution. The build downloads the conventions from their signed Maven repository on GitHub Pages and fails on any conventions artifact that the release key in `apps/android/gradle/verification-keyring.keys` didn't sign. If Pages is down, use the [JitPack fallback](https://github.com/dev-marzahn/conventions/blob/106.1.1/docs/catalog.md#jitpack-fallback).
+**Android TV app (`apps/android/`).** The Android build runs separately from `ready`. See [the Gradle settings](apps/android/settings.gradle.kts) for the shared conventions and [the wrapper properties](apps/android/gradle/wrapper/gradle-wrapper.properties) for the Gradle distribution. The build downloads the conventions from their signed Maven repository on GitHub Pages and fails on any conventions artifact that the release key in `apps/android/gradle/verification-keyring.keys` didn't sign. If Pages is down, use the [JitPack fallback](https://github.com/dev-marzahn/conventions/blob/106.1.2/docs/catalog.md#jitpack-fallback).
 
 When a file under `apps/android/` has changed, `bun run check-changed` runs `./gradlew affectedCheck` there, which needs the Android SDK. It covers the debug variant:
 
@@ -53,7 +53,7 @@ When a file under `apps/android/` has changed, `bun run check-changed` runs `./g
 - it runs the unit tests your change can reach, up to a time budget, and names the test classes the budget left out. A change to a build file runs them all;
 - it runs typed detekt on the Kotlin files you changed.
 
-[Affected check](https://github.com/dev-marzahn/conventions/blob/106.1.1/docs/quality.md#affected-check) explains how it picks the tests and what it can't see. The budget reads each test class's time from `apps/android/test-durations.txt`. After you add, rename or move many test classes, run `./gradlew recordTestDurations` from `apps/android/` and commit the file.
+[Affected check](https://github.com/dev-marzahn/conventions/blob/106.1.2/docs/quality.md#affected-check) explains how it picks the tests and what it can't see. The budget reads each test class's time from `apps/android/test-durations.txt`. After you add, rename or move many test classes, run `./gradlew recordTestDurations` from `apps/android/` and commit the file.
 
 The [pull request's jobs](#test-tiers) check the rest. To see their findings before you push, run the same tasks from `apps/android/`:
 
@@ -82,9 +82,10 @@ The `tv` scenario (`node e2e/run.ts tv`) runs the TV device-code sign-in, the "W
 
 - **Pull requests, merge queue groups (`merge_group`) and pushes to `main`** ([CI](.github/workflows/ci.yml)): `ready`, port checks and, for Android changes, the shared Gradle check, which runs `fastCheck`. Pull requests and merge groups also verify the migrations against their base. A run triggered by hand always includes the Gradle check.
 - **Every pull request and merge queue group** ([release build](.github/workflows/release-build.yml)): builds the TV app's release variant, signs it with a throwaway key and runs `detektNonDebug`. It uses no secrets. It runs even if nothing under `apps/android/` changed, because a required check that doesn't run blocks the pull request.
+- **Every pull request** ([size](.github/workflows/size.yml)): fails above 1,500 changed lines of code, added and deleted lines together. [Pull request size](https://github.com/dev-marzahn/conventions/blob/106.1.2/docs/workflows.md#pull-request-size) in the conventions lists what is left out of the count. Split a change that is over the limit. Only a mechanical change (a rename, a move, a generated migration) may get the `oversize` label instead, which lets it pass; say why in a line in the pull request's description.
 - **Push to `main`** ([canary](.github/workflows/canary.yml)): publishes images and the signed TV APK once the [walk through the TV app](#the-walk-through-the-tv-app) has passed, without waiting for nightly tests.
 - **[Nightly](.github/workflows/nightly.yml)**: scheduled at 03:00 UTC or triggered by hand. The change check compares `main` with the last completed, non-cancelled nightly and skips unchanged builds. Nightly publishes only after all of these have passed: `testDebugUnitTest`, `detektNonDebug`, the walk through the TV app followed by 500 random input events, the worker image tests, the deploy smoke test, the end-to-end scenarios and an upgrade from the latest stable release.
-- **[Conventions drift](.github/workflows/drift.yml)**: scheduled every night at 02:45 UTC or triggered by hand, in its own workflow. The [drift check](https://github.com/dev-marzahn/conventions/blob/106.1.1/docs/keeping-up.md#the-drift-check) fails when the oldest pin of `dev-marzahn/conventions` has been superseded for more than 7 days.
+- **[Conventions drift](.github/workflows/drift.yml)**: scheduled every night at 02:45 UTC or triggered by hand, in its own workflow. The [drift check](https://github.com/dev-marzahn/conventions/blob/106.1.2/docs/keeping-up.md#the-drift-check) fails when the oldest pin of `dev-marzahn/conventions` has been superseded for more than 7 days.
 
 Nightly is the only workflow that runs the end-to-end scenarios. If a change breaks one, the nightly after its merge fails and publishes nothing, but canary may already have published the change.
 
@@ -104,9 +105,9 @@ More failures count in these cases:
 - **When the change removes or renames a file, or changes one that selects no TypeScript test**, such as `bun.lock` or a file under `apps/android/`, every failed TypeScript test without an open issue fails the check. Markdown files are exempt.
 - **When the build or `vp check` fails**, the check fails whatever issues are open, and no TypeScript test runs. In the Gradle check, a compile error or a detekt finding also always fails the check.
 - **When Vitest reports an unhandled error or a worker crashes**, the check fails whatever issues are open, even if every test passed.
-- **When CI can't [write to the repository's issues](https://github.com/dev-marzahn/conventions/blob/106.1.1/docs/workflows.md#the-checks-permissions)**, as on a pull request from a fork whose token is read-only, or can't tell what the change reaches, every failed test fails the check, with or without an open issue.
+- **When CI can't [write to the repository's issues](https://github.com/dev-marzahn/conventions/blob/106.1.2/docs/workflows.md#the-checks-permissions)**, as on a pull request from a fork whose token is read-only, or can't tell what the change reaches, every failed test fails the check, with or without an open issue.
 
-[Flaky tests](https://github.com/dev-marzahn/conventions/blob/106.1.1/docs/workflows.md#flaky-tests) in the conventions has the full rules, and [its limits for TypeScript tests](https://github.com/dev-marzahn/conventions/blob/106.1.1/docs/workflows.md#limits-in-a-vitest-repo) say when CI can take a test for flaky although the change broke it.
+[Flaky tests](https://github.com/dev-marzahn/conventions/blob/106.1.2/docs/workflows.md#flaky-tests) in the conventions has the full rules, and [its limits for TypeScript tests](https://github.com/dev-marzahn/conventions/blob/106.1.2/docs/workflows.md#limits-in-a-vitest-repo) say when CI can take a test for flaky although the change broke it.
 
 **Adding a package with tests.** Add the folder of a new package that has a `test` script to the `packages` list in [`ci.yml`](.github/workflows/ci.yml). CI fails if a listed package leaves no test result, and `scripts/ci-workflows.test.ts` fails if the list doesn't match the workspaces that have a `test` script.
 
@@ -132,7 +133,7 @@ gh workflow run canary.yml --ref <branch>
 
 On any branch but `main`, canary runs only the walk and publishes nothing. If you can't start workflows in this repository, push the branch to your fork, enable Actions there and add `-R <you>/omnarr`.
 
-**When the walk fails**, canary or nightly publishes nothing, and the channel stays on its last published build. Open the failed run on GitHub: its summary says what failed. For a crash it has the stack trace, for a failed walk the name of the step, such as "Play a video in full screen", and what didn't show. The run's artifact, `smoke-canary-api-37.0` or `smoke-nightly-api-37.0`, has the logs and the R8 mapping. [When the smoke job fails](https://github.com/dev-marzahn/conventions/blob/106.1.1/docs/workflows.md#when-the-smoke-job-fails) shows how to turn the stack trace back into the app's own names and how to read the list of suspect commits.
+**When the walk fails**, canary or nightly publishes nothing, and the channel stays on its last published build. Open the failed run on GitHub: its summary says what failed. For a crash it has the stack trace, for a failed walk the name of the step, such as "Play a video in full screen", and what didn't show. The run's artifact, `smoke-canary-api-37.0` or `smoke-nightly-api-37.0`, has the logs and the R8 mapping. [When the smoke job fails](https://github.com/dev-marzahn/conventions/blob/106.1.2/docs/workflows.md#when-the-smoke-job-fails) shows how to turn the stack trace back into the app's own names and how to read the list of suspect commits.
 
 ## Images and releases
 
@@ -147,6 +148,8 @@ docker build -f apps/web/Dockerfile -t omnarr-web .
 - **`omnarr-backend`** is convex-release's combined image with the platform's bundle. On every start convex-release runs two hooks (`packages/backend/image/hooks.ts`): `pre-push` sets the deployment variables from `.env` and `backend-secrets` before the first push, and `post-apply` runs the reference seeds. It manages only its own variables, never convex-release's `CONVEX_RELEASE_*`. The image also carries `reset-admin-password` (`image/reset.ts`). Its base tag is the catalog's `@dev-marzahn/convex-release` version with `-runtime` appended; bump the version, the tag and its digest together.
 - **`omnarr-worker`** also runs the one-shot `setup` service: `setup` (secrets, the setup password, the `/data` tree and `./definitions`, `setup-clients`, owners) and `show-setup-password` (`apps/worker/src/setup/setup.ts`).
 - **`omnarr-web`** serves the built app from Nuxt's Node server. It reads the URLs from its environment when it starts, never at build.
+
+**Versions.** The web and worker images read their version from `APP_VERSION` when they start. Without it, they use the `OMNARR_VERSION` build argument, which defaults to `0.0.0-dev`. The web image shows its version on the About page. The worker puts its version in the support bundle and in its default user agent for indexer sites and the definitions download. The web image also reads `APP_CHANNEL` (`canary`, `nightly` or `release`) at the start: the channel or, without one, the version decides which [unfinished features](#feature-flags) are on. The backend image takes its version from `OMNARR_VERSION` when it is built, and `APP_VERSION` doesn't change it.
 
 **Releases.** Start with the [one-time setup](#release-setup) before dispatching a release. `.github/workflows/release.yml`, run by hand on `main` with a version (`0.1.0-p1` for a pre-release), promotes the commit tagged `nightly` after verifying that a green nightly run completed and published it. A stable release is refused if that commit doesn't contain the last stable release's tag. The workflow runs no test suite: `stackUpgrade` and the other heavy suites already ran in the nightly. Its APK build does run `detektNonDebug`, and a finding stops the release.
 
@@ -163,9 +166,11 @@ At the promoted commit, the workflow builds the signed Android TV APK and the th
 
 **When a release run fails.** If Git refuses the push, neither the tag nor `release` moves and no image gets its version tag. Fix the deploy key or the ruleset, then re-run the failed jobs within a day, while the run's APK artifact exists. After that, start a new release run, which promotes the current `nightly`. Once the tag is pushed, a new run with the same version finishes that release from the tagged commit, even after a newer release. It reads the image digests from the tag's message, so never recreate the tag by hand.
 
-**Rolling prereleases.** Canary and nightly call `prerelease-version.yml`, `smoke.yml` (the [walk through the TV app](#the-walk-through-the-tv-app)) and `publish-prerelease.yml` from `dev-marzahn/conventions`. Every pin of that repository moves together: these three, the `.github/android-signing` action in canary, nightly and release, CI's `.github/flaky-tests` action and `gradle-check.yml`, the shared workflow that `.github/workflows/release-build.yml` calls, the drift workflow's `drift.yml`, the plugins and catalog in `apps/android/settings.gradle.kts`, and the wrapper's Gradle in `apps/android/gradle/wrapper/gradle-wrapper.properties`, which `./gradlew wrapper` rewrites when you [pass the new distribution's checksum](https://github.com/dev-marzahn/conventions/blob/106.1.1/docs/catalog.md#the-gradle-version). A version bump leaves `verification-metadata.xml` and `verification-keyring.keys` in `apps/android/gradle/` alone: they hold the release key, not a version. `renovate.json` extends its Renovate preset. The APK and image labels carry `<last stable>+<commits since>.<short sha>`. The APK keeps the next patch's `-p1` version code and a fixed download name (`omnarr-tv-canary.apk` or `omnarr-tv-nightly.apk`). Canary and nightly sign the APK in the `canary` environment without waiting for approval. The shared publishing workflow receives the assets, not the signing keys. Each channel moves its tag and replaces its prerelease, titled with the channel and the version without its short sha (`Canary 100.0.2+5`, `Nightly 100.0.2+5`), with changes since its previous build, all changes since the last stable tag, and the image tags and digests. What each waits for is under [Test tiers](#test-tiers).
+**Rolling prereleases.** Canary and nightly call `prerelease-version.yml`, `smoke.yml` (the [walk through the TV app](#the-walk-through-the-tv-app)) and `publish-prerelease.yml` from `dev-marzahn/conventions`. Every pin of that repository moves together: these three, the `.github/android-signing` action in canary, nightly and release, CI's `.github/flaky-tests` action and `gradle-check.yml`, the shared workflows that `.github/workflows/release-build.yml`, `.github/workflows/size.yml` and `.github/workflows/retry.yml` call, the drift workflow's `drift.yml`, the plugins and catalog in `apps/android/settings.gradle.kts`, and the wrapper's Gradle in `apps/android/gradle/wrapper/gradle-wrapper.properties`, which `./gradlew wrapper` rewrites when you [pass the new distribution's checksum](https://github.com/dev-marzahn/conventions/blob/106.1.2/docs/catalog.md#the-gradle-version). A version bump leaves `verification-metadata.xml` and `verification-keyring.keys` in `apps/android/gradle/` alone: they hold the release key, not a version. `renovate.json` extends its Renovate preset. The APK and image labels carry `<last stable>+<commits since>.<short sha>`. The APK keeps the next patch's `-p1` version code and a fixed download name (`omnarr-tv-canary.apk` or `omnarr-tv-nightly.apk`). Canary and nightly sign the APK in the `canary` environment without waiting for approval. The shared publishing workflow receives the assets, not the signing keys. Each channel moves its tag and replaces its prerelease, titled with the channel and the version without its short sha (`Canary 100.0.2+5`, `Nightly 100.0.2+5`), with changes since its previous build, all changes since the last stable tag, and the image tags and digests. What each waits for is under [Test tiers](#test-tiers).
 
 Only after publication does `tag-images` move the three image tags. GHCR cannot update them atomically. If a push fails, the job tries to restore the previous tags where they existed. The published compose files still pull by digest. Check the channel still points to that run's commit before retrying the failed job.
+
+**When GitHub has no runner.** If a canary or nightly fails only because GitHub found no runner for a job, the [retry workflow](.github/workflows/retry.yml) starts the failed jobs again, and the jobs that depend on them. [When GitHub has no runner](https://github.com/dev-marzahn/conventions/blob/106.1.2/docs/workflows.md#when-github-has-no-runner) in the conventions lists when it leaves a run alone.
 
 **Release notes.** Write the pull request title as a Conventional Commit: its squash subject becomes one line in the notes. `cliff.toml` groups `feat` and `fix` first, then other changes, then project maintenance (`ci`, `test`, `chore`, `build`). The release workflow compares the tagged build with the previous stable tag, not with a rolling channel or a `-p` pre-release. Preview the same change list locally, substituting the last stable tag and the commit to ship:
 
@@ -177,7 +182,7 @@ bunx git-cliff@2.14.2 v100.0.2..main
 
 As a repository admin, do this once. Work in a private directory outside the checkout and set `GH_REPO` to your `OWNER/REPO` so `gh` targets the right repository.
 
-For the shared action, see [Signing in the conventions workflows](https://github.com/dev-marzahn/conventions/blob/106.1.1/docs/workflows.md#signing). When you add a job that signs the APK, give the action all four `ANDROID_*` secrets, and set `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS` and `ANDROID_KEY_PASSWORD` again in the `env` of the step that builds the APK. The action exports only the keystore's path, and the release build fails without the other three. Use the branch rules below for omnarr: you dispatch releases from `main`, not a tag.
+For the shared action, see [Signing in the conventions workflows](https://github.com/dev-marzahn/conventions/blob/106.1.2/docs/workflows.md#signing). When you add a job that signs the APK, give the action all four `ANDROID_*` secrets, and set `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS` and `ANDROID_KEY_PASSWORD` again in the `env` of the step that builds the APK. The action exports only the keystore's path, and the release build fails without the other three. Use the branch rules below for omnarr: you dispatch releases from `main`, not a tag.
 
 1. Under Settings › Environments › New environment, create `canary` and `release`. For each, choose **Selected branches and tags** under Deployment branches and tags and add just one rule: branch `main`.
    - `canary`: leave required reviewers off. The `build-android` jobs in `canary.yml` and `nightly.yml` use this environment.
@@ -214,7 +219,7 @@ For the shared action, see [Signing in the conventions workflows](https://github
 
    Back up the keystore and credentials offline before you delete the local copy.
 
-5. Install the [Renovate app](https://github.com/apps/renovate) on the repository, and under Settings › General › Pull Requests turn on **Allow auto-merge**, so the pull request that moves `main`'s images can merge by itself. `main`'s rulesets must require a merge queue and the checks `Build, check, unit tests`, `No client WebUI port published` and `release / Build the release variant`, with no deploy key on their bypass lists.
+5. Install the [Renovate app](https://github.com/apps/renovate) on the repository, and under Settings › General › Pull Requests turn on **Allow auto-merge**, so the pull request that moves `main`'s images can merge by itself. `main`'s rulesets must require a merge queue and the checks `Build, check, unit tests`, `No client WebUI port published`, `release / Build the release variant` and `pr-size / Count changed lines`, with no deploy key on their bypass lists.
 6. If the repository has no `release` branch, create it from `main` under Branches › New branch: the first stable release fails without it. Then add Settings › Rules › New branch ruleset on `release`: Restrict updates, Restrict deletions and Block force pushes, with Deploy keys on its bypass list, so only the release moves it.
 
 Before the first nightly on a fork, publish a stable GitHub release on the fork with a `vX.Y.Z` tag that matches a release in `dev-marzahn/omnarr`. A tag alone, a draft or a prerelease doesn't count. `stackUpgrade` downloads `compose.yml` and `compose.vpn.yml` from the upstream release at that tag. Give the nightly runner pull access to the registry images those files reference.
@@ -236,21 +241,22 @@ Then regenerate `compose.vpn.merged.yml`. For a client (NZBGet or qBittorrent), 
 
 ## Feature flags
 
-Hide an unfinished web feature behind a flag in `apps/web/lib/features.ts`, so it can merge to `main` without showing in a release. The version compiled into the web app decides whether flags are on; no setting on the server changes them.
+Hide an unfinished web feature behind a flag in `apps/web/lib/features.ts`, so it can merge to `main` without showing in a release. The channel and version the web image [starts with](#images-and-releases) decide whether flags are on, so the same image can run with them on or off.
 
-| Build                                                                       | Flags |
-| --------------------------------------------------------------------------- | ----- |
-| Canary and nightly (a version with a `+`, such as `100.0.2+5.8607361a`)     | on    |
-| `nuxt dev`, tests, and a web image built without `OMNARR_VERSION`           | on    |
-| Releases and `-p` pre-releases                                              | off   |
-| `nuxt build` without `VITE_OMNARR_VERSION`, which `bun run build` also runs | off   |
+| `APP_CHANNEL`                      | Version                                                           | Flags |
+| ---------------------------------- | ----------------------------------------------------------------- | ----- |
+| `canary` or `nightly`              | any                                                               | on    |
+| any other value, such as `release` | any                                                               | off   |
+| not set                            | with a `+`, as canary and nightly have (`100.0.2+5.8607361a`)     | on    |
+| not set                            | `0.0.0-dev`, the default of an image, `nuxt dev` and `nuxt build` | on    |
+| not set                            | any other, such as a release's or a `-p` pre-release's            | off   |
 
-**Add a flag.** Add an entry such as `myFeature: unreleased` to the object `featuresOf` returns, and cover it in `apps/web/test/features.test.ts`. Wherever the feature shows, including its pages and links, check `features.myFeature`. `vp check` rejects a name that has no entry in `.ts` files only: it doesn't type-check `.vue` files, where a misspelt name counts as off in every build.
+**Add a flag.** Add an entry such as `myFeature: unreleased` to the object `featuresOf` returns, and cover it in `apps/web/test/features.test.ts`. Wherever the feature shows, including its pages and links, check `useFeatures().myFeature`. `vp check` rejects a name that has no entry in `.ts` files only: it doesn't type-check `.vue` files, where a misspelt name counts as off in every build.
 
-**See it locally.** Flags are on when you run `bun run dev` in `apps/web`. The `omnarr-web` build command under [Images and releases](#images-and-releases) also turns them on. To see what a release shows, give that build a release version:
+**See it locally.** Flags are on when you run `bun run dev` in `apps/web`. They are also on in the `omnarr-web` image that the command under [Images and releases](#images-and-releases) builds. To see what a release shows, start that image with a release version:
 
 ```sh
-docker build -f apps/web/Dockerfile --build-arg OMNARR_VERSION=100.0.0 -t omnarr-web .
+docker run --rm -p 3000:3000 -e APP_VERSION=100.0.0 -e APP_CHANNEL=release omnarr-web
 ```
 
 **Remove a flag when its feature is ready for release.** First list every use from the repository root:

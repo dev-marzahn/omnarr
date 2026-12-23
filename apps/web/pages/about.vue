@@ -23,7 +23,7 @@ const sources = [
           <UCard>
             <dl class="grid grid-cols-[8.5rem_1fr] gap-y-2 text-sm">
               <dt class="text-muted">Version</dt>
-              <dd class="tabular-nums">{{ config.public.omnarrVersion || 'Development build' }}</dd>
+              <dd class="tabular-nums">{{ config.public.omnarrVersion }}</dd>
               <dt class="text-muted">Worker protocol</dt>
               <dd class="tabular-nums">{{ status?.worker ? `v${status.worker.expectedVersion}` : '—' }}</dd>
               <dt class="text-muted">Licence</dt>

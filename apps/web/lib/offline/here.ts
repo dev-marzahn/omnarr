@@ -1,4 +1,4 @@
-import { features } from '../features';
+import { useFeatures } from '../features';
 import { isTvUserAgent } from '../tv';
 
 const isAndroidPhone = ({ userAgent, maxTouchPoints }: Navigator): boolean =>
@@ -6,4 +6,4 @@ const isAndroidPhone = ({ userAgent, maxTouchPoints }: Navigator): boolean =>
 
 const isIPhone = ({ userAgent }: Navigator): boolean => /\biPhone\b/.test(userAgent);
 
-export const downloadsHere = (): boolean => features.offlineDownloads && (isAndroidPhone(navigator) || isIPhone(navigator));
+export const downloadsHere = (): boolean => useFeatures().offlineDownloads && (isAndroidPhone(navigator) || isIPhone(navigator));

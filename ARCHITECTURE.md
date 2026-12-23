@@ -195,12 +195,16 @@ in `lib/offline/`.
   deletes nothing, and neither does a session that ended while the account still
   exists.
 - **The web app on the phone.** Once omnarr has opened on the phone,
-  `plugins/serviceWorker.client.ts` registers a service worker (`sw.js`, built
-  by `modules/serviceWorker.ts` from `serviceWorker/keep.ts`). It keeps the web
-  app's page and the build's files in a browser cache
-  (`serviceWorker/keptApp.ts`). The page comes from the web server if it
-  answers within a second, and from the phone if it doesn't or if the answer
-  is a 404 or a server error. The other files come from the phone first.
+  `plugins/serviceWorker.client.ts` registers the service worker `/sw.js`.
+  Every web image holds two service workers, which `modules/serviceWorker.ts`
+  builds from `serviceWorker/keep.ts` and `serviceWorker/remove.ts`. On each
+  request for `/sw.js`, `server/routes/sw.js.ts` picks one by the
+  `offlineDownloads` flag, which follows the version and channel the container
+  started with. With the flag on it is `keep.ts`, which keeps the web app's page
+  and the build's files in a browser cache (`serviceWorker/keptApp.ts`). The
+  page comes from the web server if it answers within a second, and from the
+  phone if it doesn't or if the answer is a 404 or a server error. The other
+  files come from the phone first.
 - **A new release on the phone.** Each build has its own cache. The browser
   looks for a new build when omnarr opens, and omnarr asks it to look each time
   the server can be reached again. The new build is stored whole beside the old
@@ -225,10 +229,10 @@ in `lib/offline/`.
   watch state and the kept web app stay on the phone, and the Viewer finds the
   downloads again after signing in. A session that the server ended is not a
   sign-out: without a connection, omnarr still opens to that Viewer's downloads.
-- **Release builds.** With the `offlineDownloads` flag off, the web app
-  registers no service worker, and `sw.js` is built from
-  `serviceWorker/remove.ts`. On a phone that kept the web app from a build with
-  the flag on, this `sw.js` deletes the kept web app and unregisters itself.
+- **Releases.** With the `offlineDownloads` flag off, the web app registers no
+  service worker, and the server answers `/sw.js` with the one built from
+  `serviceWorker/remove.ts`. On a phone that kept the web app while the flag was
+  on, this service worker deletes the kept web app and unregisters itself.
   The web app forgets the remembered Viewer. The downloaded files and the unsent
   watch state stay.
 - **Intro and credits.** The Player offers "Skip intro" and "Skip credits"
@@ -250,9 +254,10 @@ in `lib/offline/`.
   omnarr warns that the iPhone deletes downloads kept there after seven days
   without use. It suggests adding omnarr to the Home Screen and downloading
   there, until the Viewer chooses the tab anyway. The
-  `apple-mobile-web-app-capable` tag in `nuxt.config.ts` asks iOS to open
-  omnarr from the Home Screen as its own app instead of in a tab. The build
-  adds the tag only when the `offlineDownloads` flag is on.
+  `apple-mobile-web-app-capable` tag asks iOS to open omnarr from the Home
+  Screen as its own app instead of in a tab. `plugins/serviceWorker.client.ts`
+  adds the tag to the page in the browser, only when the `offlineDownloads`
+  flag is on.
 
 ### TV app (`apps/android`)
 

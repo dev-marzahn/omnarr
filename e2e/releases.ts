@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import { BACKEND_IMAGE, PROJECT, WORKER_IMAGE } from './image.ts';
+import { BACKEND_IMAGE, PROJECT, WEB_IMAGE, WORKER_IMAGE } from './image.ts';
 import type { ProjectImages } from './stack.ts';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
@@ -31,10 +31,9 @@ export function archive(rev: string, cwd: string): string {
   }
 }
 
-function build(context: string, name: keyof typeof DOCKERFILES, version: string, tag: string): string {
-  execFileSync('docker', ['build', '-q', '-f', join(context, DOCKERFILES[name]), '--build-arg', `OMNARR_VERSION=${version}`, '-t', tag, context], {
-    stdio: 'inherit',
-  });
+function build(context: string, name: keyof typeof DOCKERFILES, version: string, tag: string, options: string[] = []): string {
+  const args = ['build', '-q', '-f', join(context, DOCKERFILES[name]), '--build-arg', `OMNARR_VERSION=${version}`, ...options, '-t', tag, context];
+  execFileSync('docker', args, { stdio: 'inherit' });
   return tag;
 }
 
@@ -76,7 +75,15 @@ export function toRelease(): Release {
 
 export function rebuiltWebRelease(): Release {
   const version = '0.0.0-dev+rebuilt';
-  const web = build(root, 'web', version, `omnarr-web:${PROJECT}-rebuilt`);
+  const web = build(root, 'web', version, `omnarr-web:${PROJECT}-rebuilt`, ['--no-cache-filter', 'build']);
+  return { version, dir: root, images: { backend: BACKEND_IMAGE, worker: WORKER_IMAGE, web } };
+}
+
+export function promotedWebRelease(): Release {
+  const version = '100.1.0';
+  const web = `omnarr-web:${PROJECT}-promoted`;
+  const dockerfile = `FROM ${WEB_IMAGE}\nENV APP_VERSION=${version} APP_CHANNEL=release\n`;
+  execFileSync('docker', ['build', '-q', '-t', web, '-'], { input: dockerfile, stdio: ['pipe', 'inherit', 'inherit'] });
   return { version, dir: root, images: { backend: BACKEND_IMAGE, worker: WORKER_IMAGE, web } };
 }
 

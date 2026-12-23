@@ -63,7 +63,7 @@ RUN { printf '%s\n' \
 USER node
 # The release, for the support bundle.
 ENV DATA_DIR=/data \
-  OMNARR_VERSION=$OMNARR_VERSION
+  APP_VERSION=$OMNARR_VERSION
 LABEL org.opencontainers.image.version=$OMNARR_VERSION \
   org.opencontainers.image.source=https://github.com/dev-marzahn/omnarr \
   org.opencontainers.image.licenses=GPL-3.0-only

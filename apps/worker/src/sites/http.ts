@@ -32,7 +32,7 @@ export class PacedSkip extends Error {
 export const SITE_TIMEOUT_MS = 30_000;
 export const TEST_TIMEOUT_MS = 10_000;
 
-export const siteUserAgent = () => `omnarr/${process.env.OMNARR_VERSION || '0.0.0-dev'}`;
+export const siteUserAgent = () => `omnarr/${process.env.APP_VERSION || '0.0.0-dev'}`;
 
 const CHALLENGE_TITLES: Record<string, SiteChallenge> = { 'just a moment...': 'cloudflare', 'attention required!': 'cloudflare', 'ddos-guard': 'ddosGuard' };
 
