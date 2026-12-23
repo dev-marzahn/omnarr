@@ -87,7 +87,7 @@ function onClearPin() {
           {{ viewerInitial(activeUsername) }}
         </span>
         <h1 class="mt-[1.25rem] text-[2rem] font-semibold text-white text-center">
-          {{ activeUsername }}
+          {{ activeUsername || '\u00a0' }}
         </h1>
         <p class="mt-[0.5rem] text-[1.75rem] text-slate-300 text-center">Enter your PIN</p>
       </template>
