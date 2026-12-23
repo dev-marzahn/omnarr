@@ -348,10 +348,13 @@ describe('ci.yml', () => {
   });
 });
 
-it('release-build.yml builds the TV app on every pull request and merge group, so its required check is never skipped', () => {
-  const workflow = loadWorkflow('release-build.yml');
-  expect(workflow.on).toEqual({ pull_request: null, merge_group: null });
-  const { name, if: condition, needs } = expectJob(workflow, 'release');
+it.each([
+  { file: 'release-build.yml', jobId: 'release', pullRequest: null },
+  { file: 'size.yml', jobId: 'pr-size', pullRequest: { types: ['opened', 'synchronize', 'reopened', 'labeled', 'unlabeled'] } },
+])('$file runs its check for every pull request and merge group, with no condition that could skip it', ({ file, jobId, pullRequest }) => {
+  const workflow = loadWorkflow(file);
+  expect(workflow.on).toEqual({ pull_request: pullRequest, merge_group: null });
+  const { name, if: condition, needs } = expectJob(workflow, jobId);
   expect({ name, condition, needs }).toEqual({});
 });
 
