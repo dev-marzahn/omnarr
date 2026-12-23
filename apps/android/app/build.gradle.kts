@@ -50,6 +50,10 @@ android {
     }
 }
 
+detekt {
+    parallel = false
+}
+
 tasks.named { it == "packageRelease" }.configureEach {
     dependsOn("lintRelease")
 }

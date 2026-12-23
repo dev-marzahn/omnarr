@@ -7,6 +7,10 @@ android {
     targetProjectPath = ":app"
 }
 
+detekt {
+    parallel = false
+}
+
 dependencies {
     implementation(conventions.androidx.test.ext.junit)
     implementation(conventions.androidx.test.runner)
