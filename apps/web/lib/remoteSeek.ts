@@ -6,17 +6,19 @@ import type { PlayerSession } from './playerSession';
 export const SEEK_LINE_HIDE_MS = 2000;
 
 type SeekablePlayer = Pick<UnwrapNestedRefs<PlayerSession>, 'reachedTime' | 'seekLanding' | 'seekTo'>;
+type SeekCause = 'press' | 'skip';
+
+const secondsOnTheClock = (from: number, to: number) => Math.floor(to) - Math.floor(from);
 
 export function remoteSeek(player: () => SeekablePlayer) {
   const lineShown = ref(false);
   const movedBy = ref(0);
-  const landing = ref(false);
+  const landingCause = ref<SeekCause>();
   const pressedSince = ref<number>();
   let hideTimer: ReturnType<typeof setTimeout> | undefined;
 
-  function hideLineOnceLanded() {
+  function hideLineSoon() {
     clearTimeout(hideTimer);
-    if (landing.value) return;
     hideTimer = setTimeout(() => {
       lineShown.value = false;
       movedBy.value = 0;
@@ -24,9 +26,8 @@ export function remoteSeek(player: () => SeekablePlayer) {
   }
 
   function endLanding() {
-    if (!landing.value) return;
-    landing.value = false;
-    hideLineOnceLanded();
+    if (landingCause.value === 'press') hideLineSoon();
+    landingCause.value = undefined;
   }
 
   watch(
@@ -41,19 +42,24 @@ export function remoteSeek(player: () => SeekablePlayer) {
   return {
     lineShown: readonly(lineShown),
     movedBy: readonly(movedBy),
-    landing: readonly(landing),
+    landing: computed(() => landingCause.value !== undefined),
     keyDown: computed(() => pressedSince.value !== undefined),
     press(direction: -1 | 1, held: boolean) {
       const now = Date.now();
       if (!held || pressedSince.value === undefined) pressedSince.value = now;
-      const step = direction * seekStepForHold(now - pressedSince.value);
-      void player().seekTo(player().reachedTime + step);
-      movedBy.value += step;
+      const from = player().reachedTime;
+      void player().seekTo(from + direction * seekStepForHold(now - pressedSince.value));
+      movedBy.value += secondsOnTheClock(from, player().reachedTime);
       lineShown.value = true;
-      landing.value = player().seekLanding;
-      hideLineOnceLanded();
+      clearTimeout(hideTimer);
+      landingCause.value = 'press';
+      if (!player().seekLanding) endLanding();
     },
     release: () => (pressedSince.value = undefined),
-    endLanding,
+    skip(skipStretch: () => void) {
+      endLanding();
+      skipStretch();
+      if (player().seekLanding) landingCause.value = 'skip';
+    },
   };
 }
