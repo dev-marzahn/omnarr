@@ -19,7 +19,7 @@ pluginManagement {
     resolutionStrategy {
         eachPlugin {
             if (requested.id.namespace == "conventions") {
-                useModule("com.github.dev-marzahn.conventions:plugins:104.0.0")
+                useModule("com.github.dev-marzahn.conventions:plugins:106.1.1")
             }
         }
     }
@@ -45,7 +45,7 @@ dependencyResolutionManagement {
     }
     versionCatalogs {
         create("conventions") {
-            from("com.github.dev-marzahn.conventions:catalog:104.0.0")
+            from("com.github.dev-marzahn.conventions:catalog:106.1.1")
         }
     }
 }

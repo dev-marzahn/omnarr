@@ -18,14 +18,29 @@ jobs:
   ready:
     name: Build, check, unit tests
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      issues: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           fetch-depth: 0
+          persist-credentials: false
       - uses: ./.github/actions/setup-workspace
       - name: Install ffmpeg and unar
         run: sudo apt-get update && sudo apt-get install -y --no-install-recommends ffmpeg unar
-      - run: bun run ready
+      - uses: dev-marzahn/conventions/.github/flaky-tests@106.1.1
+        with:
+          run: bun run ready --reporter=default --reporter="$FLAKY_TESTS_REPORTER"
+          packages: |
+            apps/web
+            apps/worker
+            e2e
+            packages/backend
+            packages/contracts
+            packages/parser
+            packages/scoring
+            scripts
       - name: Verify the migrations against the base branch
         if: github.event.pull_request || github.event.merge_group
         working-directory: packages/backend
@@ -67,6 +82,7 @@ jobs:
     if: needs.android-changes.outputs.changed == 'true'
     permissions:
       contents: read
-    uses: dev-marzahn/conventions/.github/workflows/gradle-check.yml@104.0.0
+      issues: write
+    uses: dev-marzahn/conventions/.github/workflows/gradle-check.yml@106.1.1
     with:
       working-directory: apps/android

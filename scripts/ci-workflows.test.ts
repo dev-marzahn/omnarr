@@ -1,5 +1,5 @@
 import { execFileSync, spawnSync } from 'node:child_process';
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { copyFileSync, existsSync, globSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -191,6 +191,21 @@ function androidBuildTasks(steps: WorkflowStep[]): string[] {
   return tasks.split(/\s+/);
 }
 
+function workspacesWithTests(): string[] {
+  const { workspaces }: { workspaces: string[] } = JSON.parse(readFileSync(join(repoRoot, 'package.json'), 'utf8'));
+  const manifests = globSync(
+    workspaces.map((workspace) => `${workspace}/package.json`),
+    { cwd: repoRoot },
+  );
+  return manifests
+    .filter((manifest) => {
+      const { scripts }: { scripts?: Record<string, string> } = JSON.parse(readFileSync(join(repoRoot, manifest), 'utf8'));
+      return scripts?.test !== undefined;
+    })
+    .map(dirname)
+    .sort();
+}
+
 function isCheckoutStep(step: WorkflowStep): boolean {
   return Boolean(step.uses?.startsWith('actions/checkout@'));
 }
@@ -251,7 +266,13 @@ describe('ci.yml', () => {
       { name: 'Build, check, unit tests' },
       { name: 'No client WebUI port published' },
     ]);
-    expect(expectJobSteps(ci, 'ready')).toContainEqual({ run: 'bun run ready' });
+  });
+
+  it('expects test results from every workspace that `bun run ready` tests', () => {
+    const flakyTests = expectJobSteps(ci, 'ready').find(({ uses }) => uses?.startsWith('dev-marzahn/conventions/.github/flaky-tests@'));
+    expect(flakyTests?.with?.run).toMatch(/^bun run ready /);
+    const packages = expectOptionalString(flakyTests?.with?.packages, 'flaky-tests packages');
+    expect(packages?.trim().split('\n').sort()).toEqual(workspacesWithTests());
   });
 
   describe('migration verification', () => {
@@ -325,6 +346,13 @@ describe('ci.yml', () => {
       expect(androidChanged(diff, { sha: docsChange, event })).toBe('changed=true');
     });
   });
+});
+
+it('release-build.yml builds the TV app on every pull request and merge group, so its required check is never skipped', () => {
+  const workflow = loadWorkflow('release-build.yml');
+  expect(workflow.on).toEqual({ pull_request: null, merge_group: null });
+  const { name, if: condition, needs } = expectJob(workflow, 'release');
+  expect({ name, condition, needs }).toEqual({});
 });
 
 describe('release.yml', () => {

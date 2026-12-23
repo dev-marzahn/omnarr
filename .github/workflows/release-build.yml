@@ -1,0 +1,17 @@
+name: Release build
+
+on:
+  pull_request:
+  merge_group:
+
+concurrency:
+  group: release-build-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  release:
+    permissions:
+      contents: read
+    uses: dev-marzahn/conventions/.github/workflows/release-build.yml@106.1.1
+    with:
+      working-directory: apps/android
