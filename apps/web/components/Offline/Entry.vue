@@ -52,7 +52,7 @@ const menu = computed(() => entryMenu(title.value, unit.value, watchedItem, leav
 </script>
 
 <template>
-  <li tabindex="-1" class="flex gap-3 py-3 outline-none">
+  <li tabindex="-1" class="flex scroll-mt-24 scroll-mb-1 gap-3 py-3 focus-visible:rounded-lg focus-visible:outline-2 focus-visible:outline-primary">
     <component :is="look.playsFrom === 'entry' ? 'a' : 'div'" v-bind="look.playsFrom === 'entry' ? playLink : {}" class="flex min-w-0 flex-1 gap-3">
       <component
         :is="look.playsFrom === 'picture' ? 'a' : 'div'"

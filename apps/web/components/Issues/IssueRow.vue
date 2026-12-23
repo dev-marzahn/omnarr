@@ -8,9 +8,7 @@
 <script setup lang="ts">
 import type { IssueRow } from '@omnarr/contracts';
 
-import { downloadLine } from '~/lib/downloads';
-import { CLASS_LOOK, issueContext, issueExplanation, issueItemLink, issueTitle } from '~/lib/issues';
-import { progressName } from '~/lib/progressName';
+import { CLASS_LOOK, issueContext, issueExplanation, issueFixProgress, issueItemLink, issueTitle } from '~/lib/issues';
 
 const props = defineProps<{ issue: IssueRow }>();
 const clock = new Intl.DateTimeFormat(undefined, { hour: '2-digit', minute: '2-digit' });
@@ -19,15 +17,7 @@ const day = new Intl.DateTimeFormat(undefined, { day: 'numeric', month: 'short',
 const formatTime = (ms: number) => (Date.now() - ms < 86_400_000 ? clock.format(ms) : day.format(ms));
 const link = computed(() => issueItemLink(props.issue));
 const look = computed(() => CLASS_LOOK[props.issue.class]);
-const STAGES = {
-  searching: 'Searching for a release',
-  grabbed: 'Sending to the download client',
-  downloading: 'Downloading',
-  repairUnpack: 'Repair / unpack',
-  importing: 'Importing',
-  preparing: 'Preparing',
-} as const;
-const progress = computed(() => (props.issue.inProgress?.download ? downloadLine(props.issue.inProgress.download) : undefined));
+const progress = computed(() => (props.issue.inProgress ? issueFixProgress(props.issue.inProgress) : undefined));
 </script>
 
 <template>
@@ -46,17 +36,9 @@ const progress = computed(() => (props.issue.inProgress?.download ? downloadLine
         </div>
         <!-- A long detail (ffmpeg's last lines) is cut to three lines here; the item page's Issue shows it whole. -->
         <p v-if="issueExplanation(issue)" class="text-sm text-muted whitespace-pre-line break-words line-clamp-3">{{ issueExplanation(issue) }}</p>
-        <template v-if="issue.inProgress">
-          <DownloadProgress
-            v-if="progress"
-            variant="inline"
-            :name="progressName(progress.stage, progress.line)"
-            :percent="progress.percent"
-            :line="`${STAGES[issue.inProgress.stage]} · ${progress.line}`"
-          />
-          <p v-else class="flex items-center gap-1.5 text-xs text-info">
-            <UIcon name="i-lucide-loader-circle" class="animate-spin" />{{ STAGES[issue.inProgress.stage] }}
-          </p>
+        <template v-if="progress">
+          <DownloadProgress v-if="issue.inProgress?.download" variant="inline" :name="progress.text" :percent="progress.percent" :line="progress.text" />
+          <p v-else class="flex items-center gap-1.5 text-xs text-info"><UIcon name="i-lucide-loader-circle" class="animate-spin" />{{ progress.text }}</p>
         </template>
       </div>
     </div>

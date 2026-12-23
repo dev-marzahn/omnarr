@@ -1,7 +1,7 @@
 import type { PlayerUnitRow } from '@omnarr/contracts';
 
 import type { OfflineDownload } from './offline/downloads';
-import type { OfflineTitle } from './offline/record';
+import type { OfflineTitle, UnitId } from './offline/record';
 import { type DownloadView, LEAVE_WORDS, listState, type RowLine, STARTING } from './offlineLooks';
 import { isRunning } from './offlineProgress';
 import { episodeCode, isMovie, progressOf, timeLeft } from './player';
@@ -26,6 +26,9 @@ export function newlyFinished(now: readonly OfflineDownload[], before: readonly 
   const underWay = new Set(before.filter((download) => !isInFinished(download)).map(({ title }) => title.unitId));
   return now.find(({ status, title }) => status.name === 'finished' && underWay.has(title.unitId));
 }
+
+export const entryInPlaceOf = (unitId: UnitId, before: readonly UnitId[], now: readonly UnitId[]): UnitId | undefined =>
+  before.slice(before.indexOf(unitId)).find((shown) => now.includes(shown)) ?? now.at(-1);
 
 export type EntryNames = { title: string; detail: string; spoken: string };
 
