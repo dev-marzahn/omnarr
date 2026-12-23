@@ -12,6 +12,7 @@ export default defineNuxtConfig({
   // browser: nothing to render on the server.
   ssr: false,
   modules: ['@nuxt/ui'],
+  icon: { clientBundle: { scan: { globInclude: ['**/*.{vue,ts}'] } } },
   css: ['~/assets/css/main.css'],
   // The mark from public/: SVG for the tab, ICO for browsers that only ask for /favicon.ico,
   // and a full-bleed PNG for a phone's home screen (iOS takes no SVG and rounds the corners itself).

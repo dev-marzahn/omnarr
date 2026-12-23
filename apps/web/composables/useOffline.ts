@@ -1,5 +1,6 @@
 import { api } from '@omnarr/backend/api';
 
+import { readLastViewer } from '~/lib/lastViewer';
 import { browserSupport, keepScreenOn, transferInWorker, whileInFront } from '~/lib/offline/browser';
 import { type OfflineDevice, type OfflineDownloads, offlineDownloads } from '~/lib/offline/downloads';
 import { browserFiles } from '~/lib/offline/files';
@@ -13,7 +14,8 @@ import { rewriteStorageUrl, streamFileUrl } from '~/lib/urls';
 
 function useSignedInViewer(): Readonly<Ref<string | undefined>> {
   const session = useNuxtApp().$auth.useSession();
-  const viewerId = ref<string>();
+  const lastViewer = readLastViewer();
+  const viewerId = ref(lastViewer?.signedOut === false ? lastViewer.viewerId : undefined);
   watch(
     session,
     ({ data, error, isPending }) => {
@@ -78,6 +80,11 @@ function createOffline() {
     retry: async (unitId: UnitId) => (await signedIn()).retry(unitId),
     remove: async (unitId: UnitId) => (await signedIn()).remove(unitId),
     open: async (unitId: UnitId) => (await signedIn()).open(unitId),
+    async hasDownloads() {
+      const own = await signedIn();
+      await reached(own.isRead, (isRead): isRead is true => isRead);
+      return own.downloads.value.length > 0;
+    },
   };
 }
 

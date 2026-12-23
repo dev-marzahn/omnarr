@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vite-plus/test';
+import { ref } from 'vue';
 
-import { CONNECTING_AFTER_MS, createServerStart, LONGEST_TRY_MS, MESSAGE_AFTER_MS, SHORTEST_TRY_MS } from '../lib/serverStart';
+import { CONNECTING_AFTER_MS, createServerStart, LONGEST_TRY_MS, MESSAGE_AFTER_MS, RETRY_GAP_MS, type ServerStart, SHORTEST_TRY_MS } from '../lib/serverStart';
 
 type Server = 'answers' | 'refuses' | 'hangs';
 
@@ -46,6 +47,14 @@ describe('createServerStart', () => {
     expect(start.screen.value).toEqual(message(false, false));
   });
 
+  test('the wait for the page counts towards the time to each screen', async () => {
+    const start = createServerStart(CONNECTING_AFTER_MS);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(start.screen.value).toEqual({ kind: 'connecting' });
+    await vi.advanceTimersByTimeAsync(MESSAGE_AFTER_MS - CONNECTING_AFTER_MS);
+    expect(start.screen.value).toEqual(message(false, false));
+  });
+
   test.each<Server>(['refuses', 'hangs'])('when a server that %s answers again, the page opens with no press', async (server) => {
     const { page, become } = startAgainst(server);
     await vi.advanceTimersByTimeAsync(MESSAGE_AFTER_MS);
@@ -53,6 +62,19 @@ describe('createServerStart', () => {
     become('answers');
     await vi.runOnlyPendingTimersAsync();
     expect(page).toHaveBeenCalledTimes(1);
+  });
+
+  test('the next try waits for what must come before it, and only an answer counts as one', async () => {
+    const start = createServerStart();
+    const ask = vi.fn().mockRejectedValueOnce(new Error('refused')).mockResolvedValue('page');
+    let connect = () => {};
+    const page = start.untilAnswered(ask, () => new Promise<void>((resolve) => (connect = resolve)));
+    await vi.advanceTimersByTimeAsync(RETRY_GAP_MS * 10);
+    expect(ask).toHaveBeenCalledTimes(1);
+    expect(start.isAnswered.value).toBe(false);
+    connect();
+    expect(await page).toBe('page');
+    expect(start.isAnswered.value).toBe(true);
   });
 
   test('Try again gives up a hung attempt and opens the page at once', async () => {
@@ -90,5 +112,46 @@ describe('createServerStart', () => {
       await vi.advanceTimersByTimeAsync(LONGEST_TRY_MS / 2);
       expect(start.screen.value).toEqual(message(false, true));
     }
+  });
+});
+
+describe('the first page', () => {
+  const never = new Promise<never>(() => {});
+  const list = () => Promise.resolve({ page: 'list' });
+  let start: ServerStart;
+
+  beforeEach(() => void (start = createServerStart()));
+  afterEach(() => start.open());
+
+  test("is the phone's own once omnarr can't be reached", async () => {
+    const isReached = ref(true);
+    const opened = vi.fn();
+    void start.firstPage(never, isReached, list).then(opened);
+    await Promise.resolve();
+    expect(opened).not.toHaveBeenCalled();
+    isReached.value = false;
+    await vi.waitFor(() => expect(opened).toHaveBeenCalledExactlyOnceWith({ from: 'phone', page: 'list' }));
+    expect(start.isFromPhone()).toBe(true);
+  });
+
+  test("stays the server's when omnarr can't be reached later on", async () => {
+    const isReached = ref(true);
+    const keptOnPhone = vi.fn(list);
+    expect(await start.firstPage(Promise.resolve('home'), isReached, keptOnPhone)).toEqual({ from: 'server', page: 'home' });
+    isReached.value = false;
+    await vi.waitFor(() => expect(keptOnPhone).toHaveResolved());
+    expect(start.isFromPhone()).toBe(false);
+  });
+
+  test.each([
+    ['holds nothing', () => Promise.resolve(undefined)],
+    ['has not said what it holds', () => never],
+    ['fails to read what it holds', () => Promise.reject(new Error('storage failed'))],
+  ])('waits for the server when the phone %s', async (_phone, keptOnPhone) => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    let answer = (_page: string) => {};
+    const first = start.firstPage(new Promise<string>((resolve) => (answer = resolve)), ref(false), keptOnPhone);
+    answer('home');
+    expect(await first).toEqual({ from: 'server', page: 'home' });
   });
 });

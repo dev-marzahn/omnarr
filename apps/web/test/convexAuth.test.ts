@@ -4,6 +4,7 @@
 import { describe, expect, test, vi } from 'vite-plus/test';
 
 import { connectConvexAuth, type ConvexAuthTarget, type SessionAuth } from '../lib/convexAuth';
+import { RETRY_GAP_MS } from '../lib/serverStart';
 
 /** A Better Auth client: a session that can start, and the signal it fires when it does. */
 function fakeAuth() {
@@ -34,6 +35,7 @@ function fakeConvex() {
     setAuth: vi.fn((fetchToken: () => Promise<string | null | undefined>) => {
       pending.push(fetchToken().then((token) => void tokens.push(token ?? null)));
     }),
+    untilConnected: () => Promise.resolve(),
   };
   return { convex, tokens, settled: () => Promise.all(pending) };
 }
@@ -59,5 +61,31 @@ describe('connectConvexAuth', () => {
     signOut();
     await settled();
     expect(tokens.at(-1)).toBeNull();
+  });
+
+  test.each([
+    ['cannot be reached', () => Promise.reject(new TypeError('Failed to fetch'))],
+    ['fails', () => Promise.resolve({ data: null, error: { status: 502 } })],
+  ])('while the server %s nobody counts as signed out: the token is asked for again once connected', async (_server, noAnswer) => {
+    vi.useFakeTimers();
+    try {
+      const token = vi
+        .fn<SessionAuth['convex']['token']>()
+        .mockImplementationOnce(noAnswer)
+        .mockResolvedValue({ data: { token: 'session-jwt' } });
+      const { convex, tokens, settled } = fakeConvex();
+      let connect = () => {};
+      const untilConnected = () => new Promise<void>((resolve) => (connect = resolve));
+      connectConvexAuth({ ...convex, untilConnected }, { convex: { token }, $store: { listen: () => {} } });
+
+      await vi.advanceTimersByTimeAsync(RETRY_GAP_MS);
+      expect(token).toHaveBeenCalledTimes(1);
+      expect(tokens).toEqual([]);
+      connect();
+      await settled();
+      expect(tokens).toEqual(['session-jwt']);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

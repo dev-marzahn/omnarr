@@ -26,6 +26,7 @@
         "nuxt": "catalog:",
         "tailwindcss": "catalog:",
         "vue": "catalog:",
+        "zod": "catalog:",
       },
       "devDependencies": {
         "@types/node": "catalog:",

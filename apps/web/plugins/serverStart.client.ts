@@ -2,9 +2,10 @@ import { h, render } from 'vue';
 
 import { ServerStartScreen } from '#components';
 import { createServerStart } from '~/lib/serverStart';
+import { waitedForPageMs } from '~/lib/waitForPage';
 
 export default defineNuxtPlugin((nuxtApp) => {
-  const serverStart = createServerStart();
+  const serverStart = createServerStart(waitedForPageMs());
   const host = document.body.appendChild(document.createElement('div'));
   const screen = h(ServerStartScreen, { start: serverStart });
   screen.appContext = nuxtApp.vueApp._context;
