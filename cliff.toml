@@ -20,6 +20,5 @@ commit_parsers = [
   { message = '^feat(\(|!?:)', group = 'Features' },
   { message = '^fix(\(|!?:)', group = 'Fixes' },
   { message = '^(ci|test|chore|build)(\(|!?:)', group = 'Project maintenance (no user-facing changes)' },
-  { message = '^(Release|Pin release) [0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$', skip = true },
   { message = '.*', group = 'Other changes' },
 ]
