@@ -1,8 +1,16 @@
-import { CreateViewerResult, ResetViewerPasswordResult, Role, ViewerDto, type RenameViewerResult, type ViewerAccountError } from '@omnarr/contracts';
+import {
+  CreateViewerResult,
+  FirstRunStep,
+  ResetViewerPasswordResult,
+  Role,
+  ViewerDto,
+  type RenameViewerResult,
+  type ViewerAccountError,
+} from '@omnarr/contracts';
 import { zodToConvex } from 'convex-helpers/server/zod4';
 import { v } from 'convex/values';
 
-import { internal } from '../_generated/api';
+import { components, internal } from '../_generated/api';
 import { internalMutation, type MutationCtx, type QueryCtx } from '../_generated/server';
 import { forgetViewerDevices, signOutViewerFromAllDevices } from '../devices/cleanup';
 import {
@@ -17,6 +25,7 @@ import {
   type AuthUser,
 } from '../lib/authAccounts';
 import { forgetPreferences } from '../player/preferences';
+import { settingsRow } from '../setup/settings';
 
 const toDto = (user: AuthUser): ViewerDto => ViewerDto.parse({ id: user._id, username: displayNameOf(user), role: user.role, createdAt: user.createdAt });
 
@@ -30,6 +39,11 @@ export async function viewerAccount(ctx: QueryCtx, id: string): Promise<ViewerLo
   const user = await findUser(ctx, '_id', id);
   if (!user) return { error: 'notFound' };
   return user.role === Role.enum.viewer ? { viewer: user } : { error: 'notAViewer' };
+}
+
+export async function deletedAccounts(ctx: QueryCtx, ids: string[]): Promise<string[]> {
+  const inFirstSetup = (await settingsRow(ctx))?.firstRun.step !== FirstRunStep.enum.done;
+  return inFirstSetup ? [] : await ctx.runQuery(components.betterAuth.users.deletedAmong, { ids });
 }
 
 export const insertViewer = internalMutation({

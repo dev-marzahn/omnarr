@@ -26,7 +26,8 @@ export type WrapperKind =
   | 'workerQuery'
   | 'workerMutation'
   | 'setupQuery'
-  | 'setupAction';
+  | 'setupAction'
+  | 'anyCallerQuery';
 
 /** Thrown to a caller the wrappers turn away, or by worker functions (`WorkerErrorCode`). */
 export const workerError = (code: WorkerErrorCode, extra: Record<string, string | number> = {}) => new ConvexError({ code, ...extra });
@@ -90,6 +91,8 @@ const checkViewer = async (ctx: AuthCtx) => {
   return { ctx: { viewer: { id: user._id, role } }, args: {} };
 };
 
+const noCaller = { args: {}, input: async () => ({ ctx: {}, args: {} }) };
+
 const rawAdminQuery = zCustomQuery(query, { args: {}, input: checkAdmin });
 const rawAdminMutation = zCustomMutation(mutation, { args: {}, input: checkAdmin });
 const rawAdminAction = zCustomAction(action, { args: {}, input: checkAdmin });
@@ -120,17 +123,12 @@ export const viewerQuery = marked('viewerQuery', zCustomQuery(query, { args: {},
 export const viewerMutation = marked('viewerMutation', zCustomMutation(mutation, { args: {}, input: checkViewer }));
 export const deviceQuery = marked('deviceQuery', zCustomQuery(query, { args: deviceArgs, input: checkDeviceDb }));
 export const deviceMutation = marked('deviceMutation', zCustomMutation(mutation, { args: deviceArgs, input: checkDeviceDb }));
-export const codeFlowMutation = marked('codeFlowMutation', zCustomMutation(mutation, { args: {}, input: async () => ({ ctx: {}, args: {} }) }));
+export const codeFlowMutation = marked('codeFlowMutation', zCustomMutation(mutation, noCaller));
 export const workerQuery = marked('workerQuery', rawWorkerQuery);
 export const workerMutation = marked('workerMutation', rawWorkerMutation);
 
-/**
- * First run's two functions that run before any account exists: no session
- * and no worker token. Only `setup.state` and
- * `setup.createAdmin` use them (api.test.ts).
- */
-const noCaller = { args: {}, input: async () => ({ ctx: {}, args: {} }) };
 export const setupQuery = marked('setupQuery', zCustomQuery(query, noCaller));
+export const anyCallerQuery = marked('anyCallerQuery', zCustomQuery(query, noCaller));
 const rawSetupAction = zCustomAction(action, noCaller);
 /** Answers `{ error: 'adminExists' }` without calling the handler once an admin exists. */
 export const setupAction = marked('setupAction', ((definition: {

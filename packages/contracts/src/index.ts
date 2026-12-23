@@ -35,3 +35,4 @@ export * from './torrentHash.ts';
 export * from './seedGoal.ts';
 export * from './usenetLimit.ts';
 export * from './vpn.ts';
+export * from './watchRules.ts';
