@@ -5,7 +5,7 @@ export const MAX_RELEASE_FILTER_LENGTH = 500;
 const compiled = new Map<string, RE2JS | null>();
 
 function compileInLinearTime(pattern: string): RE2JS | null {
-  if (pattern.length > MAX_RELEASE_FILTER_LENGTH) return null;
+  if (pattern.length >= MAX_RELEASE_FILTER_LENGTH) return null;
   try {
     return RE2JS.compile(pattern);
   } catch (error) {
