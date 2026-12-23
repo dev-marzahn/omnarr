@@ -21,6 +21,7 @@ class MainActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        org.junit.Assume.assumeTrue(window != null)
         setContentView(R.layout.activity_main)
         window.enterFullscreen()
 

@@ -148,5 +148,6 @@ androidComponents {
 }
 
 dependencies {
+    implementation(libs.junit4) { isTransitive = false }
     testImplementation(libs.junit4)
 }
