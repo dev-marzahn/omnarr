@@ -1,10 +1,27 @@
 // Wording and helpers for site definitions: the picker's
 // reasons, its search and type filter, the settings form's fields, and the
 // System page's definitions card.
-import type { DefinitionMeta, DefinitionSyncStatus, SiteDefinitionRow, StoredDefinitionSupport } from '@omnarr/contracts';
+import type { DefinitionMeta, DefinitionSetting, DefinitionSyncStatus, SiteDefinitionRow, StoredDefinitionSupport } from '@omnarr/contracts';
 import { describe, expect, test } from 'vite-plus/test';
 
-import { filterCatalogue, initialSettings, settingFields, supportText, syncCardRows, typeLabel } from '../lib/sites';
+import {
+  catalogueCount,
+  filterCatalogue,
+  hasRequiredLogin,
+  lastTryTime,
+  newSite,
+  rejectedLastTry,
+  rejectedSave,
+  rejectedTest,
+  siteEdit,
+  siteForm,
+  siteLayout,
+  type SiteTyped,
+  type SiteValues,
+  supportText,
+  syncCardRows,
+  typeLabel,
+} from '../lib/sites';
 
 const row = (definitionId: string, name: string, extra: Partial<SiteDefinitionRow> = {}): SiteDefinitionRow => ({
   definitionId,
@@ -44,14 +61,18 @@ describe('filterCatalogue', () => {
   const rows = [row('tokyotosho', 'Tokyo Toshokan'), row('privy', 'Privy', { type: 'private' }), row('acgrip', 'ACG.RIP', { language: 'zh-CN' })];
 
   test('matches the name or id, ignoring case, and the type', () => {
-    expect(filterCatalogue(rows, 'TOKYO', 'all').map((r) => r.definitionId)).toEqual(['tokyotosho']);
-    expect(filterCatalogue(rows, 'acg', 'all').map((r) => r.definitionId)).toEqual(['acgrip']);
-    expect(filterCatalogue(rows, '', 'private').map((r) => r.definitionId)).toEqual(['privy']);
+    expect(filterCatalogue(rows, 'TOKYO', 'all').addable.map((r) => r.definitionId)).toEqual(['tokyotosho']);
+    expect(filterCatalogue(rows, 'acg', 'all').addable.map((r) => r.definitionId)).toEqual(['acgrip']);
+    expect(filterCatalogue(rows, '', 'private').addable.map((r) => r.definitionId)).toEqual(['privy']);
   });
 
-  test('supported definitions first, then by name', () => {
-    const mixed = [row('b', 'Beta', { support: { ok: false, reason: 'captcha' } }), row('a', 'Alpha'), row('c', 'Charlie')];
-    expect(filterCatalogue(mixed, '', 'all').map((r) => r.definitionId)).toEqual(['a', 'c', 'b']);
+  test('definitions that can be added are apart from the blocked ones, each by name and counted', () => {
+    const mixed = [row('b', 'Beta', { support: { ok: false, reason: 'captcha' } }), row('c', 'Charlie'), row('a', 'Alpha')];
+    const catalogue = filterCatalogue(mixed, '', 'all');
+    expect(catalogue.addable.map((r) => r.definitionId)).toEqual(['a', 'c']);
+    expect(catalogue.blocked.map((r) => r.definitionId)).toEqual(['b']);
+    expect(catalogueCount(catalogue)).toBe("2 sites, 1 more can't be added");
+    expect(catalogueCount(filterCatalogue(mixed, 'alpha', 'all'))).toBe('1 site');
   });
 
   test('types read as words', () => {
@@ -83,28 +104,146 @@ const META: DefinitionMeta = {
   categories: [5070],
 };
 
+const formOf = (meta: DefinitionMeta, typed: SiteTyped, stored?: SiteValues) => siteForm(siteLayout(meta), typed, stored);
+
 describe('the settings form', () => {
-  test('fields from the settings: controls for select, checkbox, text and password; text for the info types', () => {
-    expect(settingFields(META)).toEqual([
-      {
-        kind: 'select',
-        name: 'sort',
-        label: 'Sort',
-        items: [
-          { value: 'added', label: 'Date added' },
-          { value: 'seeders', label: 'Seeders' },
-        ],
-      },
-      { kind: 'checkbox', name: 'freeleech', label: 'Free only' },
-      { kind: 'password', name: 'passkey', label: 'Passkey' },
-      { kind: 'info', name: 'note', label: 'About', text: 'Paced.' },
-      { kind: 'info', name: 'info_category_8000', label: 'Other', text: 'Unmapped categories go to Other.' },
-    ]);
+  test('controls in the order of the file; the note after the last login field stays with it, a later one goes to About', () => {
+    expect(formOf(META, {})).toEqual({
+      baseUrl: 'https://lantern.test/',
+      fields: [
+        {
+          kind: 'select',
+          name: 'sort',
+          label: 'Sort',
+          value: 'added',
+          changed: false,
+          items: [
+            { value: 'added', label: 'Date added' },
+            { value: 'seeders', label: 'Seeders' },
+          ],
+        },
+        { kind: 'checkbox', name: 'freeleech', label: 'Free only', value: false, changed: false },
+        { kind: 'login', name: 'passkey', label: 'Passkey', value: '', changed: false, hidden: true, required: false },
+        { kind: 'note', name: 'note', nodes: ['Paced.'] },
+      ],
+      about: [{ label: 'Other', nodes: ['Unmapped categories go to Other.'] }],
+    });
   });
 
-  test('the first values: the stored ones, else the defaults; a secret field starts empty', () => {
-    expect(initialSettings(META)).toEqual({ sort: 'added', freeleech: false, passkey: '' });
-    expect(initialSettings(META, { sort: 'seeders', freeleech: true })).toEqual({ sort: 'seeders', freeleech: true, passkey: '' });
+  test('a site without login fields puts every note in About, and a note without text shows nowhere', () => {
+    const settings: DefinitionSetting[] = [
+      { name: 'first', type: 'info', label: 'First', default: 'Read me.' },
+      { name: 'picture', type: 'info', label: 'Picture', default: '<img src="https://lantern.test/x.png">' },
+    ];
+    const { fields, about } = formOf({ ...META, settings }, {});
+    expect({ fields, about }).toEqual({ fields: [], about: [{ label: 'First', nodes: ['Read me.'] }] });
+  });
+
+  test('a private site requires its known login fields, and omnarr helps with the cookie and the User-Agent', () => {
+    const settings: DefinitionSetting[] = [
+      { name: 'cookie', type: 'text', label: 'Cookie' },
+      { name: 'info_cookie', type: 'info_cookie' },
+      { name: 'useragent', type: 'text', label: 'User-Agent' },
+      { name: 'info_useragent', type: 'info_useragent' },
+      { name: 'apikey', type: 'text', label: 'APIKey' },
+      { name: '2facode', type: 'text', label: '2FA code' },
+    ];
+    const site: DefinitionMeta = { ...META, type: 'private', settings };
+    const filled = { cookie: 'uid=1', useragent: 'Browser', apikey: 'demo' };
+    expect(formOf(site, { settings: filled }).fields).toEqual([
+      { kind: 'login', name: 'cookie', label: 'Cookie', value: 'uid=1', changed: true, hidden: false, required: true, help: 'cookie' },
+      { kind: 'login', name: 'useragent', label: 'User-Agent', value: 'Browser', changed: true, hidden: false, required: true, help: 'userAgent' },
+      { kind: 'login', name: 'apikey', label: 'API key', value: 'demo', changed: true, hidden: false, required: true },
+      { kind: 'login', name: '2facode', label: '2FA code', value: '', changed: false, hidden: false, required: false },
+    ]);
+    expect(hasRequiredLogin(formOf(site, { settings: filled }))).toBe(true);
+    expect(hasRequiredLogin(formOf(site, { settings: { ...filled, useragent: '' } }))).toBe(false);
+    expect(hasRequiredLogin(formOf({ ...site, type: 'public' }, {}))).toBe(true);
+  });
+
+  test('a new site sends its defaults and what was typed, but no empty login field', () => {
+    expect(newSite(formOf(META, { settings: { passkey: '' } }))).toEqual({
+      baseUrl: 'https://lantern.test/',
+      settings: { sort: 'added', freeleech: false },
+    });
+    expect(newSite(formOf(META, { settings: { sort: 'seeders', passkey: 'key' } })).settings).toEqual({ sort: 'seeders', freeleech: false, passkey: 'key' });
+  });
+
+  test('an edit sends only what changed, so an untouched or emptied login field keeps the stored one', () => {
+    const stored = { baseUrl: 'https://lantern.test/', settings: { sort: 'seeders', freeleech: true } };
+    const edit = (typed: SiteTyped) => siteEdit(formOf(META, typed, stored), stored);
+    expect(edit({})).toEqual({});
+    expect(edit({ settings: { passkey: '' } })).toEqual({});
+    expect(edit({ settings: { sort: 'seeders' } })).toEqual({});
+    expect(edit({ settings: { passkey: 'new' } })).toEqual({ settings: { passkey: 'new' } });
+    expect(edit({ settings: { freeleech: false } })).toEqual({ settings: { freeleech: false } });
+    expect(edit({ baseUrl: 'https://mirror.lantern.test/' })).toEqual({ baseUrl: 'https://mirror.lantern.test/' });
+  });
+
+  describe('a definition that syncs while the form is open', () => {
+    const typed: SiteTyped = { baseUrl: 'https://mirror.lantern.test/', settings: { username: 'leaf', pin: '12', sort: 'seeders' } };
+    const synced: DefinitionMeta = {
+      ...META,
+      links: ['https://lantern.test/'],
+      settings: [
+        { name: 'username', type: 'text', label: 'Username' },
+        { name: 'sort', type: 'select', label: 'Sort', default: 'size', options: [{ value: 'size', label: 'Size' }] },
+      ],
+    };
+
+    test('a new site keeps what was typed and drops the settings, options and link the site no longer has', () => {
+      expect(newSite(formOf(synced, typed))).toEqual({ baseUrl: 'https://lantern.test/', settings: { username: 'leaf', sort: 'size' } });
+    });
+
+    test('an edit sends neither what is gone nor a changed default', () => {
+      const stored = { baseUrl: 'https://lantern.test/', settings: {} };
+      expect(siteEdit(formOf(synced, {}, stored), stored)).toEqual({});
+      expect(siteEdit(formOf(synced, typed, stored), stored)).toEqual({ settings: { username: 'leaf' } });
+    });
+  });
+});
+
+describe('a rejected login', () => {
+  const login = (...settings: [name: string, label: string][]) => ({ settings: settings.map(([name, label]) => ({ name, type: 'text', label })) });
+  const failure = { host: 'lantern.test' };
+
+  test.each([
+    [login(['cookie', 'Cookie'], ['useragent', 'User-Agent']), 'cookie', 'It may have expired. Copy a new one, and the User-Agent of the same browser.'],
+    [login(['cookie', 'Cookie']), 'cookie', 'It may have expired. Copy a new one.'],
+    [login(['username', 'Username'], ['password', 'Password'], ['2facode', '2FA code']), 'login', 'Check the username, password and 2FA code.'],
+    [login(['user', 'Username'], ['pass', 'Password']), 'login', 'Check the username and password.'],
+    [login(['apikey', 'APIKey'], ['passkey', 'Passkey']), 'API key', 'Check the API key.'],
+    [login(['apikey', 'API Token']), 'API Token', 'Check the API Token.'],
+    [login(['passkey', 'PassKey']), 'passkey', 'Check the passkey.'],
+    [login(['staffpass', 'Staff Pass']), 'login', 'Check the settings above.'],
+    [login(), 'login', 'Check the settings above.'],
+  ])('%j names what to check', (meta, what, advice) => {
+    expect(rejectedTest(meta, failure)).toEqual({ title: `lantern.test rejected the ${what}`, advice });
+  });
+
+  const meta = login(['username', 'Username'], ['password', 'Password']);
+
+  test('Save says nothing was saved, and on an edit that the stored login stays', () => {
+    const says = { ...failure, siteMessage: 'Invalid <b>password</b>.' };
+    expect(rejectedSave(meta, says, false)).toEqual({
+      title: 'Not saved: lantern.test rejected the login',
+      siteMessage: 'Invalid <b>password</b>.',
+      advice: 'Check the username and password.',
+    });
+    expect(rejectedSave(meta, says, true).advice).toBe('Check the username and password. The stored login is unchanged.');
+  });
+
+  test('the last try promises another one only while the indexer is enabled', () => {
+    expect(rejectedLastTry(meta, failure, { time: '14:05', triesAgain: true }).advice).toBe(
+      'Check the username and password. Last try 14:05; omnarr tries again at the next RSS check.',
+    );
+    expect(rejectedLastTry(meta, failure, { time: '14:05', triesAgain: false }).advice).toBe('Check the username and password. Last try 14:05.');
+  });
+
+  test('a try from another day shows its date, even less than 24 hours ago', () => {
+    const now = new Date(2026, 11, 13, 9, 0).getTime();
+    expect(lastTryTime(new Date(2026, 11, 13, 8, 5).getTime(), now)).not.toContain('13');
+    expect(lastTryTime(new Date(2026, 11, 12, 14, 5).getTime(), now)).toContain('12');
   });
 });
 
