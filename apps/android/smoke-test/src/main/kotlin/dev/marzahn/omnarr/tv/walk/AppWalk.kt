@@ -36,7 +36,7 @@ class AppWalk {
 
     private fun connectToTheServer() = app.step("Connect to the server") {
         connectTo("omnarr.test")
-        waitForThePlayerPage()
+        waitForThePlayerPage(visit = 1)
     }
 
     private fun moveOnThePlayerPage() = app.step("Move on the Player page") {
@@ -54,7 +54,7 @@ class AppWalk {
     private fun leaveTheVideo() = app.step("Leave the video with Back") {
         press(RemoteKey.BACK)
         waitFor(By.text("Video paused"))
-        waitForThePlayerPage()
+        waitForThePlayerPage(visit = 1)
     }
 
     private fun openAPageThatFails() = app.step("Open a page that fails to load") {
@@ -68,7 +68,7 @@ class AppWalk {
     private fun tryAgain() = app.step("Try again") {
         waitForFocusOn("Try again")
         press(RemoteKey.CENTER)
-        waitForThePlayerPage()
+        waitForThePlayerPage(visit = 2)
     }
 
     private fun openChangeServer() = app.step("Open \"Change server\"") {
@@ -83,7 +83,7 @@ class AppWalk {
 
     private fun startForTheSecondTime() = app.step("Start for the second time") {
         coldStart()
-        waitForThePlayerPage()
+        waitForThePlayerPage(visit = 1)
     }
 
     private fun AppOnScreen.connectTo(address: String) {
@@ -94,8 +94,8 @@ class AppWalk {
         press(RemoteKey.CENTER)
     }
 
-    private fun AppOnScreen.waitForThePlayerPage() {
-        waitFor(By.text("Fake Player"))
+    private fun AppOnScreen.waitForThePlayerPage(visit: Int) {
+        waitFor(By.text("Fake Player, visit $visit"))
         waitForFocusOn("Play video")
     }
 }
