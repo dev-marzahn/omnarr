@@ -326,12 +326,11 @@ The platform's own code is GPL-3.0. Each project image carries `/licenses`: the 
 
 ## Download-client fixtures
 
-The NZBGet and qBittorrent adapters' tests run against fixtures recorded from the pinned images (`apps/worker/test/fixtures/nzbget/`, `apps/worker/test/fixtures/qbittorrent/`). A version bump of a client image is its own pull request, which:
+The NZBGet and qBittorrent adapters' tests run against fixtures recorded from the pinned images (`apps/worker/test/fixtures/nzbget/`, `apps/worker/test/fixtures/qbittorrent/`). To bump a client's version, change its pin as [Maintaining release files](#maintaining-release-files) describes. The same pull request also:
 
 - re-records the fixtures from the new version as [NZBGet's](apps/worker/test/fixtures/nzbget/README.md) or [qBittorrent's](apps/worker/test/fixtures/qbittorrent/README.md) fixture README describes, never against a public news server or tracker, with each case added the way the adapter adds it, and marks hand-written entries as derived or synthetic;
-- checks the info hashes the new version reports for the recorded `.torrent` files (`release/torrent.ts`);
-- changes the client's state table (`apps/worker/src/failures.ts`) together with its fixtures, never one without the other: a status the new version adds stays `unknownClientFailure` until a row maps it;
-- bumps the tag and the digest together.
+- checks the info hashes the new version reports for the recorded `.torrent` files (`apps/worker/src/release/torrent.ts`);
+- changes the client's state table (`apps/worker/src/failures.ts`) together with its fixtures, never one without the other: a status the new version adds stays `unknownClientFailure` until a row maps it.
 
 ## Media fixtures
 
