@@ -1,6 +1,7 @@
 import type {
   ClearPinResult,
   DeviceViewerDto,
+  PinStatusDto,
   PollDeviceCodeResult,
   RemoveDeviceViewerResult,
   RequestDeviceCodeResult,
@@ -9,6 +10,7 @@ import type {
 } from '@omnarr/contracts';
 import { ConvexError } from 'convex/values';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vite-plus/test';
+import { effectScope, nextTick, ref } from 'vue';
 
 import { moveWithinZone } from '../lib/focus';
 import {
@@ -29,9 +31,12 @@ import {
   managePinFlow,
   PIN_ARRIVAL_KEY,
   pinDigitFromKey,
+  pinEntry,
   pinKeypadZones,
   pinLockoutText,
   pinManageHeading,
+  pinManagement,
+  pinUnlock,
   unlockPinFlow,
 } from '../lib/tvPin';
 import {
@@ -321,6 +326,79 @@ describe('PIN keypad, unlock flow and manage PIN flow', () => {
     expect(await unlockPinFlow(mia, '1234', { switchViewer })).toEqual({ kind: 'navigate', to: '/watch' });
     expect(backFromPinRoute({ isManageMode: false, viewerId: 'u2', returnTo: '/watch' })).toBe('/tv/who?focus=viewer:u2');
     expect(backFromPinRoute({ isManageMode: true, viewerId: '', returnTo: '/watch/library' })).toBe('/watch/library');
+  });
+
+  test("a Viewer's PIN counts only once the TV knows its Viewers, and leads to the picker when the Viewer is gone", async () => {
+    const viewers = ref<DeviceViewerDto[]>();
+    const visited: string[] = [];
+    const switchViewer = vi
+      .fn<(viewerId: string, pin: string) => Promise<SwitchDeviceViewerResult>>()
+      .mockResolvedValue({ ok: true, oneTimeToken: 'ott-2', viewer: { id: 'u2', username: 'Mia', role: 'viewer' } });
+    const scope = effectScope();
+    const entry = scope.run(() => {
+      const { submitPin } = pinUnlock(
+        () => viewers.value,
+        () => 'u2',
+        { switchViewer },
+      );
+      return pinEntry(
+        () => submitPin.value,
+        (to) => visited.push(to),
+      );
+    })!;
+    const enter = async (pin: string) => {
+      for (const digit of pin) await entry.press(digit);
+    };
+
+    await enter('2580');
+    expect(visited).toEqual([]);
+    expect(entry.disabled.value).toBe(true);
+
+    viewers.value = [sam, mia];
+    await enter('2580');
+    expect(switchViewer).toHaveBeenCalledExactlyOnceWith('u2', '2580');
+    expect(visited).toEqual(['/watch']);
+
+    viewers.value = [sam];
+    await enter('2580');
+    expect(visited).toEqual(['/watch', '/tv/who']);
+    scope.stop();
+  });
+
+  test('a new PIN counts only once the TV knows whether one is set, and entering it twice from then on leads back to TV Home', async () => {
+    const status = ref<PinStatusDto>();
+    const visited: string[] = [];
+    const setPin = vi.fn<(args: { pin: string }) => Promise<SetPinResult>>().mockResolvedValue({ ok: true });
+    const clearPin = vi.fn<() => Promise<ClearPinResult>>();
+    const scope = effectScope();
+    const { header, entry } = scope.run(() => {
+      const { header, submitPin } = pinManagement(
+        () => status.value,
+        () => ({ username: 'Mia', returnTo: '/watch' }),
+        { setPin, clearPin },
+      );
+      const entry = pinEntry(
+        () => submitPin.value,
+        (to) => visited.push(to),
+      );
+      return { header, entry };
+    })!;
+    const enter = async (pin: string) => {
+      for (const digit of pin) await entry.press(digit);
+    };
+
+    await enter('2580');
+    expect(header.value).toEqual({ heading: 'TV PIN', prompt: null, showClearButton: false });
+    expect(entry.disabled.value).toBe(true);
+
+    status.value = { hasPin: false };
+    await nextTick();
+    await enter('2580');
+    expect(header.value).toMatchObject({ heading: 'New PIN', prompt: 'Enter it again' });
+    await enter('2580');
+    expect(setPin).toHaveBeenCalledExactlyOnceWith({ pin: '2580', currentPin: undefined });
+    expect(visited).toEqual(['/watch']);
+    scope.stop();
   });
 
   test('managePinFlow sets, changes, clears PIN and maps every SetPinResult/ClearPinResult error', async () => {
