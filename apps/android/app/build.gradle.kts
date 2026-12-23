@@ -46,16 +46,7 @@ android {
 
     lint {
         baseline = file("lint-baseline.xml")
-        checkReleaseBuilds = false
     }
-}
-
-detekt {
-    parallel = false
-}
-
-tasks.named { it == "packageRelease" }.configureEach {
-    dependsOn("lintRelease")
 }
 
 abstract class CheckManifestKeepsAppOffline : DefaultTask() {
