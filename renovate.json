@@ -1,4 +1,14 @@
 {
   "$schema": "https://docs.renovatebot.com/renovate-schema.json",
-  "extends": ["github>dev-marzahn/conventions"]
+  "extends": ["github>dev-marzahn/conventions"],
+  "packageRules": [
+    {
+      "description": "After a stable release, moves all three omnarr images in the compose files to it in one pull request, which merges by itself. compose.vpn.merged.yml must match the other two files, so the images can't move apart.",
+      "matchPackageNames": ["ghcr.io/dev-marzahn/omnarr-*"],
+      "groupName": "omnarr images",
+      "separateMajorMinor": false,
+      "automerge": true,
+      "platformAutomerge": true
+    }
+  ]
 }

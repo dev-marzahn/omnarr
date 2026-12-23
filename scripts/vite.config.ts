@@ -4,7 +4,6 @@ export default defineConfig({
   test: {
     forceRerunTriggers: [
       ...configDefaults.forceRerunTriggers,
-      '**/cliff.toml',
       '**/compose*.yml',
       '**/.github/{workflows,actions}/**',
       '**/{scripts,e2e}/*.ts',

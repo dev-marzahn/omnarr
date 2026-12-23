@@ -1,10 +1,10 @@
 import { execFileSync, spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import { afterAll, beforeAll, describe, expect, it } from 'vite-plus/test';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vite-plus/test';
 import { parse } from 'yaml';
 
 const repoRoot = fileURLToPath(new URL('..', import.meta.url));
@@ -180,33 +180,45 @@ function isInstallStep(step: WorkflowStep): boolean {
 }
 
 type GithubContext = { sha?: string; event: Record<string, unknown> };
+type JobOutputs = Record<string, { outputs: Record<string, string> }>;
+type ExpressionContexts = { github?: GithubContext; needs?: JobOutputs; steps?: JobOutputs; secrets?: Record<string, string> };
 
-function evaluate(expression: string, github: GithubContext): unknown {
+function evaluate(expression: string, contexts: ExpressionContexts): unknown {
   const alternatives = expression.replace(/^\$\{\{|\}\}$/g, '').split('||');
-  return alternatives.map((alternative) => readGithubPath(alternative.trim(), github)).find(Boolean);
+  return alternatives.map((alternative) => readContextPath(alternative.trim(), contexts)).find(Boolean);
 }
 
-function readGithubPath(path: string, github: GithubContext): unknown {
-  if (!/^github(\.\w+)+$/.test(path)) throw new Error(`Unsupported workflow expression "${path}": only github paths joined by || can be evaluated`);
-  return path.split('.').reduce(readKey, { github });
+function readContextPath(path: string, contexts: ExpressionContexts): unknown {
+  if (!/^(github|needs|steps|secrets)(\.[\w-]+)+$/.test(path)) {
+    throw new Error(`Unsupported workflow expression "${path}": only github, needs, steps and secrets paths joined by || can be evaluated`);
+  }
+  return path.split('.').reduce(readKey, contexts);
 }
 
 function readKey(value: unknown, key: string): unknown {
   return typeof value === 'object' && value !== null ? Reflect.get(value, key) : undefined;
 }
 
-function runStep(step: WorkflowStep, github: GithubContext, options: { cwd?: string; env?: NodeJS.ProcessEnv; stubs?: string } = {}): string {
-  if (!step.run) throw new Error(`Step "${step.name ?? step.id}" runs no script`);
+type StepOptions = { cwd?: string; env?: NodeJS.ProcessEnv; stubs?: string };
+
+function runStep(step: WorkflowStep, contexts: ExpressionContexts, options: StepOptions = {}): string {
+  const label = step.name ?? step.id;
+  if (!step.run) throw new Error(`Step "${label}" runs no script`);
   const stepEnv = Object.fromEntries(
-    Object.entries(step.env ?? {}).map(([name, value]) => [name, expectOptionalString(evaluate(String(value), github), name) ?? '']),
+    Object.entries(step.env ?? {}).map(([name, value]) => [name, expectOptionalString(evaluate(String(value), contexts), name) ?? '']),
   );
   const result = spawnSync('bash', ['-e', '-c', `${options.stubs ?? ''}\n${step.run}`], {
     cwd: options.cwd,
     encoding: 'utf8',
     env: { PATH: process.env.PATH, ...options.env, ...stepEnv },
   });
-  expect(result.status, result.stderr).toBe(0);
+  if (result.status !== 0) throw new Error(`Step "${label}" exited with ${result.status}:\n${result.stdout}${result.stderr}`);
   return result.stdout.trim();
+}
+
+function runGit(cwd: string, ...args: string[]): string {
+  const env = { PATH: process.env.PATH, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1' };
+  return execFileSync('git', ['-c', 'user.name=ci', '-c', 'user.email=ci@example.invalid', ...args], { cwd, encoding: 'utf8', env }).trim();
 }
 
 describe('ci.yml', () => {
@@ -231,8 +243,8 @@ describe('ci.yml', () => {
       { trigger: 'pull request', event: { pull_request: {} }, baseRef: 'main', base: 'origin/main' },
       { trigger: 'merge group', event: { merge_group: { base_sha: 'abc123' } }, baseRef: '', base: 'abc123' },
     ])('compares a $trigger with its base', ({ event, baseRef, base }) => {
-      expect(evaluate(condition, { event })).toBeTruthy();
-      const stdout = runStep(step, { event }, { env: { GITHUB_BASE_REF: baseRef }, stubs: `bunx() { printf '%s ' "$@"; }` });
+      expect(evaluate(condition, { github: { event } })).toBeTruthy();
+      const stdout = runStep(step, { github: { event } }, { env: { GITHUB_BASE_REF: baseRef }, stubs: `bunx() { printf '%s ' "$@"; }` });
       expect(stdout).toBe(`convex-release verify --base ${base}`);
     });
 
@@ -240,7 +252,7 @@ describe('ci.yml', () => {
       { trigger: 'push', event: { before: 'abc123' } },
       { trigger: 'manual run', event: {} },
     ])('skips a $trigger', ({ event }) => {
-      expect(evaluate(condition, { event })).toBeFalsy();
+      expect(evaluate(condition, { github: { event } })).toBeFalsy();
     });
   });
 
@@ -252,29 +264,24 @@ describe('ci.yml', () => {
     let androidChange: string;
     let docsChange: string;
 
-    function git(...args: string[]): string {
-      const env = { PATH: process.env.PATH, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1' };
-      return execFileSync('git', ['-c', 'user.name=ci', '-c', 'user.email=ci@example.invalid', ...args], { cwd: repo, encoding: 'utf8', env }).trim();
-    }
-
     function commitFile(path: string): string {
       mkdirSync(dirname(join(repo, path)), { recursive: true });
       writeFileSync(join(repo, path), path);
-      git('add', path);
-      git('commit', '-qm', path);
-      return git('rev-parse', 'HEAD');
+      runGit(repo, 'add', path);
+      runGit(repo, 'commit', '-qm', path);
+      return runGit(repo, 'rev-parse', 'HEAD');
     }
 
     function androidChanged(step: WorkflowStep, github: GithubContext): string {
       const outputFile = join(repo, 'output');
       writeFileSync(outputFile, '');
-      runStep(step, github, { cwd: repo, env: { GITHUB_OUTPUT: outputFile } });
+      runStep(step, { github }, { cwd: repo, env: { GITHUB_OUTPUT: outputFile } });
       return readFileSync(outputFile, 'utf8').trim();
     }
 
     beforeAll(() => {
       repo = mkdtempSync(join(tmpdir(), 'omnarr-ci-'));
-      git('init', '-q');
+      runGit(repo, 'init', '-q');
       start = commitFile('README.md');
       androidChange = commitFile('apps/android/build.gradle.kts');
       docsChange = commitFile('CONTRIBUTING.md');
@@ -296,6 +303,249 @@ describe('ci.yml', () => {
       { trigger: 'first push of a branch', event: { before: '0'.repeat(40) } },
     ])('always runs for a $trigger, which has no base', ({ event }) => {
       expect(androidChanged(diff, { sha: docsChange, event })).toBe('changed=true');
+    });
+  });
+});
+
+describe('release.yml', () => {
+  const release = loadWorkflow('release.yml');
+  const resolveNightly = expectJobSteps(release, 'preflight').find(({ id }) => id === 'nightly');
+  if (!resolveNightly) throw new Error('release.yml: missing nightly step');
+  const releaseSteps = expectJobSteps(release, 'release').filter(({ run }) => run);
+  const seedFiles = ['compose.yml', 'compose.vpn.yml', 'compose.vpn.merged.yml', '.env.example', 'cliff.toml', 'scripts/package.json'];
+  const seedScripts = ['pin-images', 'merge-vpn-compose', 'check-ports'].map((name) => `scripts/${name}.ts`);
+  let seed: string;
+  let root: string;
+  let origin: string;
+  let nightly: string;
+
+  type Digests = Record<'omnarr-backend' | 'omnarr-worker' | 'omnarr-web', string>;
+
+  function digestsOf(character: string): Digests {
+    const digest = (image: number) => `sha256:${character.repeat(63)}${image}`;
+    return { 'omnarr-backend': digest(1), 'omnarr-worker': digest(2), 'omnarr-web': digest(3) };
+  }
+
+  function imageTagsOf(version: string, digests: Digests): string[] {
+    return Object.entries(digests).map(([name, digest]) => `ghcr.io/dev-marzahn/${name}:${version} ghcr.io/dev-marzahn/${name}@${digest}`);
+  }
+
+  function pinsOf(version: string, digests: Digests): string[] {
+    return Object.entries(digests)
+      .map(([name, digest]) => `ghcr.io/dev-marzahn/${name}:${version}@${digest}`)
+      .sort();
+  }
+
+  function omnarrImages(compose: string): string[] {
+    return [...new Set(compose.match(/ghcr\.io\/dev-marzahn\/omnarr-\S+/g))].sort();
+  }
+
+  function refs(): Record<string, string> {
+    const lines = runGit(origin, 'for-each-ref', '--format=%(refname) %(if)%(*objectname)%(then)%(*objectname)%(else)%(objectname)%(end)');
+    return Object.fromEntries(lines.split('\n').map((line) => line.split(' ')));
+  }
+
+  function checkout(ref: string): string {
+    const workspace = mkdtempSync(join(root, 'checkout-'));
+    runGit(root, 'clone', '-q', '--no-checkout', origin, workspace);
+    runGit(workspace, 'switch', '-q', '--detach', ref);
+    symlinkSync(join(repoRoot, 'scripts', 'node_modules'), join(workspace, 'scripts', 'node_modules'));
+    return workspace;
+  }
+
+  function mergeToMain(subject: string): string {
+    const sha = runGit(origin, 'commit-tree', 'main^{tree}', '-p', 'main', '-m', subject);
+    runGit(origin, 'update-ref', 'refs/heads/main', sha);
+    return sha;
+  }
+
+  function publishNightly(subject: string): string {
+    const sha = mergeToMain(subject);
+    runGit(origin, 'tag', '--force', 'nightly', sha);
+    return sha;
+  }
+
+  function runSteps(version: string, steps: WorkflowStep[], ref: string, digests: Digests, stubs: string) {
+    const workspace = checkout(ref);
+    const temp = mkdtempSync(join(root, 'temp-'));
+    const stepOutputs: JobOutputs = {};
+    const contexts: ExpressionContexts = { needs: { build: { outputs: digests } }, steps: stepOutputs, secrets: { GITHUB_TOKEN: 'token' } };
+    for (const step of steps) {
+      const outputFile = join(temp, 'output');
+      writeFileSync(outputFile, '');
+      const env = {
+        GIT_CONFIG_GLOBAL: '/dev/null',
+        GIT_CONFIG_NOSYSTEM: '1',
+        GITHUB_OUTPUT: outputFile,
+        GITHUB_REPOSITORY: 'dev-marzahn/omnarr',
+        REGISTRY: 'ghcr.io/dev-marzahn',
+        RUNNER_TEMP: temp,
+        VERSION: version,
+      };
+      runStep(step, contexts, { cwd: workspace, env, stubs });
+      const outputs = readFileSync(outputFile, 'utf8').trim().split('\n');
+      if (step.id) stepOutputs[step.id] = { outputs: Object.fromEntries(outputs.map((line) => line.split('='))) };
+    }
+    return { workspace, temp, stepOutputs };
+  }
+
+  function preflight(version: string): string {
+    const { stepOutputs } = runSteps(version, [resolveNightly!], 'origin/main', digestsOf('0'), 'node() { :; }');
+    return stepOutputs.nightly!.outputs.sha!;
+  }
+
+  function pushedImageTags(): string[] {
+    return readFileSync(join(root, 'image-tags'), 'utf8').split('\n').filter(Boolean);
+  }
+
+  function runRelease(version: string, digests: Digests) {
+    writeFileSync(join(root, 'image-tags'), '');
+    const stubs = `
+      node() { [ "$1" = scripts/check-ports.ts ] || command node "$@"; }
+      gh() { printf '%s\\n' "$@" > "$RUNNER_TEMP/gh-args"; }
+      bunx() { echo "changes in \${@: -1}"; }
+      docker() { if [ "$1" = buildx ]; then echo "$5 $6" >> '${join(root, 'image-tags')}'; fi; }
+    `;
+    const { workspace, temp } = runSteps(version, releaseSteps, preflight(version), digests, stubs);
+    const read = (directory: string, file: string) => readFileSync(join(directory, file), 'utf8');
+    const ghArgs = read(temp, 'gh-args').trim().split('\n');
+    const composeAssets = ghArgs.filter((arg) => arg.startsWith('compose.'));
+    return {
+      prerelease: ghArgs.includes('--prerelease'),
+      composeAssets: Object.fromEntries(composeAssets.map((file) => [file, omnarrImages(read(workspace, file))])),
+      notes: read(temp, 'notes.md'),
+      imageTags: pushedImageTags(),
+    };
+  }
+
+  function committedImages(sha: string): string[][] {
+    return ['compose.yml', 'compose.vpn.merged.yml'].map((file) => omnarrImages(runGit(origin, 'show', `${sha}:${file}`)));
+  }
+
+  function createOrigin(): void {
+    root = mkdtempSync(join(tmpdir(), 'omnarr-release-'));
+    origin = join(root, 'origin.git');
+    runGit(root, 'clone', '-q', '--bare', seed, origin);
+    nightly = publishNightly('feat: first');
+  }
+
+  function removeOrigin(): void {
+    rmSync(root, { recursive: true, force: true });
+  }
+
+  beforeAll(() => {
+    seed = mkdtempSync(join(tmpdir(), 'omnarr-release-seed-'));
+    mkdirSync(join(seed, 'scripts'));
+    for (const file of [...seedFiles, ...seedScripts]) copyFileSync(join(repoRoot, file), join(seed, file));
+    writeFileSync(join(seed, '.gitignore'), 'node_modules\n');
+    runGit(seed, 'init', '-q', '-b', 'main');
+    runGit(seed, 'add', '.');
+    runGit(seed, 'commit', '-qm', 'Release 100.0.2');
+    runGit(seed, 'tag', 'v100.0.2');
+    runGit(seed, 'branch', 'release');
+  });
+
+  afterAll(() => rmSync(seed, { recursive: true, force: true }));
+
+  describe('a pre-release and two stable releases in a row', () => {
+    function releaseFromNightly(version: string, digests: Digests) {
+      const promoted = nightly;
+      const later = mergeToMain('feat: after the nightly');
+      const before = refs();
+      const published = runRelease(version, digests);
+      return { promoted, later, before, published, after: refs() };
+    }
+
+    let prerelease: ReturnType<typeof releaseFromNightly>;
+    let first: ReturnType<typeof releaseFromNightly>;
+    let second: ReturnType<typeof releaseFromNightly>;
+
+    beforeAll(() => {
+      createOrigin();
+      prerelease = releaseFromNightly('100.0.3-p1', digestsOf('c'));
+      nightly = publishNightly('feat: after the pre-release');
+      first = releaseFromNightly('100.0.3', digestsOf('a'));
+      nightly = publishNightly('feat: second');
+      second = releaseFromNightly('100.0.4', digestsOf('b'));
+      nightly = publishNightly('feat: after both');
+    });
+
+    afterAll(removeOrigin);
+
+    it('the pre-release publishes its pinned compose files and leaves main and release alone', () => {
+      const { promoted, before, published, after } = prerelease;
+      const pins = pinsOf('100.0.3-p1', digestsOf('c'));
+      expect(after).toEqual({ ...before, 'refs/tags/v100.0.3-p1': promoted });
+      expect(published.prerelease).toBe(true);
+      expect(published.composeAssets).toEqual({ 'compose.yml': pins, 'compose.vpn.yml': [], 'compose.vpn.merged.yml': pins });
+      expect(published.notes).toContain('changes in v100.0.2..HEAD');
+    });
+
+    it('the first pushes its tag on the nightly commit and the pinned compose files on release, and leaves main alone', () => {
+      const { promoted, later, before, published, after } = first;
+      const { 'refs/heads/release': releaseTip, ...otherRefs } = after;
+      const pins = pinsOf('100.0.3', digestsOf('a'));
+      expect(otherRefs).toEqual({
+        'refs/heads/main': later,
+        'refs/tags/nightly': promoted,
+        'refs/tags/v100.0.2': before['refs/tags/v100.0.2'],
+        'refs/tags/v100.0.3-p1': before['refs/tags/v100.0.3-p1'],
+        'refs/tags/v100.0.3': promoted,
+      });
+      expect(runGit(origin, 'tag', '--merged', later).split('\n')).toContain('v100.0.3');
+      expect(runGit(origin, 'log', '-1', '--format=%P', releaseTip!)).toBe(`${before['refs/heads/release']} ${promoted}`);
+      expect(runGit(origin, 'diff', '--name-only', promoted, releaseTip!).split('\n')).toEqual(['compose.vpn.merged.yml', 'compose.yml']);
+      expect(committedImages(releaseTip!)).toEqual([pins, pins]);
+      expect(published.prerelease).toBe(false);
+      expect(published.composeAssets).toEqual({ 'compose.yml': pins, 'compose.vpn.yml': [], 'compose.vpn.merged.yml': pins });
+      expect(published.notes).toContain('changes in v100.0.2..HEAD');
+      expect(published.notes).toContain(pins.map((pin) => `- ${pin}`).join('\n'));
+      expect(published.imageTags).toEqual(imageTagsOf('100.0.3', digestsOf('a')));
+    });
+
+    it('the second follows, though main never got the first one’s release commit', () => {
+      const { promoted, later, before, published, after } = second;
+      const pins = pinsOf('100.0.4', digestsOf('b'));
+      expect(after).toMatchObject({ 'refs/heads/main': later, 'refs/tags/v100.0.4': promoted });
+      expect(runGit(origin, 'log', '-1', '--format=%P', 'release')).toBe(`${before['refs/heads/release']} ${promoted}`);
+      expect(committedImages('release')).toEqual([pins, pins]);
+      expect(published.composeAssets).toEqual({ 'compose.yml': pins, 'compose.vpn.yml': [], 'compose.vpn.merged.yml': pins });
+      expect(published.notes).toContain('changes in v100.0.3..HEAD');
+    });
+
+    it.each([
+      { version: '100.0.4', pushed: digestsOf('b'), previous: 'v100.0.3' },
+      { version: '100.0.3', pushed: digestsOf('a'), previous: 'v100.0.2' },
+      { version: '100.0.3-p1', pushed: digestsOf('c'), previous: 'v100.0.2' },
+    ])('a rerun of $version finishes it from its own commit and pins, past newer nightlies and rebuilt images', ({ version, pushed, previous }) => {
+      const before = refs();
+      const pins = pinsOf(version, pushed);
+
+      const { composeAssets, notes, imageTags } = runRelease(version, digestsOf('d'));
+
+      expect(refs()).toEqual(before);
+      expect(composeAssets).toEqual({ 'compose.yml': pins, 'compose.vpn.yml': [], 'compose.vpn.merged.yml': pins });
+      expect(imageTags).toEqual(imageTagsOf(version, pushed));
+      expect(notes).toContain(`changes in ${previous}..HEAD`);
+    });
+  });
+
+  describe('a refused release', () => {
+    beforeEach(createOrigin);
+
+    afterEach(removeOrigin);
+
+    it('a nightly that lacks the last stable release is refused', () => {
+      runGit(origin, 'tag', 'v100.0.3', mergeToMain('fix: released past the nightly'));
+      expect(() => preflight('100.0.4')).toThrow(`${nightly} does not contain the last stable release, v100.0.3`);
+    });
+
+    it('a refused push moves neither the tag nor release, and tags no image', () => {
+      writeFileSync(join(origin, 'hooks', 'update'), '#!/bin/sh\n[ "$1" != refs/heads/release ]\n', { mode: 0o755 });
+      const before = refs();
+      expect(() => runRelease('100.0.3', digestsOf('a'))).toThrow('neither v100.0.3 nor the release branch moved');
+      expect(refs()).toEqual(before);
+      expect(pushedImageTags()).toEqual([]);
     });
   });
 });
