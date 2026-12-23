@@ -56,7 +56,7 @@ object ServerProbe {
     fun probeOnce(baseUrl: String, userAgent: String, timeoutMs: Int = 8_000): ProbeOutcome {
         var connection: HttpURLConnection? = null
         return try {
-            connection = (URL(ServerAddress.watchUrl(baseUrl)).openConnection() as HttpURLConnection).apply {
+            connection = serverAccess.open(URL(ServerAddress.watchUrl(baseUrl))).apply {
                 requestMethod = "GET"
                 connectTimeout = timeoutMs
                 readTimeout = timeoutMs

@@ -25,6 +25,9 @@ class ServerWebViewClient(
         return leavesServer
     }
 
+    override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? =
+        serverAccess.intercept(request)
+
     override fun onPageStarted(view: WebView, url: String?, favicon: Bitmap?) {
         mainFrameFailed = false
         onLoadStarted()
