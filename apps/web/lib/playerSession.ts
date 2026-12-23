@@ -62,9 +62,12 @@ export interface PlayerVideo {
   removeEventListener<K extends MediaEvent>(type: K, listener: (event: HTMLMediaElementEventMap[K]) => void): void;
 }
 
+export type SavePosition = (seconds: number) => Promise<WatchResult | undefined>;
+
 export type PlayerLinks = StreamLinks & {
   play: (failedFileIds: ReadonlySet<string>) => Promise<PlayerPlayResult | undefined>;
-  savePosition: (seconds: number) => Promise<WatchResult | undefined>;
+  savePosition: SavePosition;
+  savePositionAsPageCloses: SavePosition;
   decodes: (format: PlaySourceFormat | null) => boolean;
   settledHeight: SettledHeight;
 };
@@ -329,10 +332,12 @@ export function playerSession(startAt: number, links: PlayerLinks, playOn: PlayO
     if (sourcePlayed && !video?.seeking) void switchTo(auto.onStall(heights.value));
   }
 
-  async function save(): Promise<WatchResult | undefined> {
+  async function saveThrough(send: SavePosition): Promise<WatchResult | undefined> {
     if (!started) return undefined;
-    return links.savePosition(Math.max(0, position())).catch(() => undefined);
+    return send(Math.max(0, position())).catch(() => undefined);
   }
+
+  const save = () => saveThrough(links.savePosition);
 
   function stopSaving() {
     clearInterval(saveTimer);
@@ -526,6 +531,7 @@ export function playerSession(startAt: number, links: PlayerLinks, playOn: PlayO
     audioChoices,
     attach,
     save,
+    saveAsPageCloses: () => saveThrough(links.savePositionAsPageCloses),
     start: requestLink,
     playOn: (): PlayOn => ({ choice: wanted.value, held: { ...held }, picture: playback.value }),
     stop() {
