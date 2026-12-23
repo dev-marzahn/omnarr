@@ -44,21 +44,26 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          if ! git fetch --force origin refs/tags/nightly:refs/tags/nightly; then
-            echo "No nightly tag found on origin: refusing release."
-            exit 1
+          if sha=$(git rev-parse --quiet --verify "refs/tags/v$VERSION^{commit}"); then
+            echo "v$VERSION is already on origin: finishing its release from $sha."
+          else
+            if ! git fetch --force origin refs/tags/nightly:refs/tags/nightly; then
+              echo "No nightly tag found on origin: refusing release."
+              exit 1
+            fi
+            sha=$(git rev-parse --verify "nightly^{commit}")
+            case "$VERSION" in
+              *-*) ;;
+              *)
+                previous=$(git tag --list --sort=-version:refname | grep -Ex -m 1 'v[0-9]+\.[0-9]+\.[0-9]+')
+                if ! git merge-base --is-ancestor "$previous" "$sha"; then
+                  echo "Refusing release: $sha does not contain the last stable release, $previous. Run a new nightly on a newer commit before cutting another release."
+                  exit 1
+                fi
+                ;;
+            esac
           fi
-          sha=$(git rev-parse --verify "nightly^{commit}")
           node scripts/ci-nightly.ts verify-nightly --repo "$GITHUB_REPOSITORY" --sha "$sha"
-          case "$VERSION" in
-            *-*) ;;
-            *)
-              if git fetch origin release 2>/dev/null && ! git merge-base --is-ancestor origin/release "$sha"; then
-                echo "Refusing release: origin/release ($(git rev-parse --short origin/release)) is not an ancestor of nightly ($sha). Run a new nightly on a newer commit before cutting another release."
-                exit 1
-              fi
-              ;;
-          esac
           echo "sha=$sha" >> "$GITHUB_OUTPUT"
 
   build:
@@ -111,12 +116,19 @@ jobs:
           ssh-key: ${{ secrets.RELEASE_DEPLOY_KEY }}
       - uses: ./.github/actions/setup-workspace
       - name: Pin compose.yml and compose.vpn.merged.yml
+        id: pins
         env:
           BACKEND: ${{ needs.build.outputs.omnarr-backend }}
           WORKER: ${{ needs.build.outputs.omnarr-worker }}
           WEB: ${{ needs.build.outputs.omnarr-web }}
         run: |
-          printf '{"omnarr-backend":"%s","omnarr-worker":"%s","omnarr-web":"%s"}\n' "$BACKEND" "$WORKER" "$WEB" > "$RUNNER_TEMP/digests.json"
+          if git rev-parse --quiet --verify "refs/tags/v$VERSION" > /dev/null; then
+            echo "v$VERSION is already on origin: pinning the digests its tag records."
+            git for-each-ref --format='%(contents:body)' "refs/tags/v$VERSION" > "$RUNNER_TEMP/digests.json"
+          else
+            printf '{"omnarr-backend":"%s","omnarr-worker":"%s","omnarr-web":"%s"}\n' "$BACKEND" "$WORKER" "$WEB" > "$RUNNER_TEMP/digests.json"
+          fi
+          jq -r 'to_entries[] | "\(.key)=\(.value)"' "$RUNNER_TEMP/digests.json" >> "$GITHUB_OUTPUT"
           node scripts/pin-images.ts --version "$VERSION" --digests "$RUNNER_TEMP/digests.json"
           node scripts/merge-vpn-compose.ts
           node scripts/check-ports.ts
@@ -126,60 +138,46 @@ jobs:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
-      - name: Tag the images
-        env:
-          BACKEND: ${{ needs.build.outputs.omnarr-backend }}
-          WORKER: ${{ needs.build.outputs.omnarr-worker }}
-          WEB: ${{ needs.build.outputs.omnarr-web }}
+      - name: Push the tag and the release branch
         run: |
-          docker buildx imagetools create -t "$REGISTRY/omnarr-backend:$VERSION" "$REGISTRY/omnarr-backend@$BACKEND"
-          docker buildx imagetools create -t "$REGISTRY/omnarr-worker:$VERSION" "$REGISTRY/omnarr-worker@$WORKER"
-          docker buildx imagetools create -t "$REGISTRY/omnarr-web:$VERSION" "$REGISTRY/omnarr-web@$WEB"
-      - name: Commit and tag
-        env:
-          NIGHTLY_SHA: ${{ needs.preflight.outputs.sha }}
-        run: |
-          if git ls-remote --exit-code --tags origin "refs/tags/v$VERSION" > /dev/null; then
-            echo "v$VERSION is already on origin: releasing its commit."
-            git fetch --force origin "refs/tags/v$VERSION:refs/tags/v$VERSION"
-            git switch --detach --discard-changes "v$VERSION"
+          if git rev-parse --quiet --verify "refs/tags/v$VERSION" > /dev/null; then
+            echo "v$VERSION is already on origin: nothing to push."
             exit 0
           fi
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git switch --detach
-          git commit -am "Release $VERSION"
-          git tag "v$VERSION"
-          release_sha=$(git rev-parse HEAD)
-          git fetch origin main
-          main_sha=$(git rev-parse origin/main)
-          if [ "$main_sha" = "$NIGHTLY_SHA" ]; then
-            refs=("$release_sha:refs/heads/main" "refs/tags/v$VERSION")
-          else
-            git switch --detach origin/main
-            git merge --no-commit -s ours "v$VERSION"
-            node scripts/pin-images.ts --version "$VERSION" --digests "$RUNNER_TEMP/digests.json"
-            node scripts/merge-vpn-compose.ts
-            node scripts/check-ports.ts
-            git add compose.yml compose.vpn.merged.yml
-            git commit -m "Pin release $VERSION"
-            main_pin_sha=$(git rev-parse HEAD)
-            refs=("$main_pin_sha:refs/heads/main" "refs/tags/v$VERSION")
-          fi
-          case "$VERSION" in *-*) ;; *) refs+=("$release_sha:refs/heads/release") ;; esac
+          { echo "Release $VERSION"; echo; cat "$RUNNER_TEMP/digests.json"; } | git tag --annotate --file - "v$VERSION" HEAD
+          refs=("refs/tags/v$VERSION")
+          case "$VERSION" in
+            *-*) ;;
+            *)
+              git add compose.yml compose.vpn.merged.yml
+              tree=$(git write-tree)
+              release_sha=$(git commit-tree "$tree" -p origin/release -p HEAD -m "Release $VERSION")
+              refs+=("$release_sha:refs/heads/release")
+              ;;
+          esac
           if ! git push --atomic origin "${refs[@]}"; then
-            echo "The push was refused: main moved since this release started, or the deploy key can't pass the rulesets. Nothing was pushed. Start a new run of the workflow (gh workflow run release.yml); re-running this one would build on the same old commit and be refused again."
+            echo "The push was refused, so neither v$VERSION nor the release branch moved. Check that the deploy key still has write access and passes the rulesets on release and on tags, then re-run the failed jobs."
             exit 1
           fi
-          git switch --detach "v$VERSION"
+      - name: Tag the images
+        env:
+          BACKEND: ${{ steps.pins.outputs.omnarr-backend }}
+          WORKER: ${{ steps.pins.outputs.omnarr-worker }}
+          WEB: ${{ steps.pins.outputs.omnarr-web }}
+        run: |
+          docker buildx imagetools create -t "$REGISTRY/omnarr-backend:$VERSION" "$REGISTRY/omnarr-backend@$BACKEND"
+          docker buildx imagetools create -t "$REGISTRY/omnarr-worker:$VERSION" "$REGISTRY/omnarr-worker@$WORKER"
+          docker buildx imagetools create -t "$REGISTRY/omnarr-web:$VERSION" "$REGISTRY/omnarr-web@$WEB"
       - name: Create the GitHub release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          WORKER: ${{ needs.build.outputs.omnarr-worker }}
+          WORKER: ${{ steps.pins.outputs.omnarr-worker }}
         run: |
           prerelease=""
           case "$VERSION" in *-*) prerelease="--prerelease" ;; esac
-          previous=$(git describe --tags --abbrev=0 --match 'v[0-9]*.[0-9]*.[0-9]*' --exclude '*-*' HEAD^)
+          previous=$(git describe --tags --abbrev=0 --match 'v[0-9]*.[0-9]*.[0-9]*' --exclude '*-*' --exclude "v$VERSION" HEAD)
           notes="$RUNNER_TEMP/notes.md"
           config="$RUNNER_TEMP/cliff.toml"
           git show HEAD:cliff.toml > "$config" 2>/dev/null || git show "$GITHUB_SHA:cliff.toml" > "$config"
