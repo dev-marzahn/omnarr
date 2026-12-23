@@ -36,7 +36,7 @@ COPY scripts/notices.ts scripts/
 RUN mkdir licenses && cp LICENSE licenses/LICENSE \
   && bun scripts/notices.ts --workspace @omnarr/backend --root /src --out licenses/THIRD_PARTY_NOTICES.md
 
-FROM ghcr.io/dev-marzahn/convex-release:100.2.1-runtime@sha256:ba159d27c0df70d6d51441398f90cb4021d0f97d69711670c41b6717f97908ff AS bundle
+FROM ghcr.io/dev-marzahn/convex-release:100.3.0-runtime@sha256:cab46c12487c96bcdf6a110fd9f9f2fb1da162c27bb90444974ed50e7011f383 AS bundle
 ARG OMNARR_VERSION=0.0.0-dev
 COPY --from=build /src /src
 WORKDIR /src/packages/backend
@@ -44,7 +44,7 @@ WORKDIR /src/packages/backend
 RUN node -e "const f='package.json',p=JSON.parse(require('fs').readFileSync(f));p.version=process.argv[1];require('fs').writeFileSync(f,JSON.stringify(p,null,2))" "$OMNARR_VERSION" \
   && node_modules/.bin/convex-release bundle /convex/app
 
-FROM ghcr.io/dev-marzahn/convex-release:100.2.1-runtime@sha256:ba159d27c0df70d6d51441398f90cb4021d0f97d69711670c41b6717f97908ff
+FROM ghcr.io/dev-marzahn/convex-release:100.3.0-runtime@sha256:cab46c12487c96bcdf6a110fd9f9f2fb1da162c27bb90444974ed50e7011f383
 ARG OMNARR_VERSION=0.0.0-dev
 COPY --from=bundle /convex/app/ /convex/app/
 COPY --from=build /src/packages/backend/dist/image/ /omnarr/
