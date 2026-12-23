@@ -132,9 +132,10 @@ in `lib/offline/`.
 
 - **Storage.** The video is a file in the browser's origin private file
   system, in the directory `offline` (`files.ts`). The IndexedDB database
-  `omnarr-offline` (`records.ts`) holds a record per Viewer and Unit
-  (`record.ts`) with the number of bytes stored and where the file's intro
-  and credits are. The database also holds the title's subtitles and picture.
+  `omnarr-offline` (`database.ts`) holds a record per Viewer and Unit
+  (`record.ts`) with the number of bytes stored, where the file's intro and
+  credits are, and the Viewer's watch state. The database also holds the
+  title's subtitles and picture, and the watch state that waits to be sent.
   Browsers allow the origin private file system only in a secure context, so
   downloads need omnarr's HTTPS address.
 - **Links.** The public mutation `api.player.offlineLinks` returns signed
@@ -156,6 +157,43 @@ in `lib/offline/`.
   no longer has the title or doesn't answer. Without a usable download the
   Player streams. It also streams if the download fails to play, or if the
   phone's storage is slow to open the file and the server answers first.
+- **Keeping watch state.** Where `downloadsHere()` is true, omnarr stores every
+  position and watched mark on the phone first (`watch.ts`), also with a
+  connection and for streamed titles. It stores the time of each change by the
+  phone's clock. The store `waitingWatch` in `omnarr-offline` has a row per
+  Viewer and Unit with what the server doesn't have yet: the newest position
+  and the mark made before it, or the newest mark alone. The row survives
+  closing omnarr, signing out and removing the download. If the phone's storage
+  fails or takes longer than 3 seconds, the change goes straight to the server.
+  On other devices, and with the flag off, every change does.
+- **Sending watch state.** While omnarr is open and the server can be reached,
+  `watchSync.ts` sends what waits for the signed-in Viewer, oldest first, to
+  `api.player.saveOfflineWatch`. It uses its own connection
+  (`watchConnection.ts`), which signs in only as the Viewer who watched. What
+  another Viewer left waiting stays until they sign in again. A row goes once
+  the server has answered for it, also if the Unit has left the library. After
+  a failed send, omnarr tries again 10 seconds later. When the page closes, the
+  Player also sends the position straight to the server, but only if nothing
+  waits for that title.
+- **Which watch state wins.** The server (`player/offlineWatch.ts` in the
+  backend) takes a change only if it was made after the last change to its own
+  watch state for that Viewer and Unit. A time in the future counts as the time
+  of arrival, so a phone clock that runs ahead can't block later plays. If the
+  phone's clock runs behind, the server can refuse a change as older although it
+  is the newest. `watchSync.ts` therefore saves a refused change again, with the
+  server's time, if it was made since omnarr last started sending for this
+  Viewer. Sending starts when omnarr opens with the server in reach, when the
+  Viewer signs in, and when the server can be reached again. A refused change
+  from before the last start is dropped, whether it was made with or without a
+  connection. Once nothing waits for a downloaded title, its record on the phone
+  takes the server's watch state, as long as the server can play the title.
+- **Deleted accounts.** When omnarr opens, and each time the server can be
+  reached again, `deletedViewers.ts` asks `api.player.deletedAccounts` which of
+  the Viewers with data on the phone have had their account deleted. It asks
+  even if another Viewer or nobody is signed in. It then deletes those Viewers'
+  downloads, finished or not, and their unsent watch state. A failed request
+  deletes nothing, and neither does a session that ended while the account still
+  exists.
 - **The web app on the phone.** Once omnarr has opened on the phone,
   `plugins/serviceWorker.client.ts` registers a service worker (`sw.js`, built
   by `modules/serviceWorker.ts` from `serviceWorker/keep.ts`). It keeps the web
@@ -183,15 +221,16 @@ in `lib/offline/`.
   page if the session has ended.
 - **Signing out.** After a sign-out, the phone remembers the sign-out instead of
   the Viewer, even if the request never reaches the server. Without a
-  connection, omnarr then opens to the sign-in page. The downloads and the kept
-  web app stay on the phone, and the Viewer finds the downloads again after
-  signing in. A session that the server ended is not a sign-out: without a
-  connection, omnarr still opens to that Viewer's downloads.
+  connection, omnarr then opens to the sign-in page. The downloads, the unsent
+  watch state and the kept web app stay on the phone, and the Viewer finds the
+  downloads again after signing in. A session that the server ended is not a
+  sign-out: without a connection, omnarr still opens to that Viewer's downloads.
 - **Release builds.** With the `offlineDownloads` flag off, the web app
   registers no service worker, and `sw.js` is built from
   `serviceWorker/remove.ts`. On a phone that kept the web app from a build with
   the flag on, this `sw.js` deletes the kept web app and unregisters itself.
-  The web app forgets the remembered Viewer. The downloaded files stay.
+  The web app forgets the remembered Viewer. The downloaded files and the unsent
+  watch state stay.
 - **Intro and credits.** The Player offers "Skip intro" and "Skip credits"
   on a downloaded copy at the times in its record, even while the server
   doesn't answer. A finished copy keeps the times of the file it stored when
