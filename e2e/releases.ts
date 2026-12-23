@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import { PROJECT } from './image.ts';
+import { BACKEND_IMAGE, PROJECT, WORKER_IMAGE } from './image.ts';
 import type { ProjectImages } from './stack.ts';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
@@ -72,6 +72,12 @@ export function toRelease(): Release {
   const given = { backend: process.env.E2E_TO_BACKEND_IMAGE, worker: process.env.E2E_TO_WORKER_IMAGE, web: process.env.E2E_TO_WEB_IMAGE };
   const images = given.backend && given.worker && given.web ? (given as ProjectImages) : buildAll(root, version, 'to');
   return { version, dir: root, images };
+}
+
+export function rebuiltWebRelease(): Release {
+  const version = '0.0.0-dev+rebuilt';
+  const web = build(root, 'web', version, `omnarr-web:${PROJECT}-rebuilt`);
+  return { version, dir: root, images: { backend: BACKEND_IMAGE, worker: WORKER_IMAGE, web } };
 }
 
 /**

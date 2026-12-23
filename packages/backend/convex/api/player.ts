@@ -1,4 +1,6 @@
 import {
+  DeletedAccounts,
+  DeletedAccountsRequest,
   OfflineLinksResult,
   PlayerHome,
   PlayerLibrary,
@@ -9,16 +11,20 @@ import {
   PlayerWork,
   PlayerWorkRequest,
   PlayResult,
+  SaveOfflineWatchRequest,
+  SaveOfflineWatchResult,
   SavePositionRequest,
   SetWatchedRequest,
   WatchResult,
 } from '@omnarr/contracts';
 
-import { viewerMutation, viewerQuery } from '../lib/functions';
+import { anyCallerQuery, viewerMutation, viewerQuery } from '../lib/functions';
 import { playerHome } from '../player/home';
 import { playerLibrary, playerNext, playerUnit, playerWork } from '../player/library';
+import { saveOfflineWatch as saveOfflineWatchOf } from '../player/offlineWatch';
 import { offlineLinksOf, playInfo } from '../player/play';
 import { savePosition as savePositionOf, setWatched as setWatchedOf } from '../player/watch';
+import { deletedAccounts as deletedAccountsOf } from '../viewers/accounts';
 
 export const home = viewerQuery({
   args: {},
@@ -72,4 +78,16 @@ export const setWatched = viewerMutation({
   args: SetWatchedRequest.shape,
   returns: WatchResult,
   handler: (ctx, { unitId, watched }) => setWatchedOf(ctx, { viewerId: ctx.viewer.id, unitId }, watched),
+});
+
+export const saveOfflineWatch = viewerMutation({
+  args: SaveOfflineWatchRequest.shape,
+  returns: SaveOfflineWatchResult,
+  handler: (ctx, { entries }) => saveOfflineWatchOf(ctx, ctx.viewer.id, entries),
+});
+
+export const deletedAccounts = anyCallerQuery({
+  args: DeletedAccountsRequest.shape,
+  returns: DeletedAccounts,
+  handler: (ctx, { viewerIds }) => deletedAccountsOf(ctx, viewerIds),
 });

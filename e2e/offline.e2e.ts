@@ -1,19 +1,47 @@
 import type { LibraryList, ScanImportResponse, ScanRunState, ScanStatus, UnitState } from '@omnarr/contracts';
-import { chromium, devices, type Browser, type CDPSession, type Locator, type Page } from 'playwright';
+import { chromium, devices, type Browser, type BrowserContext, type CDPSession, type Locator, type Page } from 'playwright';
 import { afterAll, beforeAll, expect, test } from 'vite-plus/test';
 
-import { after, connectWorker, down, exec, runInternal, startStreamService, stopStreamService, up, waitFor, type Deployment } from './stack.ts';
-import { adminCalls, expectVideoFromPhone, isFileResponse, newViewer, PAGE_MS, pausedOnceItPlays, type Published, signedInViewer, unitsOf } from './viewer.ts';
+import { rebuiltWebRelease } from './releases.ts';
+import {
+  after,
+  compose,
+  connectWorker,
+  down,
+  exec,
+  runInternal,
+  startStreamService,
+  stopStreamService,
+  up,
+  useRelease,
+  waitFor,
+  type Deployment,
+} from './stack.ts';
+import {
+  adminCalls,
+  expectVideoFromPhone,
+  isFileResponse,
+  newViewer,
+  PAGE_MS,
+  pausedOnceItPlays,
+  type Published,
+  signedInViewer,
+  signInViewer,
+  unitsOf,
+} from './viewer.ts';
 
 const VIEWER = newViewer();
 const MOVIE = 'The Quiet Orchard';
 const MOVIE_FOLDER = `${MOVIE} (2020)`;
 const MOVIE_PATH = `/data/library/movies/${MOVIE_FOLDER}/${MOVIE_FOLDER}.mp4`;
+const LINE_AFTER_TEN_SECONDS = 'The orchard is quiet tonight.';
+const SUBTITLES = `1\n00:00:10,000 --> 00:00:20,000\n${LINE_AFTER_TEN_SECONDS}\n`;
 const TWENTY_SECONDS_IN_TWENTY_MEGABYTES = [
   '-f lavfi -i testsrc2=size=1280x720:rate=24:duration=20',
   '-f lavfi -i sine=frequency=440:sample_rate=48000:duration=20',
+  '-f srt -i pipe:0',
   '-c:v libx264 -preset ultrafast -pix_fmt yuv420p -b:v 8M -minrate 8M -maxrate 8M -bufsize 8M -x264-params nal-hrd=cbr',
-  '-c:a aac -ac 2 -metadata:s:a:0 language=eng -movflags +faststart',
+  '-c:a aac -ac 2 -metadata:s:a:0 language=eng -c:s mov_text -metadata:s:s:0 language=eng -movflags +faststart',
 ].flatMap((group) => group.split(' '));
 const PHONE_BYTES_PER_SECOND = 2_000_000;
 const UNLIMITED = -1;
@@ -22,12 +50,16 @@ const SECOND_MISS_CONFIRMS_AFTER_MS = 1_000;
 const MOST_TABS = 20;
 const BESIDE_THE_DIALOG = [200, 20] as const;
 const TEST_MS = 180_000;
+const WEB_BUILD_MS = 600_000;
 const ENDED_SCAN_STATES: ScanRunState[] = ['ready', 'failed', 'cancelled'];
+const PLAYABLE_WITH_SUBTITLES_INSIDE: UnitState = 'notInTargetFormat';
 const MONITORED_WITH_ITS_FILE_MISSING: UnitState = 'failed';
 
 let d: Deployment;
 let browser: Browser;
 let phone: Page;
+let travellingPhone: BrowserContext;
+let openedOffline: Page;
 let movie: Published;
 
 beforeAll(async () => {
@@ -64,7 +96,12 @@ async function scannedMovie(): Promise<Published> {
   expect(imported).toEqual({ imported: 1, works: 1, failed: [] });
   const [work] = (await movies()).works;
   if (!work) throw new Error('The imported movie is not in the library');
-  const unit = await waitFor('the movie to be ready', async () => (await unitsOf(d, work.workId)).find(({ state }) => state === 'ready'), 60_000, 500);
+  const unit = await waitFor(
+    'the movie to be playable',
+    async () => (await unitsOf(d, work.workId)).find(({ state }) => state === PLAYABLE_WITH_SUBTITLES_INSIDE),
+    60_000,
+    500,
+  );
   return { workId: work.workId, unitId: unit.unitId };
 }
 
@@ -106,8 +143,7 @@ async function playsFromPhone(page: Page): Promise<void> {
   await expectVideoFromPhone(page);
 }
 
-async function playsAndSeeksFromPhone(page: Page): Promise<void> {
-  await playsFromPhone(page);
+async function seeksTenSecondsAndPlaysOn(page: Page): Promise<void> {
   await page.getByRole('button', { name: 'Forward 10 seconds' }).click();
   await page.waitForFunction(() => {
     const video = document.querySelector('video');
@@ -118,6 +154,43 @@ async function playsAndSeeksFromPhone(page: Page): Promise<void> {
   await page.waitForFunction((from) => (document.querySelector('video')?.currentTime ?? 0) > from, soughtTo);
 }
 
+async function playsAndSeeksFromPhone(page: Page): Promise<void> {
+  await playsFromPhone(page);
+  await seeksTenSecondsAndPlaysOn(page);
+}
+
+async function turnOnEnglishSubtitles(page: Page): Promise<void> {
+  await page.getByRole('button', { name: 'Audio and subtitles' }).click();
+  const menu = page.getByRole('menu', { name: 'Audio and subtitles' });
+  await menu.getByRole('group', { name: 'Subtitles' }).getByRole('menuitemradio', { name: 'English' }).click();
+  await page.keyboard.press('Escape');
+  await menu.waitFor({ state: 'detached' });
+}
+
+async function coldStart(device: BrowserContext): Promise<Page> {
+  await Promise.all(device.pages().map((page) => page.close()));
+  const page = await device.newPage();
+  await page.goto('/');
+  return page;
+}
+
+const untilOmnarrIsKept = (page: Page): Promise<void> =>
+  page.evaluate(async () => {
+    await navigator.serviceWorker.ready;
+  });
+
+const hasNewerBuildWaiting = (page: Page): Promise<boolean> => page.evaluate(async () => (await navigator.serviceWorker.ready).waiting !== null);
+
+const buildOf = (page: Page): Promise<string> => page.evaluate<string>('window.__NUXT__.config.app.buildId');
+
+async function serveChangedWebBuild(): Promise<void> {
+  useRelease(rebuiltWebRelease());
+  compose(['up', '-d', '--wait', '--no-deps', 'web']);
+  await waitFor('the changed web build to be served', async () => (await fetch(d.webUrl)).ok || undefined, PAGE_MS, 500);
+}
+
+const loadedAt = (page: Page): Promise<number> => page.evaluate(() => performance.timeOrigin);
+
 const deleteStoredFiles = (page: Page): Promise<void> =>
   page.evaluate(async () => {
     const files = await (await navigator.storage.getDirectory()).getDirectoryHandle('offline');
@@ -126,6 +199,8 @@ const deleteStoredFiles = (page: Page): Promise<void> =>
 
 const entryUnder = (page: Page, group: 'Downloading' | 'Finished'): Locator =>
   page.locator('section', { has: page.getByRole('heading', { name: group, exact: true }) }).getByRole('listitem');
+
+const finishedMovie = (page: Page): Locator => entryUnder(page, 'Finished').getByRole('link', { name: `Play ${MOVIE}` });
 
 const isFocused = (element: Locator): Promise<boolean> => element.evaluate((node) => node === document.activeElement);
 
@@ -165,7 +240,8 @@ async function askToRemoveWithTaps(page: Page): Promise<void> {
 test('a movie is in the library, and a Viewer signs in on an Android phone', async () => {
   await connectWorker(d);
   exec('worker', ['mkdir', '-p', `/data/library/movies/${MOVIE_FOLDER}`]);
-  exec('worker', ['ffmpeg', '-loglevel', 'error', '-nostdin', ...TWENTY_SECONDS_IN_TWENTY_MEGABYTES, MOVIE_PATH]);
+  const makeMovie = ['ffmpeg', '-loglevel', 'error', '-nostdin', ...TWENTY_SECONDS_IN_TWENTY_MEGABYTES, MOVIE_PATH];
+  compose(['exec', '-T', 'worker', ...makeMovie], ['test', 'worker'], SUBTITLES);
   movie = await scannedMovie();
   await adminCalls(d).action('api/viewers:create', VIEWER);
   phone = await signedInViewer(browser, d, VIEWER, devices['Pixel 7']);
@@ -213,6 +289,48 @@ test(
     await page.keyboard.press('Enter');
     await expectFocusRing(page.getByRole('heading', { name: 'On this phone', exact: true }));
     await page.context().close();
+  },
+  TEST_MS,
+);
+
+test(
+  'without a network, omnarr opens to the downloads, and one plays, seeks and shows its subtitles',
+  async (ctx) => {
+    after(ctx, 'a movie is in the library');
+    travellingPhone = await browser.newContext({ ...devices['Pixel 7'], baseURL: d.webUrl });
+    travellingPhone.setDefaultTimeout(PAGE_MS);
+    const atHome = await travellingPhone.newPage();
+    await signInViewer(atHome, VIEWER);
+    await atHome.goto(moviePage());
+    await atHome.getByRole('button', { name: /^Download/ }).click();
+    await atHome.getByRole('main').getByText('On this phone', { exact: true }).waitFor();
+    await untilOmnarrIsKept(atHome);
+
+    await travellingPhone.setOffline(true);
+    openedOffline = await coldStart(travellingPhone);
+    await openedOffline.waitForURL((url) => url.pathname === '/watch/downloads');
+    await finishedMovie(openedOffline).click();
+    await pausedOnceItPlays(openedOffline);
+    await expectVideoFromPhone(openedOffline);
+    await turnOnEnglishSubtitles(openedOffline);
+    await seeksTenSecondsAndPlaysOn(openedOffline);
+    await openedOffline.getByText(LINE_AFTER_TEN_SECONDS, { exact: true }).waitFor();
+  },
+  TEST_MS,
+);
+
+test(
+  'back online, the page opened without a network browses the library and is not loaded again',
+  async (ctx) => {
+    after(ctx, 'without a network, omnarr opens');
+    const openedAt = await loadedAt(openedOffline);
+    await travellingPhone.setOffline(false);
+    await openedOffline.goBack();
+    await openedOffline.getByRole('link', { name: 'Library', exact: true }).click();
+    await openedOffline.getByRole('main').getByRole('link', { name: MOVIE }).click();
+    await openedOffline.getByRole('heading', { name: MOVIE, exact: true }).waitFor();
+    expect(new URL(openedOffline.url()).pathname).toBe(moviePage());
+    expect(await loadedAt(openedOffline)).toBe(openedAt);
   },
   TEST_MS,
 );
@@ -285,6 +403,51 @@ test(
     await removeDialog(phone).getByRole('button', { name: 'Remove', exact: true }).click();
     await phone.getByRole('main').getByText('On this phone', { exact: true }).waitFor({ state: 'detached' });
     await expect.poll(async () => usedBefore - (await usedStorage(phone)), { timeout: PAGE_MS }).toBeGreaterThanOrEqual(movieBytes);
+  },
+  TEST_MS,
+);
+
+test(
+  'a changed web build reaches the phone once it is back online, and opens without a network with the download still there',
+  async (ctx) => {
+    after(ctx, 'without a network, omnarr opens');
+    await travellingPhone.setOffline(true);
+    await serveChangedWebBuild();
+
+    const page = await coldStart(travellingPhone);
+    await page.waitForURL((url) => url.pathname === '/watch/downloads');
+    const buildBefore = await buildOf(page);
+    await travellingPhone.setOffline(false);
+    await expect.poll(() => hasNewerBuildWaiting(page), { timeout: PAGE_MS }).toBe(true);
+
+    await travellingPhone.setOffline(true);
+    const updated = await waitFor(
+      'the changed web build to open',
+      async () => {
+        const reopened = await coldStart(travellingPhone);
+        return (await buildOf(reopened)) === buildBefore ? undefined : reopened;
+      },
+      PAGE_MS,
+    );
+    await finishedMovie(updated).waitFor();
+  },
+  WEB_BUILD_MS,
+);
+
+test(
+  'after a sign-out, omnarr opens to the sign-in page without a network',
+  async (ctx) => {
+    after(ctx, 'without a network, omnarr opens');
+    await travellingPhone.setOffline(false);
+    const signedIn = await coldStart(travellingPhone);
+    await signedIn.getByRole('button', { name: `User menu: ${VIEWER.username}` }).click();
+    await signedIn.getByRole('menuitem', { name: 'Sign out' }).click();
+    await signedIn.waitForURL((url) => url.pathname === '/login');
+
+    await travellingPhone.setOffline(true);
+    const signedOut = await coldStart(travellingPhone);
+    await signedOut.getByRole('heading', { name: 'Sign in to omnarr' }).waitFor();
+    expect(new URL(signedOut.url()).pathname).toBe('/login');
   },
   TEST_MS,
 );

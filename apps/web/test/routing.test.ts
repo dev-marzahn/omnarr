@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'vite-plus/test';
 
-import { routeFor } from '../lib/routing';
+import { offlineRouteFor, routeFor } from '../lib/routing';
 import { afterNavigation, type LastSeen, seen, switchTarget } from '../lib/shells';
 
 describe('routeFor', () => {
@@ -64,6 +64,19 @@ describe('routeFor', () => {
     expect(routeFor(state, null, '/watch', '/watch', { tv: true, hasDeviceToken: false })).toBe('/tv/code');
     expect(routeFor(state, null, '/watch', '/watch', { tv: true, hasDeviceToken: true })).toBeUndefined();
     expect(routeFor(state, null, '/tv/who', '/tv/who', { tv: true, hasDeviceToken: true })).toBeUndefined();
+  });
+});
+
+describe('offlineRouteFor', () => {
+  test('a Viewer who signed out here gets only the sign-in page', () => {
+    expect(offlineRouteFor({ signedOut: true }, '/login')).toBeUndefined();
+    for (const path of ['/', '/watch', '/watch/downloads', '/watch/play/u1']) expect(offlineRouteFor({ signedOut: true }, path)).toBe('/login');
+  });
+
+  test('the Viewer last signed in moves around freely, and is never asked to sign in', () => {
+    const ana = { signedOut: false, viewerId: 'ana' } as const;
+    for (const path of ['/watch/downloads', '/watch/play/u1']) expect(offlineRouteFor(ana, path)).toBeUndefined();
+    expect(offlineRouteFor(ana, '/login')).toBe('/watch/downloads');
   });
 });
 

@@ -756,6 +756,7 @@ export default defineSchema({
     positionSeconds: v.number(),
     watched: v.boolean(),
     updatedAt: v.number(),
+    aheadTimesMerged: v.optional(v.array(v.number())),
   })
     .index('by_viewer_unit', ['viewerId', 'unitId'])
     .index('by_unit', ['unitId']),

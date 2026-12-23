@@ -1,8 +1,17 @@
 import type { Role, SetupState } from '@omnarr/contracts';
 
 import { FRAME_PATH, SETUP_ORDER } from './firstRun';
+import type { LastViewer } from './lastViewer';
 import { ADMIN_HOME, isLinkPath, isPlayerPath, isSetupPath, isTvPath, isTvsPath, PLAYER_HOME, SIGN_IN_PATH } from './shells';
 import { TV_CODE_PATH } from './tvLaunch';
+import { ON_THIS_PHONE } from './viewerRoutes';
+
+export const offlineStartPage = ({ signedOut }: LastViewer): string => (signedOut ? SIGN_IN_PATH : ON_THIS_PHONE);
+
+export function offlineRouteFor(lastViewer: LastViewer, path: string): string | undefined {
+  const mayStay = lastViewer.signedOut === (path === SIGN_IN_PATH);
+  return mayStay ? undefined : offlineStartPage(lastViewer);
+}
 
 export type RouteOptions = {
   tv?: boolean;

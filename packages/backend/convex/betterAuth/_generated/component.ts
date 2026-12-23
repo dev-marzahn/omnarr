@@ -1524,4 +1524,13 @@ export type ComponentApi<Name extends string | undefined = string | undefined> =
         Name
       >;
     };
+    users: {
+      deletedAmong: FunctionReference<
+        "query",
+        "internal",
+        { ids: Array<string> },
+        Array<string>,
+        Name
+      >;
+    };
   };

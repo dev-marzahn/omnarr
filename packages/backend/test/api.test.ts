@@ -62,6 +62,11 @@ describe('the public API', () => {
     expect(setupWrapped).toEqual(['api/setup:createAdmin setupAction', 'api/setup:state setupQuery']);
   });
 
+  test('only player.deletedAccounts runs through anyCallerQuery', async () => {
+    const anyCallerWrapped = (await publicFunctions()).filter(([, fn]) => fn.__wrapped === 'anyCallerQuery').map(([path]) => path);
+    expect(anyCallerWrapped).toEqual(['api/player:deletedAccounts']);
+  });
+
   test('only device-code request and poll run through codeFlowMutation', async () => {
     const codeFlowWrapped = (await publicFunctions()).filter(([, fn]) => fn.__wrapped === 'codeFlowMutation').map(([path]) => path);
     expect(codeFlowWrapped).toEqual(['devices/code:pollCode', 'devices/code:requestCode']);

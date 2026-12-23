@@ -8,9 +8,6 @@ import { LibraryKind, UnitKind, WorkKind } from './library.ts';
 import { ViewerPreferences } from './preferences.ts';
 import { TitleDetails } from './titleDetails.ts';
 
-export const WATCHED_FROM_FRACTION = 0.9;
-export const RESUME_FROM_FRACTION = 0.05;
-
 export const UnitWatch = z
   .object({
     watched: z.boolean(),
@@ -237,3 +234,33 @@ export type SetWatchedRequest = z.infer<typeof SetWatchedRequest>;
 
 export const WatchResult = z.union([UnitWatch, z.object({ error: z.literal('notPlayable') }).strict()]);
 export type WatchResult = z.infer<typeof WatchResult>;
+
+export const OFFLINE_WATCH_ENTRIES_CAP = 100;
+
+const recordedAt = { at: z.number() };
+
+export const OfflinePosition = SavePositionRequest.extend(recordedAt).strict();
+export type OfflinePosition = z.infer<typeof OfflinePosition>;
+
+export const OfflineMark = SetWatchedRequest.extend(recordedAt).strict();
+export type OfflineMark = z.infer<typeof OfflineMark>;
+
+export const OfflineWatchEntry = z.union([OfflinePosition, OfflineMark]);
+export type OfflineWatchEntry = z.infer<typeof OfflineWatchEntry>;
+
+export const SaveOfflineWatchRequest = z.object({ entries: z.array(OfflineWatchEntry).max(OFFLINE_WATCH_ENTRIES_CAP) });
+export type SaveOfflineWatchRequest = z.infer<typeof SaveOfflineWatchRequest>;
+
+export const OfflineWatchOutcome = z.enum(['saved', 'keptServer', 'notInLibrary']);
+export type OfflineWatchOutcome = z.infer<typeof OfflineWatchOutcome>;
+
+export const SaveOfflineWatchResult = z.array(OfflineWatchOutcome);
+export type SaveOfflineWatchResult = z.infer<typeof SaveOfflineWatchResult>;
+
+export const DELETED_ACCOUNTS_CAP = 20;
+
+export const DeletedAccountsRequest = z.object({ viewerIds: z.array(z.string()).max(DELETED_ACCOUNTS_CAP) });
+export type DeletedAccountsRequest = z.infer<typeof DeletedAccountsRequest>;
+
+export const DeletedAccounts = z.array(z.string());
+export type DeletedAccounts = z.infer<typeof DeletedAccounts>;

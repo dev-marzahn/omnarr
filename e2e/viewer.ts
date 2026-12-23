@@ -80,14 +80,18 @@ export async function publishFirstEpisode(d: Deployment): Promise<Published> {
   return { workId, unitId: unit.unitId };
 }
 
-export async function signedInViewer(browser: Browser, d: Deployment, viewer: Viewer, device: BrowserContextOptions = {}): Promise<Page> {
-  const page = await browser.newPage({ ...device, baseURL: d.webUrl });
-  page.setDefaultTimeout(PAGE_MS);
+export async function signInViewer(page: Page, viewer: Viewer): Promise<void> {
   await page.goto('/login?next=/watch');
   await page.getByLabel('Username').fill(viewer.username);
   await page.getByLabel('Password', { exact: true }).fill(viewer.password);
   await page.getByRole('button', { name: 'Sign in' }).click();
   await page.waitForURL((url) => url.pathname === '/watch');
+}
+
+export async function signedInViewer(browser: Browser, d: Deployment, viewer: Viewer, device: BrowserContextOptions = {}): Promise<Page> {
+  const page = await browser.newPage({ ...device, baseURL: d.webUrl });
+  page.setDefaultTimeout(PAGE_MS);
+  await signInViewer(page, viewer);
   return page;
 }
 

@@ -20,7 +20,8 @@
     "htmlparser2": "catalog:",
     "nuxt": "catalog:",
     "tailwindcss": "catalog:",
-    "vue": "catalog:"
+    "vue": "catalog:",
+    "zod": "catalog:"
   },
   "devDependencies": {
     "@types/node": "catalog:",

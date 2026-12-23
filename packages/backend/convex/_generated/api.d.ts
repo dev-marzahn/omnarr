@@ -154,6 +154,7 @@ import type * as playback_target from "../playback/target.js";
 import type * as player_details from "../player/details.js";
 import type * as player_home from "../player/home.js";
 import type * as player_library from "../player/library.js";
+import type * as player_offlineWatch from "../player/offlineWatch.js";
 import type * as player_play from "../player/play.js";
 import type * as player_preferences from "../player/preferences.js";
 import type * as player_shown from "../player/shown.js";
@@ -336,6 +337,7 @@ declare const fullApi: ApiFromModules<{
   "player/details": typeof player_details;
   "player/home": typeof player_home;
   "player/library": typeof player_library;
+  "player/offlineWatch": typeof player_offlineWatch;
   "player/play": typeof player_play;
   "player/preferences": typeof player_preferences;
   "player/shown": typeof player_shown;
