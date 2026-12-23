@@ -4,6 +4,7 @@ import android.app.Activity
 import android.view.KeyEvent
 import android.view.View
 import android.view.inputmethod.EditorInfo
+import android.view.inputmethod.InputMethodManager
 import android.widget.Button
 import android.widget.EditText
 import android.widget.LinearLayout
@@ -41,6 +42,7 @@ class AddressScreen(
     }
 
     fun hide() {
+        closeKeyboard()
         container.visibility = View.GONE
     }
 
@@ -48,7 +50,12 @@ class AddressScreen(
         probeExecutor.shutdownNow()
     }
 
+    private fun closeKeyboard() {
+        activity.getSystemService(InputMethodManager::class.java).hideSoftInputFromWindow(input.windowToken, 0)
+    }
+
     private fun submit() {
+        closeKeyboard()
         if (!connect.isEnabled) return
         val raw = input.text.toString().trim()
         val candidates = ServerAddress.resolveCandidates(raw)
