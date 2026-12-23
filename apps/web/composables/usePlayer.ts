@@ -3,6 +3,7 @@ import type { Id } from '@omnarr/backend/dataModel';
 
 import { isReachable } from '~/lib/convexConnection';
 import { downloadsHere } from '~/lib/offline/here';
+import type { WatchKeeper } from '~/lib/offline/watch';
 import { copySession, type CopyServer } from '~/lib/playerCopy';
 import { browserSettledHeight, decodesHere } from '~/lib/playerDevice';
 import { fetchRemuxStart, switchesAudioInPlace } from '~/lib/playerRemux';
@@ -17,7 +18,7 @@ export function usePlayer(from: Readonly<Ref<PlayFrom<Id<'units'>>>>, video: Rea
   const { $convex } = useNuxtApp();
   const { stream } = useUrls();
   const inPlace = switchesAudioInPlace();
-  const offline = downloadsHere() ? useOffline() : undefined;
+  const phone = downloadsHere() ? { open: useOffline().open, keeper: useOfflineWatch().keeperForWhoIsSignedIn() } : undefined;
 
   const streamed = (unitId: Id<'units'>): PlayerLinks => ({
     play: () => leaveOnSignOut(() => play({ unitId })),
@@ -30,14 +31,19 @@ export function usePlayer(from: Readonly<Ref<PlayFrom<Id<'units'>>>>, video: Rea
     switchesAudioInPlace: inPlace,
   });
 
-  const copyServer = (unitId: Id<'units'>): CopyServer => ({
-    ...streamed(unitId),
-    reachable: () => isReachable($convex),
-    preferences: () => leaveOnSignOut(() => preferences({})),
-  });
+  function copyServer(unitId: Id<'units'>, { keep, serverHasAllOf }: WatchKeeper): CopyServer {
+    const { savePosition: saveOnServer, ...links } = streamed(unitId);
+    return {
+      ...links,
+      keepPosition: (seconds, timeline) => keep(unitId, { seconds }, timeline, () => saveOnServer(seconds)),
+      hasAllThatWasKept: () => serverHasAllOf(unitId),
+      reachable: () => isReachable($convex),
+      preferences: () => leaveOnSignOut(() => preferences({})),
+    };
+  }
 
   const current = followedSessions(from, ({ unitId, startAt }, playOn) =>
-    offline ? copySession(startAt, copyServer(unitId), () => offline.open(unitId), playOn) : playerSession(startAt, streamed(unitId), playOn),
+    phone ? copySession(startAt, copyServer(unitId, phone.keeper), () => phone.open(unitId), playOn) : playerSession(startAt, streamed(unitId), playOn),
   );
 
   watch([video, current], ([element, session], _previous, onCleanup) => {

@@ -18,8 +18,9 @@ const isTv = useTv();
 const workId = computed(() => routeId<'works'>(route.params.workId));
 const { data, error } = useViewerQuery(api.api.player.work, () => (workId.value ? { workId: workId.value } : 'skip'));
 const back = useViewerBack();
+const withWaitingMark = useWithWaitingMark();
 
-const work = computed(() => data.value ?? undefined);
+const work = computed(() => (data.value ? { ...data.value, units: data.value.units.map(withWaitingMark) } : undefined));
 const isMovie = computed(() => work.value?.kind === 'movie');
 const unitOf = (unitId: Id<'units'> | undefined) => work.value?.units.find((unit) => unit.unitId === unitId);
 const next = computed(() => unitOf(work.value?.nextUnitId));

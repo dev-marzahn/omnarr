@@ -1,4 +1,4 @@
-import type { LibraryList, ScanImportResponse, ScanRunState, ScanStatus, UnitState } from '@omnarr/contracts';
+import type { CreateViewerResult, LibraryList, OfflineWatchEntry, ScanImportResponse, ScanRunState, ScanStatus, UnitState } from '@omnarr/contracts';
 import { chromium, devices, type Browser, type BrowserContext, type CDPSession, type Locator, type Page } from 'playwright';
 import { afterAll, beforeAll, expect, test } from 'vite-plus/test';
 
@@ -9,6 +9,7 @@ import {
   connectWorker,
   down,
   exec,
+  finishSetup,
   runInternal,
   startStreamService,
   stopStreamService,
@@ -28,9 +29,11 @@ import {
   signedInViewer,
   signInViewer,
   unitsOf,
+  type Viewer,
 } from './viewer.ts';
 
 const VIEWER = newViewer();
+const VIEWER_TO_DELETE: Viewer = { ...newViewer(), username: 'e2e_deleted' };
 const MOVIE = 'The Quiet Orchard';
 const MOVIE_FOLDER = `${MOVIE} (2020)`;
 const MOVIE_PATH = `/data/library/movies/${MOVIE_FOLDER}/${MOVIE_FOLDER}.mp4`;
@@ -49,6 +52,7 @@ const CUT_FROM_PERCENT = 40;
 const SECOND_MISS_CONFIRMS_AFTER_MS = 1_000;
 const MOST_TABS = 20;
 const BESIDE_THE_DIALOG = [200, 20] as const;
+const REACHES_SERVER_MS = 60_000;
 const TEST_MS = 180_000;
 const WEB_BUILD_MS = 600_000;
 const ENDED_SCAN_STATES: ScanRunState[] = ['ready', 'failed', 'cancelled'];
@@ -60,6 +64,7 @@ let browser: Browser;
 let phone: Page;
 let travellingPhone: BrowserContext;
 let openedOffline: Page;
+let secondSession: Page;
 let movie: Published;
 
 beforeAll(async () => {
@@ -179,6 +184,22 @@ const untilOmnarrIsKept = (page: Page): Promise<void> =>
     await navigator.serviceWorker.ready;
   });
 
+async function downloadMovie(page: Page): Promise<void> {
+  await page.goto(moviePage());
+  await page.getByRole('button', { name: /^Download/ }).click();
+  await page.getByRole('main').getByText('On this phone', { exact: true }).waitFor();
+}
+
+async function phoneWithMovie(viewer: Viewer): Promise<BrowserContext> {
+  const device = await browser.newContext({ ...devices['Pixel 7'], baseURL: d.webUrl });
+  device.setDefaultTimeout(PAGE_MS);
+  const page = await device.newPage();
+  await signInViewer(page, viewer);
+  await downloadMovie(page);
+  await untilOmnarrIsKept(page);
+  return device;
+}
+
 const hasNewerBuildWaiting = (page: Page): Promise<boolean> => page.evaluate(async () => (await navigator.serviceWorker.ready).waiting !== null);
 
 const buildOf = (page: Page): Promise<string> => page.evaluate<string>('window.__NUXT__.config.app.buildId');
@@ -197,10 +218,64 @@ const deleteStoredFiles = (page: Page): Promise<void> =>
     for await (const name of files.keys()) await files.removeEntry(name);
   });
 
+const storedFiles = (page: Page): Promise<string[]> =>
+  page.evaluate(async () => {
+    const files = await (await navigator.storage.getDirectory()).getDirectoryHandle('offline');
+    return Array.fromAsync(files.keys());
+  });
+
+type StoredRows = { downloads: unknown; extras: unknown; waitingWatch: { entries: OfflineWatchEntry[] } };
+
+const storedRows = <Store extends keyof StoredRows>(page: Page, store: Store): Promise<StoredRows[Store][]> =>
+  page.evaluate(async (name) => {
+    const answerOf = <T>(request: IDBRequest<T>): Promise<T> =>
+      new Promise((resolve, reject) => {
+        request.onsuccess = () => resolve(request.result);
+        request.onerror = () => reject(request.error);
+      });
+    const database = await answerOf(indexedDB.open('omnarr-offline'));
+    try {
+      return await answerOf<StoredRows[Store][]>(database.transaction(name).objectStore(name).getAll());
+    } finally {
+      database.close();
+    }
+  }, store);
+
+const copiesOnPhone = async (page: Page) => ({
+  files: await storedFiles(page),
+  downloads: await storedRows(page, 'downloads'),
+  extras: await storedRows(page, 'extras'),
+});
+
+async function positionsNotSent(page: Page): Promise<number[]> {
+  const waiting = await storedRows(page, 'waitingWatch');
+  return waiting.flatMap(({ entries }) => entries.flatMap((entry) => ('seconds' in entry ? [entry.seconds] : [])));
+}
+
 const entryUnder = (page: Page, group: 'Downloading' | 'Finished'): Locator =>
   page.locator('section', { has: page.getByRole('heading', { name: group, exact: true }) }).getByRole('listitem');
 
 const finishedMovie = (page: Page): Locator => entryUnder(page, 'Finished').getByRole('link', { name: `Play ${MOVIE}` });
+
+const resumeLink = (page: Page, clock: string): Locator => page.getByRole('link', { name: `Resume from ${clock}`, exact: true });
+
+async function stopsAt(page: Page, seconds: number): Promise<void> {
+  await pausedOnceItPlays(page);
+  await page.locator('video').evaluate((video: HTMLVideoElement, at) => {
+    video.currentTime = at;
+  }, seconds);
+}
+
+async function watchedOfflineThenReopened(device: BrowserContext, seconds: number): Promise<Page> {
+  await device.setOffline(true);
+  const watching = await coldStart(device);
+  await finishedMovie(watching).click();
+  await stopsAt(watching, seconds);
+  await expect.poll(() => positionsNotSent(watching), { timeout: PAGE_MS }).toEqual([seconds]);
+  const reopened = await coldStart(device);
+  await finishedMovie(reopened).waitFor();
+  return reopened;
+}
 
 const isFocused = (element: Locator): Promise<boolean> => element.evaluate((node) => node === document.activeElement);
 
@@ -252,9 +327,7 @@ test(
   async (ctx) => {
     after(ctx, 'a movie is in the library');
     const page = await signedInViewer(browser, d, VIEWER, devices['Pixel 7']);
-    await page.goto(moviePage());
-    await page.getByRole('button', { name: /^Download/ }).click();
-    await page.getByRole('main').getByText('On this phone', { exact: true }).waitFor();
+    await downloadMovie(page);
     await deleteStoredFiles(page);
 
     await page.goto('/watch/downloads');
@@ -297,15 +370,7 @@ test(
   'without a network, omnarr opens to the downloads, and one plays, seeks and shows its subtitles',
   async (ctx) => {
     after(ctx, 'a movie is in the library');
-    travellingPhone = await browser.newContext({ ...devices['Pixel 7'], baseURL: d.webUrl });
-    travellingPhone.setDefaultTimeout(PAGE_MS);
-    const atHome = await travellingPhone.newPage();
-    await signInViewer(atHome, VIEWER);
-    await atHome.goto(moviePage());
-    await atHome.getByRole('button', { name: /^Download/ }).click();
-    await atHome.getByRole('main').getByText('On this phone', { exact: true }).waitFor();
-    await untilOmnarrIsKept(atHome);
-
+    travellingPhone = await phoneWithMovie(VIEWER);
     await travellingPhone.setOffline(true);
     openedOffline = await coldStart(travellingPhone);
     await openedOffline.waitForURL((url) => url.pathname === '/watch/downloads');
@@ -331,6 +396,62 @@ test(
     await openedOffline.getByRole('heading', { name: MOVIE, exact: true }).waitFor();
     expect(new URL(openedOffline.url()).pathname).toBe(moviePage());
     expect(await loadedAt(openedOffline)).toBe(openedAt);
+  },
+  TEST_MS,
+);
+
+test(
+  'a position watched offline survives closing omnarr and reaches a second session once the phone is back online',
+  async (ctx) => {
+    after(ctx, 'without a network, omnarr opens');
+    await watchedOfflineThenReopened(travellingPhone, 8.5);
+    secondSession = await signedInViewer(browser, d, VIEWER);
+    await secondSession.goto(moviePage());
+
+    await travellingPhone.setOffline(false);
+    await resumeLink(secondSession, '0:08').waitFor({ timeout: REACHES_SERVER_MS });
+  },
+  TEST_MS,
+);
+
+test(
+  'a newer position from the second session is kept when the phone is back online',
+  async (ctx) => {
+    after(ctx, 'a position watched offline');
+    const reopened = await watchedOfflineThenReopened(travellingPhone, 5.5);
+    await secondSession.getByRole('link', { name: 'Start over', exact: true }).click();
+    await stopsAt(secondSession, 12.5);
+    await secondSession.goBack();
+    await resumeLink(secondSession, '0:12').waitFor();
+
+    await travellingPhone.setOffline(false);
+    await expect.poll(() => positionsNotSent(reopened), { timeout: REACHES_SERVER_MS }).toEqual([]);
+    await secondSession.goto(moviePage());
+    await resumeLink(secondSession, '0:12').waitFor();
+    await secondSession.context().close();
+  },
+  TEST_MS,
+);
+
+test(
+  'a Viewer the Admin deleted has no copy left on the phone once it is back online',
+  async (ctx) => {
+    after(ctx, 'a movie is in the library');
+    await finishSetup(d);
+    const { action, mutation } = adminCalls(d);
+    const created = await action<CreateViewerResult>('api/viewers:create', VIEWER_TO_DELETE);
+    if ('error' in created) throw new Error(`The Viewer was not created: ${created.error}`);
+    const device = await phoneWithMovie(VIEWER_TO_DELETE);
+    await device.setOffline(true);
+    const page = await coldStart(device);
+    await expect
+      .poll(() => copiesOnPhone(page), { timeout: PAGE_MS })
+      .toEqual({ files: [expect.any(String)], downloads: [expect.anything()], extras: [expect.anything()] });
+
+    expect(await mutation('api/viewers:remove', { id: created.viewer.id })).toEqual({ ok: true });
+    await device.setOffline(false);
+    await expect.poll(() => copiesOnPhone(page), { timeout: REACHES_SERVER_MS }).toEqual({ files: [], downloads: [], extras: [] });
+    await device.close();
   },
   TEST_MS,
 );

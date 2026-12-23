@@ -1,56 +1,18 @@
-import type { OfflineAudio, ViewerPreferences } from '@omnarr/contracts';
+import { type OfflineAudio, stoppedAt, type UnitWatch, unitWatch, UNKNOWN_TIMELINE, type ViewerPreferences, type WatchTimeline } from '@omnarr/contracts';
 
 import type { OfflinePlayback } from './offline/downloads';
-import { pause, runWithin } from './offline/timing';
-import { type PlayerLinks, type PlayerPlay, type PlayerSession, playerSession, type PlayOn, type SavePosition } from './playerSession';
+import { patience, SILENT, unlessSilent } from './offline/timing';
+import { type PlayerLinks, type PlayerPlay, type PlayerSession, playerSession, type PlayOn } from './playerSession';
 import type { PlayerAudio } from './playerStream';
 
-export const ANSWERS_WITHIN_MS = 3_000;
 const COPY_FILE_ID = 'copyOnThisPhone';
 
-export type CopyServer = PlayerLinks & {
+export type CopyServer = Omit<PlayerLinks, 'savePosition'> & {
+  keepPosition: (seconds: number, timeline: WatchTimeline) => Promise<void>;
+  hasAllThatWasKept: () => boolean;
   reachable: () => boolean;
   preferences: () => Promise<ViewerPreferences | undefined>;
 };
-
-const SILENT = Symbol('silent');
-
-const patience = (signal: AbortSignal): Promise<unknown> => pause(ANSWERS_WITHIN_MS, signal);
-
-async function unlessSilent<T>(answer: Promise<T>, leaving: AbortSignal, silence = patience): Promise<T | typeof SILENT> {
-  const wait = runWithin(leaving);
-  try {
-    return await Promise.race([answer, silence(wait.signal).then((): typeof SILENT => SILENT)]);
-  } finally {
-    wait.abort();
-    wait.end();
-  }
-}
-
-function newestPosition(save: SavePosition, reachable: () => boolean): { send: SavePosition; sendOrHold: SavePosition } {
-  let unanswered = 0;
-  let held: number | undefined;
-
-  const send: SavePosition = async (seconds) => {
-    held = undefined;
-    unanswered++;
-    try {
-      return await save(seconds);
-    } finally {
-      unanswered--;
-      if (unanswered === 0 && held !== undefined) void send(held).catch(() => undefined);
-    }
-  };
-
-  return {
-    send,
-    async sendOrHold(seconds) {
-      if (reachable() || unanswered === 0) return send(seconds);
-      held = seconds;
-      return undefined;
-    },
-  };
-}
 
 function heardFromFile(track: OfflineAudio, switchesAudioInPlace: boolean): PlayerAudio[] {
   if (track.inPlainFile) return [{ ...track, inPlainFile: true }];
@@ -73,8 +35,8 @@ type OpenCopy = () => Promise<OfflinePlayback | undefined>;
 
 function copyFirst(server: CopyServer, openCopy: OpenCopy): { links: PlayerLinks; release: () => void } {
   const leaving = new AbortController();
-  const positions = newestPosition(server.savePosition, server.reachable);
   let playing: OfflinePlayback | undefined;
+  let timeline = UNKNOWN_TIMELINE;
   let storageSilent = false;
   let asked: ReturnType<PlayerLinks['play']> | undefined;
 
@@ -110,6 +72,11 @@ function copyFirst(server: CopyServer, openCopy: OpenCopy): { links: PlayerLinks
     playing = copy;
   }
 
+  function keepPosition(seconds: number): Promise<UnitWatch> {
+    void server.keepPosition(seconds, timeline).catch(() => undefined);
+    return Promise.resolve(unitWatch(stoppedAt(seconds, false, timeline), timeline));
+  }
+
   return {
     links: {
       ...server,
@@ -118,12 +85,14 @@ function copyFirst(server: CopyServer, openCopy: OpenCopy): { links: PlayerLinks
         const opened = storageSilent || failed.has(COPY_FILE_ID) ? undefined : await openUnlessSlowerThan(streamed);
         hold(opened && (await withCurrentPreferences(opened)));
         if (leaving.signal.aborted) hold(undefined);
-        return playing ? { play: playOf(playing, server.switchesAudioInPlace) } : streamed;
+        const result = playing ? { play: playOf(playing, server.switchesAudioInPlace) } : await streamed;
+        if (result && 'play' in result) timeline = result.play;
+        return result;
       },
-      async savePosition(seconds) {
-        if (!playing) return positions.send(seconds);
-        const saved = await unlessSilent(positions.sendOrHold(seconds), leaving.signal);
-        return saved === SILENT ? undefined : saved;
+      savePosition: keepPosition,
+      savePositionAsPageCloses(seconds) {
+        const kept = keepPosition(seconds);
+        return server.hasAllThatWasKept() ? server.savePositionAsPageCloses(seconds) : kept;
       },
       settledHeight: { get: server.settledHeight.get, set: (height) => !playing && server.settledHeight.set(height) },
     },

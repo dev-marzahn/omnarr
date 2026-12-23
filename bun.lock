@@ -30,6 +30,7 @@
       },
       "devDependencies": {
         "@types/node": "catalog:",
+        "fake-indexeddb": "catalog:",
         "fast-check": "catalog:",
         "vite-plus": "catalog:",
       },
@@ -195,6 +196,7 @@
     "convex-test": "^0.0.76",
     "css-select": "7.0.0",
     "domhandler": "5.0.3",
+    "fake-indexeddb": "6.2.9",
     "fast-check": "5.0.1",
     "fast-xml-parser": "5.12.1",
     "fflate": "0.8.4",
@@ -1292,6 +1294,8 @@
     "expect-type": ["expect-type@1.4.0", "", {}, "sha512-KfYbmpRm0VbLjEvVa9yGwCi9GI34xvi7A/HXYWQO65CSD2u3MczUJSuwXKFIxlGsgBQizV9q5J9NHj4VG0n+pA=="],
 
     "exsolve": ["exsolve@1.2.0", "", {}, "sha512-h1pQPR9XoeSMdntRNCjyTznaume4UpfXrULBnlkZ2CUM/G5eSa+pBByGldO5uR8dxbPC+OuJXsPPNf+JZ81ADg=="],
+
+    "fake-indexeddb": ["fake-indexeddb@6.2.9", "", {}, "sha512-riYRHgdGy2MzV5yqahreP5RmPUFNSQqQvJo1NfJri+p3OjBE9x1wF4xx1Ibvr47AZEjHOsBUVSLl5ihaGkmEWg=="],
 
     "fast-check": ["fast-check@5.0.1", "", { "dependencies": { "pure-rand": "^8.0.0" } }, "sha512-QhqzI5HwDBlYie0+RelgFvb/M8vadSaq23nAGsVU8KDYrVAog+2xMJ7OOLLhQEsCR4hjQ+UMSNMXaBBnKjZ7fA=="],
 

@@ -14,9 +14,11 @@ const route = useRoute();
 const isTv = useTv();
 const workId = computed(() => routeId<'works'>(route.params.workId));
 const unitId = computed(() => routeId<'units'>(route.params.unitId));
-const { data: unit, error: unitError } = useViewerQuery(api.api.player.unit, () => (unitId.value ? { unitId: unitId.value } : 'skip'));
+const withWaitingMark = useWithWaitingMark();
+const { data: inLibrary, error: unitError } = useViewerQuery(api.api.player.unit, () => (unitId.value ? { unitId: unitId.value } : 'skip'));
 const { data: work, error: workError } = useViewerQuery(api.api.player.work, () => (workId.value ? { workId: workId.value } : 'skip'));
 
+const unit = computed(() => inLibrary.value && withWaitingMark(inLibrary.value));
 const error = computed(() => unitError.value ?? workError.value);
 const seriesTitle = computed(() => unit.value?.work.title ?? work.value?.title ?? 'the series');
 const back = computed(() => ({ label: seriesTitle.value, to: `/watch/${workId.value}` }));

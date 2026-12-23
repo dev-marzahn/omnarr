@@ -1,9 +1,10 @@
 import { api } from '@omnarr/backend/api';
 import type { Id } from '@omnarr/backend/dataModel';
-import type { PlayerUnitRow } from '@omnarr/contracts';
+import { type PlayerUnitRow, UNKNOWN_TIMELINE } from '@omnarr/contracts';
 import type { FunctionArgs, FunctionReference } from 'convex/server';
 
 import { isUnauthorized } from '~/lib/convexErrors';
+import { downloadsHere } from '~/lib/offline/here';
 import { type CalendarDate, localDate } from '~/lib/viewerDates';
 import { HOME_BACK, type ViewerBack } from '~/lib/viewerRoutes';
 
@@ -34,13 +35,20 @@ export const useToday = (): Readonly<Ref<CalendarDate>> => readonly(useTodayStat
 export function useSetWatched() {
   const setWatched = useMutation(api.api.player.setWatched);
   const toast = useToast();
+  const phone = downloadsHere() ? useOfflineWatch() : undefined;
   return async (unitId: Id<'units'>, watched: boolean) => {
+    const saveOnServer = () => leaveOnSignOut(() => setWatched({ unitId, watched }));
     try {
-      await leaveOnSignOut(() => setWatched({ unitId, watched }));
+      await (phone ? phone.keeperForWhoIsSignedIn().keep(unitId, { watched }, UNKNOWN_TIMELINE, saveOnServer) : saveOnServer());
     } catch {
       toast.add({ title: "That couldn't be saved", description: 'Try again.', color: 'error', icon: 'i-lucide-triangle-alert' });
     }
   };
+}
+
+export function useWithWaitingMark() {
+  const phone = downloadsHere() ? useOfflineWatch() : undefined;
+  return <Unit extends Pick<PlayerUnitRow, 'unitId' | 'watch'>>(unit: Unit): Unit => phone?.withWaitingMark(unit) ?? unit;
 }
 
 export function useWatchedItem() {
