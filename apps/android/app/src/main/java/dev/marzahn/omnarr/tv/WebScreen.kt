@@ -60,7 +60,6 @@ class WebScreen(
     }
 
     fun open(url: String) {
-        Class.forName("${activity.packageName}.WebScreen")
         val previous = baseUrl
         if (previous != null && !ServerAddress.isSameOrigin(url, previous)) clearSession()
         baseUrl = url
