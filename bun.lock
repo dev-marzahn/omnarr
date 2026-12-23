@@ -22,6 +22,7 @@
         "@omnarr/contracts": "workspace:*",
         "better-auth": "catalog:",
         "convex": "catalog:",
+        "htmlparser2": "catalog:",
         "nuxt": "catalog:",
         "tailwindcss": "catalog:",
         "vue": "catalog:",

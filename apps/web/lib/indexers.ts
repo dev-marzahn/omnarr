@@ -1,18 +1,17 @@
 // Wording for the indexer screens. Kept here, not in .vue files, so
 // `vp check` type-checks it. Messages name the host and endpoint path only,
 // never the URL, which carries the key.
-import type { IndexerDetail, IndexerFailureKind, IndexerHealth, IndexerKind, IndexerRow, RateLimitReason, SiteChallenge } from '@omnarr/contracts';
+import {
+  type IndexerDetail,
+  type IndexerHealth,
+  type IndexerKind,
+  type IndexerRow,
+  IndexerTestResult,
+  type RateLimitReason,
+  type SiteChallenge,
+} from '@omnarr/contracts';
 
-export type FailureInfo = {
-  kind: IndexerFailureKind;
-  httpStatus?: number;
-  errorCode?: number;
-  challenge?: SiteChallenge;
-  /** A site search sent elsewhere. */
-  redirectHost?: string;
-  host: string;
-  path: string;
-};
+export type FailureInfo = NonNullable<IndexerTestResult['failure']>;
 
 const CHALLENGE: Record<SiteChallenge, string> = { ddosGuard: 'DDoS-Guard', cloudflare: 'Cloudflare' };
 
@@ -84,13 +83,12 @@ export const RATE_LIMIT_REASON: Record<RateLimitReason, string> = {
   fallback: 'backing off: no hint from the indexer',
 };
 
-/** "Rate limited until 14:05 (…)", while the limit lasts. */
 export function rateLimitText(
-  row: Pick<IndexerRow, 'rateLimitedUntil' | 'rateLimitReason'>,
+  row: Pick<IndexerRow, 'kind' | 'health' | 'rateLimitedUntil' | 'rateLimitReason'>,
   now: number,
   formatTime: (ms: number) => string,
 ): string | undefined {
-  if (row.rateLimitedUntil === undefined || row.rateLimitedUntil <= now) return undefined;
+  if (loginRejected(row) || row.rateLimitedUntil === undefined || row.rateLimitedUntil <= now) return undefined;
   const reason = row.rateLimitReason ? ` (${RATE_LIMIT_REASON[row.rateLimitReason]})` : '';
   return `Rate limited until ${formatTime(row.rateLimitedUntil)}${reason}`;
 }
@@ -103,12 +101,34 @@ export const HEALTH_LABEL: Record<IndexerRow['health']['status'], { label: strin
   unknown: { label: 'Not used yet', color: 'neutral' },
 };
 
-/** What `indexers.create` and `indexers.update` refuse with, by their error data. */
+export const loginRejected = ({ kind, health }: Pick<IndexerRow, 'kind' | 'health'>): boolean =>
+  kind === 'definition' && health.detail?.kind === 'authRejected';
+
+export const healthBadge = (row: Pick<IndexerRow, 'kind' | 'health'>): (typeof HEALTH_LABEL)[keyof typeof HEALTH_LABEL] =>
+  loginRejected(row) ? { label: 'Login rejected', color: 'error' } : HEALTH_LABEL[row.health.status];
+
+export function healthFailureText(row: Pick<IndexerRow, 'kind' | 'health' | 'host'>): string | undefined {
+  const { detail } = row.health;
+  if (!detail) return undefined;
+  if (!loginRejected(row)) return failureText({ ...detail, host: row.host, path: healthPath(row.kind) });
+  return detail.siteMessage ? `${row.host} rejected the login: “${detail.siteMessage}”` : `${row.host} rejected the login. Check it in Edit.`;
+}
+
+function errorData(error: unknown): Record<string, unknown> {
+  if (typeof error !== 'object' || error === null || !('data' in error)) return {};
+  return typeof error.data === 'object' ? { ...error.data } : {};
+}
+
+export function testFailureOf(error: unknown): FailureInfo | undefined {
+  const { code, ...failure } = errorData(error);
+  return code === 'testFailed' ? IndexerTestResult.shape.failure.safeParse(failure).data : undefined;
+}
+
 export function indexerErrorText(error: unknown): string {
-  const data = (error as { data?: Record<string, unknown> } | null)?.data;
-  const code = typeof data?.code === 'string' ? data.code : undefined;
-  // A paced refusal carries `skipped: 'paced'` and no failure kind; the update path's site test drops `skipped`, so no kind is busy too.
-  if (code === 'testFailed' && data) return data.skipped === 'paced' || typeof data.kind !== 'string' ? BUSY_TEXT : failureText(data as unknown as FailureInfo);
+  const { code, setting } = errorData(error);
+  const failure = testFailureOf(error);
+  if (failure) return failureText(failure);
+  if (code === 'testFailed') return BUSY_TEXT;
   if (code === 'nameTaken') return 'Another indexer has this name.';
   if (code === 'kindRequired') return "The indexer's answer doesn't say whether it is Usenet or torrent. Choose one.";
   if (code === 'alreadyExists') return 'Nyaa is already added.';
@@ -116,7 +136,7 @@ export function indexerErrorText(error: unknown): string {
   if (code === 'definitionUnsupported') return "omnarr can't run this site's definition.";
   if (code === 'definitionRequired') return 'Choose a site.';
   if (code === 'invalidBaseUrl') return "Choose one of the site's links.";
-  if (code === 'invalidSettings') return `The setting ${typeof data?.setting === 'string' ? data.setting : ''} has a value the site does not offer.`;
+  if (code === 'invalidSettings') return `The setting ${typeof setting === 'string' ? setting : ''} has a value the site does not offer.`;
   return 'Something went wrong. Try again.';
 }
 

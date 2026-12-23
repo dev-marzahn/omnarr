@@ -6,7 +6,9 @@ import {
   BUSY_TEXT,
   capsBlock,
   failureText,
+  healthBadge,
   healthBlock,
+  healthFailureText,
   healthPath,
   indexerErrorText,
   kindLabel,
@@ -36,7 +38,8 @@ describe('failureText: one message per IndexerFailureKind, naming host and path,
 });
 
 describe('rateLimitText', () => {
-  const row = (overrides: Partial<IndexerRow>) => ({ rateLimitedUntil: Date.UTC(2026, 10, 17, 14, 5), ...overrides }) as IndexerRow;
+  const row = (overrides: Partial<IndexerRow>) =>
+    ({ kind: 'definition', health: { status: 'error' }, rateLimitedUntil: Date.UTC(2026, 10, 17, 14, 5), ...overrides }) as IndexerRow;
   const time = (ms: number) => new Date(ms).toISOString().slice(11, 16);
 
   test('the computed time and the rule that set it', () => {
@@ -46,6 +49,11 @@ describe('rateLimitText', () => {
     expect(rateLimitText(row({ rateLimitReason: 'fallback' }), Date.UTC(2026, 10, 17, 12), time)).toBe(
       'Rate limited until 14:05 (backing off: no hint from the indexer)',
     );
+  });
+
+  test('a rejected login is shown instead of a limit that still runs', () => {
+    const rejected = row({ rateLimitReason: 'fallback', health: { status: 'error', detail: { kind: 'authRejected' } } });
+    expect(rateLimitText(rejected, Date.UTC(2026, 10, 17, 12), time)).toBeUndefined();
   });
 
   test('nothing once the time has passed', () => {
@@ -219,6 +227,19 @@ describe('definition indexers', () => {
     ],
   ] as const)('failureText %o', (failure, text) => {
     expect(failureText({ ...failure, ...site })).toBe(text);
+  });
+
+  test("a rejected login shows on the row, with the site's message when there is one; an API key's rejection keeps its words", () => {
+    const row = (kind: IndexerRow['kind'], siteMessage?: string) => ({
+      kind,
+      host: 'lantern.test',
+      health: { status: 'error' as const, detail: { kind: 'authRejected' as const, ...(siteMessage ? { siteMessage } : {}) } },
+    });
+    expect(healthBadge(row('definition')).label).toBe('Login rejected');
+    expect(healthFailureText(row('definition', 'You have 4 attempts left.'))).toBe('lantern.test rejected the login: “You have 4 attempts left.”');
+    expect(healthFailureText(row('definition'))).toBe('lantern.test rejected the login. Check it in Edit.');
+    expect(healthBadge(row('torznab')).label).toBe('Failing');
+    expect(healthFailureText(row('torznab'))).toBe('lantern.test rejected the API key (/api).');
   });
 
   test("a definition indexer's kind is its definition's name; its health names the site's root", () => {
