@@ -22,7 +22,7 @@ type WorkflowStep = {
 };
 
 type WorkflowJob = {
-  needs?: unknown;
+  needs?: string[];
   if?: string;
   name?: string;
   uses?: string;
@@ -57,6 +57,15 @@ function expectOptionalString(value: unknown, label: string): string | undefined
   return value;
 }
 
+function parseNeeds(raw: unknown, label: string): string[] | undefined {
+  if (raw === undefined) return undefined;
+  const needs: unknown[] = Array.isArray(raw) ? raw : [raw];
+  return needs.map((need) => {
+    if (typeof need !== 'string') throw new Error(`Expected job ids for ${label}`);
+    return need;
+  });
+}
+
 function parseStep(raw: unknown, label: string): WorkflowStep {
   const rec = expectRecord(raw, label);
   return {
@@ -86,7 +95,7 @@ function loadWorkflow(fileName: string): WorkflowDoc {
   for (const [jobId, rawJob] of Object.entries(rawJobs)) {
     const jobRec = expectRecord(rawJob, `${fileName}.jobs.${jobId}`);
     jobs[jobId] = {
-      needs: jobRec.needs,
+      needs: parseNeeds(jobRec.needs, `${fileName}.jobs.${jobId}.needs`),
       if: expectOptionalString(jobRec.if, `${fileName}.jobs.${jobId}.if`),
       name: expectOptionalString(jobRec.name, `${fileName}.jobs.${jobId}.name`),
       uses: expectOptionalString(jobRec.uses, `${fileName}.jobs.${jobId}.uses`),
@@ -123,6 +132,17 @@ function expectJobSteps(workflow: WorkflowDoc, jobId: string): WorkflowStep[] {
   const job = expectJob(workflow, jobId);
   if (!job.steps) throw new Error(`Workflow "${workflow.name}" job "${jobId}" has no steps`);
   return job.steps;
+}
+
+function jobsSkippedWithout(workflow: WorkflowDoc, jobId: string): string[] {
+  const waiting = Object.entries(workflow.jobs).filter(([, job]) => job.if === undefined && job.needs?.includes(jobId));
+  return [...new Set(waiting.flatMap(([id]) => [id, ...jobsSkippedWithout(workflow, id)]))];
+}
+
+function publishingJobs(workflow: WorkflowDoc): string[] {
+  return Object.entries(workflow.jobs)
+    .filter(([, job]) => job.uses?.includes('/publish-prerelease.yml@') || job.steps?.flatMap(expandStepRuns).some((run) => run.includes('imagetools create')))
+    .map(([id]) => id);
 }
 
 function extractScriptRefs(runScript: string): string[] {
@@ -625,13 +645,25 @@ describe('workflow invariants', () => {
       const assets = expectJobSteps(workflow, 'assets').flatMap(expandStepRuns);
       expect(assets.some((run) => run.includes('scripts/check-ports.ts'))).toBe(true);
       expect(expectJob(workflow, 'publish').needs).toContain('assets');
-      const writers = Object.entries(workflow.jobs).filter(([, job]) => job.steps?.flatMap(expandStepRuns).some((run) => run.includes('imagetools create')));
-      expect(writers.map(([id]) => id)).toEqual(['tag-images']);
+      expect(publishingJobs(workflow)).toEqual(['publish', 'tag-images']);
       const tags = expectJob(workflow, 'tag-images');
       expect(tags.steps?.find((step) => step.uses === './.github/actions/tag-channel-images')?.with?.channel).toBe(channel);
       expect(tags.needs).toContain('publish');
       expect(tags.if).toBeUndefined();
     }
+  });
+
+  it.each(['canary.yml', 'nightly.yml'])('%s publishes and tags nothing unless the walk through the TV app passed', (fileName) => {
+    const workflow = loadWorkflow(fileName);
+    expect(jobsSkippedWithout(workflow, 'tv-walk')).toEqual(expect.arrayContaining(publishingJobs(workflow)));
+  });
+
+  it('a canary of another branch only walks through the TV app, in a queue of its own', () => {
+    const canary = loadWorkflow('canary.yml');
+    expect(expectJob(canary, 'version').if).toBe("github.ref == 'refs/heads/main'");
+    const mainOnly = ['version', ...jobsSkippedWithout(canary, 'version')];
+    expect(Object.keys(canary.jobs).filter((id) => !mainOnly.includes(id))).toEqual(['tv-walk']);
+    expect(canary.concurrency?.group).toBe('canary-${{ github.ref }}');
   });
 
   it('restores only successful pushes and warns when a new tag has no prior digest', () => {
@@ -673,13 +705,14 @@ describe('workflow invariants', () => {
     ]);
   });
 
-  it('both channels build and publish with the same tagged workflow release', () => {
+  it('both channels build, walk and publish with the same tagged workflow release', () => {
     const shared = 'dev-marzahn/conventions/.github/workflows';
     const pin = expectJob(loadWorkflow('canary.yml'), 'version').uses?.split('@')[1];
     expect(pin).toMatch(/^\d+\.\d+\.\d+$/);
     for (const channel of ['canary', 'nightly']) {
       const workflow = loadWorkflow(`${channel}.yml`);
       expect(expectJob(workflow, 'version').uses).toBe(`${shared}/prerelease-version.yml@${pin}`);
+      expect(expectJob(workflow, 'tv-walk').uses).toBe(`${shared}/smoke.yml@${pin}`);
       expect(expectJob(workflow, 'publish').uses).toBe(`${shared}/publish-prerelease.yml@${pin}`);
     }
   });

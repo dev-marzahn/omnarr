@@ -45,13 +45,15 @@ Other scripts:
 
 For workspace-wide tests and optional coverage, see the `test` and `coverage` scripts in [package.json](package.json). Run a single test file with `bunx vp test run <file>` in its workspace.
 
-**Android TV app (`apps/android/`).** The Android build runs separately from `ready`. See [the Gradle settings](apps/android/settings.gradle.kts) for the shared conventions and [the wrapper properties](apps/android/gradle/wrapper/gradle-wrapper.properties) for the Gradle distribution. The build downloads the conventions from their signed Maven repository on GitHub Pages and fails on any conventions artifact that the release key in `apps/android/gradle/verification-keyring.keys` didn't sign. If Pages is down, use the [JitPack fallback](https://github.com/dev-marzahn/conventions/blob/103.0.0/docs/catalog.md#jitpack-fallback).
+**Android TV app (`apps/android/`).** The Android build runs separately from `ready`. See [the Gradle settings](apps/android/settings.gradle.kts) for the shared conventions and [the wrapper properties](apps/android/gradle/wrapper/gradle-wrapper.properties) for the Gradle distribution. The build downloads the conventions from their signed Maven repository on GitHub Pages and fails on any conventions artifact that the release key in `apps/android/gradle/verification-keyring.keys` didn't sign. If Pages is down, use the [JitPack fallback](https://github.com/dev-marzahn/conventions/blob/104.0.0/docs/catalog.md#jitpack-fallback).
 
 When a file under `apps/android/` has changed, `bun run check-changed` runs `./gradlew fastCheck :app:lintRelease` there, which needs the Android SDK. `lintRelease` is Android Lint on the release variant. CI's Android job runs `fastCheck` alone, so a lint finding you miss first fails canary, when it packages the APK.
 
-`fastCheck` and `check` run typed detekt on the debug variant and its unit tests only. The nightly and release workflows run `detektNonDebug`, which checks the release variant and the device tests. The debug and release variants share `src/main`, so `fastCheck` and `check` also fail on a finding that both variants have. A finding that only the release variant has, or one in a device test, passes both tasks but fails those workflows, so run `./gradlew detektNonDebug` from `apps/android/` before you push.
+`fastCheck` and `check` run typed detekt on the debug variant and its unit tests only. The nightly and release workflows run `detektNonDebug`, which checks the release and smoke variants and the [walk through the TV app](#the-walk-through-the-tv-app). All variants share `src/main`, so `fastCheck` and `check` also fail on a finding there that the debug variant has. A finding in `src/release`, `src/smoke` or `smoke-test/` passes both tasks but fails those workflows, so run `./gradlew detektNonDebug` from `apps/android/` before you push.
 
-Both `fastCheck` and `check` run `cpdCheck`, the copy-paste check. It flags repeated blocks of at least 17 Kotlin tokens in the app's main sources, excluding imports, tests and generated code. To inspect all matches, run `./gradlew cpdReport` from `apps/android/` and open `app/build/reports/cpd/duplicates.txt`.
+The `smoke` variant is the app that the walk uses: the release build, shrunk by the same R8 rules, but signed with the debug key and with a fake server inside the app (`app/src/smoke/`). Two checks keep it apart from the app people install. `checkSmokeOffline` runs with `fastCheck` and `check` and before the smoke APK is packaged, and fails if the smoke variant could send a request off the device. `checkFakeServerInRelease` runs whenever the release APK is packaged, and fails if that APK holds any of the fake server.
+
+Both `fastCheck` and `check` run `cpdCheck`, the copy-paste check. It flags repeated blocks of at least 17 Kotlin tokens in the app's sources, those of each variant included, but not in imports, tests or generated code. To inspect all matches, run `./gradlew cpdReport` from `apps/android/` and open `app/build/reports/cpd/duplicates.txt`.
 
 Extract shared logic where you can. If a repeat belongs in both places, review all matches before running `./gradlew cpdBaseline` from `apps/android/`: it accepts every current match. Review the diff and commit [the baseline](apps/android/app/config/cpd/baseline.txt). A file rename can break a baseline match because it includes paths, not line numbers.
 
@@ -70,13 +72,35 @@ The `tv` scenario (`node e2e/run.ts tv`) runs the TV device-code sign-in, the "W
 ## Test tiers
 
 - **Pull requests, merge queue groups (`merge_group`) and pushes to `main`** ([CI](.github/workflows/ci.yml)): `ready`, port checks and, for Android changes, the shared Gradle check. Pull requests and merge groups also verify the migrations against their base. A run triggered by hand always includes the Gradle check.
-- **Push to `main`** ([canary](.github/workflows/canary.yml)): publishes images and the signed TV APK without waiting for nightly tests.
-- **[Nightly](.github/workflows/nightly.yml)**: scheduled at 03:00 UTC or triggered by hand. The change check compares `main` with the last completed, non-cancelled nightly and skips unchanged builds. Nightly runs `testDebugUnitTest`, typed detekt on the Android release variant (`detektNonDebug`), the worker image tests, the deploy smoke test, the end-to-end scenarios and an upgrade from the latest stable release before publishing.
+- **Push to `main`** ([canary](.github/workflows/canary.yml)): publishes images and the signed TV APK once the [walk through the TV app](#the-walk-through-the-tv-app) has passed, without waiting for nightly tests.
+- **[Nightly](.github/workflows/nightly.yml)**: scheduled at 03:00 UTC or triggered by hand. The change check compares `main` with the last completed, non-cancelled nightly and skips unchanged builds. Nightly publishes only after all of these have passed: `testDebugUnitTest`, `detektNonDebug`, the walk through the TV app followed by 500 random input events, the worker image tests, the deploy smoke test, the end-to-end scenarios and an upgrade from the latest stable release.
 - **[Conventions drift](.github/workflows/drift.yml)**: scheduled every night at 02:45 UTC or triggered by hand, in its own workflow. The [drift check](https://github.com/dev-marzahn/conventions/blob/main/docs/keeping-up.md#the-drift-check) fails when the oldest pin of `dev-marzahn/conventions` has been superseded for more than 7 days.
 
 Nightly is the only workflow that runs the end-to-end scenarios. If a change breaks one, the nightly after its merge fails and publishes nothing, but canary may already have published the change.
 
-**Tagging a new heavy test.** Any test that needs a browser, an emulator, Docker or the real network belongs in `e2e/` as a `<name>.e2e.ts` scenario rather than in `bun run ready`. Register it in `SCENARIOS` in `e2e/run.ts` with its `file`, its `kind` (`e2e`, `ui` or `screenshot`; `ui` and `screenshot` get Playwright Chromium) and its `feature` (grouped by feature, never by release). `bun run ready` fails if an `e2e/*.e2e.ts` file is unregistered or declares no valid `kind` or `feature`. List scenarios with `node e2e/run.ts --list` (or `--list --kind <kind>`) and run one kind with `node e2e/run.ts --kind <kind>`.
+**Tagging a new heavy test.** A check of the TV app on an emulator belongs in [the walk](#the-walk-through-the-tv-app). Any other test that needs a browser, Docker or the real network belongs in `e2e/` as a `<name>.e2e.ts` scenario rather than in `bun run ready`. Register it in `SCENARIOS` in `e2e/run.ts` with its `file`, its `kind` (`e2e`, `ui` or `screenshot`; `ui` and `screenshot` get Playwright Chromium) and its `feature` (grouped by feature, never by release). `bun run ready` fails if an `e2e/*.e2e.ts` file is unregistered or declares no valid `kind` or `feature`. List scenarios with `node e2e/run.ts --list` (or `--list --kind <kind>`) and run one kind with `node e2e/run.ts --kind <kind>`.
+
+### The walk through the TV app
+
+The walk ([`AppWalk.kt`](apps/android/smoke-test/src/main/kotlin/dev/marzahn/omnarr/tv/walk/AppWalk.kt)) is a test that uses the shrunk TV app on an emulator with the remote's keys. It fails if a screen doesn't show what it should, or if the app crashes or stops responding. It goes through:
+
+- the address screen on a first start, with an address that isn't an omnarr server and then a right one;
+- a stand-in for the Player page, a video in full screen, and Back out of it;
+- the error screen and "Try again";
+- "Change server";
+- a second start, which opens the stand-in directly.
+
+The stand-in comes from the fake server, so the walk checks neither the web app's own pages nor the server. The [end-to-end scenarios](#test-tiers) do.
+
+**When you change a TV app screen**, check whether the walk or the fake server needs the same change. The walk finds the address field and the full-screen video by their view ids and everything else by its text, and moves between buttons in a fixed order. The fake server (`app/src/smoke/`) implements the app's `ServerAccess` interface, and its page calls the app's `window.OmnarrTV` bridge. No pull request check compiles the smoke variant or the walk, or runs the walk, so a mismatch first fails canary, after the merge. To run it before that, push your branch and start canary on it:
+
+```sh
+gh workflow run canary.yml --ref <branch>
+```
+
+On any branch but `main`, canary runs only the walk and publishes nothing. If you can't start workflows in this repository, push the branch to your fork, enable Actions there and add `-R <you>/omnarr`.
+
+**When the walk fails**, canary or nightly publishes nothing, and the channel stays on its last published build. Open the failed run on GitHub: its summary says what failed. For a crash it has the stack trace, for a failed walk the name of the step, such as "Play a video in full screen", and what didn't show. The run's artifact, `smoke-canary-api-37.0` or `smoke-nightly-api-37.0`, has the logs and the R8 mapping. [When the smoke job fails](https://github.com/dev-marzahn/conventions/blob/104.0.0/docs/workflows.md#when-the-smoke-job-fails) shows how to turn the stack trace back into the app's own names and how to read the list of suspect commits.
 
 ## Images and releases
 
@@ -88,11 +112,11 @@ docker build -f apps/worker/Dockerfile -t omnarr-worker .
 docker build -f apps/web/Dockerfile -t omnarr-web .
 ```
 
-- **`omnarr-backend`** is convex-release's combined image with the platform's bundle. On every start convex-release runs two hooks (`packages/backend/image/hooks.ts`): `pre-push` sets the deployment variables from `.env` and `backend-secrets` before the first push, and `post-apply` runs the reference seeds. It manages only its own variables, never convex-release's `CONVEX_RELEASE_*`. The image also carries `reset-admin-password` (`image/reset.ts`). Its base tag is the catalog's `@dev-marzahn/convex-release` version with `-runtime` appended; bump both together.
+- **`omnarr-backend`** is convex-release's combined image with the platform's bundle. On every start convex-release runs two hooks (`packages/backend/image/hooks.ts`): `pre-push` sets the deployment variables from `.env` and `backend-secrets` before the first push, and `post-apply` runs the reference seeds. It manages only its own variables, never convex-release's `CONVEX_RELEASE_*`. The image also carries `reset-admin-password` (`image/reset.ts`). Its base tag is the catalog's `@dev-marzahn/convex-release` version with `-runtime` appended; bump the version, the tag and its digest together.
 - **`omnarr-worker`** also runs the one-shot `setup` service: `setup` (secrets, the setup password, the `/data` tree and `./definitions`, `setup-clients`, owners) and `show-setup-password` (`apps/worker/src/setup/setup.ts`).
 - **`omnarr-web`** serves the built app from Nuxt's Node server. It reads the URLs from its environment when it starts, never at build.
 
-**Releases.** Start with the [one-time setup](#release-setup) before dispatching a release. `.github/workflows/release.yml`, run by hand on `main` with a version (`0.1.0-p1` for a pre-release), promotes the commit tagged `nightly` after verifying that a green nightly run completed and published it. A stable release is refused if that commit doesn't contain the last stable release's tag. The workflow runs no test suite: `stackUpgrade` and the other heavy suites already ran in the nightly. Its APK build does run typed detekt on the release variant (`detektNonDebug`), and a finding stops the release.
+**Releases.** Start with the [one-time setup](#release-setup) before dispatching a release. `.github/workflows/release.yml`, run by hand on `main` with a version (`0.1.0-p1` for a pre-release), promotes the commit tagged `nightly` after verifying that a green nightly run completed and published it. A stable release is refused if that commit doesn't contain the last stable release's tag. The workflow runs no test suite: `stackUpgrade` and the other heavy suites already ran in the nightly. Its APK build does run `detektNonDebug`, and a finding stops the release.
 
 At the promoted commit, the workflow builds the signed Android TV APK and the three images for amd64 and arm64, and pushes the images by digest. Then it:
 
@@ -107,7 +131,7 @@ At the promoted commit, the workflow builds the signed Android TV APK and the th
 
 **When a release run fails.** If Git refuses the push, neither the tag nor `release` moves and no image gets its version tag. Fix the deploy key or the ruleset, then re-run the failed jobs within a day, while the run's APK artifact exists. After that, start a new release run, which promotes the current `nightly`. Once the tag is pushed, a new run with the same version finishes that release from the tagged commit, even after a newer release. It reads the image digests from the tag's message, so never recreate the tag by hand.
 
-**Rolling prereleases.** Canary and nightly call `prerelease-version.yml` and `publish-prerelease.yml` from `dev-marzahn/conventions`. Every pin of that repository moves together: these two, the `.github/android-signing` action in canary, nightly and release, CI's `gradle-check.yml`, the drift workflow's `drift.yml`, the plugins and catalog in `apps/android/settings.gradle.kts`, and the wrapper's Gradle in `apps/android/gradle/wrapper/gradle-wrapper.properties`, which `./gradlew wrapper` rewrites when you [pass the new distribution's checksum](https://github.com/dev-marzahn/conventions/blob/103.0.0/docs/catalog.md#the-gradle-version). A version bump leaves `verification-metadata.xml` and `verification-keyring.keys` in `apps/android/gradle/` alone: they hold the release key, not a version. `renovate.json` extends its Renovate preset. The APK and image labels carry `<last stable>+<commits since>.<short sha>`. The APK keeps the next patch's `-p1` version code and a fixed download name (`omnarr-tv-canary.apk` or `omnarr-tv-nightly.apk`). Canary and nightly sign the APK in the `canary` environment without waiting for approval. The shared publishing workflow receives the assets, not the signing keys. Each channel moves its tag and replaces its prerelease, titled with the channel and the version without its short sha (`Canary 100.0.2+5`, `Nightly 100.0.2+5`), with changes since its previous build, all changes since the last stable tag, and the image tags and digests. Nightly waits for all heavy suites, including an upgrade from the latest stable release.
+**Rolling prereleases.** Canary and nightly call `prerelease-version.yml`, `smoke.yml` (the [walk through the TV app](#the-walk-through-the-tv-app)) and `publish-prerelease.yml` from `dev-marzahn/conventions`. Every pin of that repository moves together: these three, the `.github/android-signing` action in canary, nightly and release, CI's `gradle-check.yml`, the drift workflow's `drift.yml`, the plugins and catalog in `apps/android/settings.gradle.kts`, and the wrapper's Gradle in `apps/android/gradle/wrapper/gradle-wrapper.properties`, which `./gradlew wrapper` rewrites when you [pass the new distribution's checksum](https://github.com/dev-marzahn/conventions/blob/104.0.0/docs/catalog.md#the-gradle-version). A version bump leaves `verification-metadata.xml` and `verification-keyring.keys` in `apps/android/gradle/` alone: they hold the release key, not a version. `renovate.json` extends its Renovate preset. The APK and image labels carry `<last stable>+<commits since>.<short sha>`. The APK keeps the next patch's `-p1` version code and a fixed download name (`omnarr-tv-canary.apk` or `omnarr-tv-nightly.apk`). Canary and nightly sign the APK in the `canary` environment without waiting for approval. The shared publishing workflow receives the assets, not the signing keys. Each channel moves its tag and replaces its prerelease, titled with the channel and the version without its short sha (`Canary 100.0.2+5`, `Nightly 100.0.2+5`), with changes since its previous build, all changes since the last stable tag, and the image tags and digests. What each waits for is under [Test tiers](#test-tiers).
 
 Only after publication does `tag-images` move the three image tags. GHCR cannot update them atomically. If a push fails, the job tries to restore the previous tags where they existed. The published compose files still pull by digest. Check the channel still points to that run's commit before retrying the failed job.
 
@@ -121,7 +145,7 @@ bunx git-cliff@2.14.2 v100.0.2..main
 
 As a repository admin, do this once. Work in a private directory outside the checkout and set `GH_REPO` to your `OWNER/REPO` so `gh` targets the right repository.
 
-For the shared action, see [Signing in the conventions workflows](https://github.com/dev-marzahn/conventions/blob/103.0.0/docs/workflows.md#signing). When you add a job that signs the APK, give the action all four `ANDROID_*` secrets, and set `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS` and `ANDROID_KEY_PASSWORD` again in the `env` of the step that builds the APK. The action exports only the keystore's path, and the release build fails without the other three. Use the branch rules below for omnarr: you dispatch releases from `main`, not a tag.
+For the shared action, see [Signing in the conventions workflows](https://github.com/dev-marzahn/conventions/blob/104.0.0/docs/workflows.md#signing). When you add a job that signs the APK, give the action all four `ANDROID_*` secrets, and set `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS` and `ANDROID_KEY_PASSWORD` again in the `env` of the step that builds the APK. The action exports only the keystore's path, and the release build fails without the other three. Use the branch rules below for omnarr: you dispatch releases from `main`, not a tag.
 
 1. Under Settings › Environments › New environment, create `canary` and `release`. For each, choose **Selected branches and tags** under Deployment branches and tags and add just one rule: branch `main`.
    - `canary`: leave required reviewers off. The `build-android` jobs in `canary.yml` and `nightly.yml` use this environment.
@@ -167,7 +191,14 @@ Before the first nightly on a fork, publish a stable GitHub release on the fork 
 
 **`compose.vpn.merged.yml`** is `compose.yml` with `compose.vpn.yml` merged over it, the VPN layout in one file for front ends that ignore `COMPOSE_FILE`. It is generated: change the two source files, then run `node scripts/merge-vpn-compose.ts`. A unit test fails while it is out of date, and nightly's `compose` scenario fails if it differs from what `docker compose -f compose.yml -f compose.vpn.yml config` resolves to.
 
-**A third-party pin** (NZBGet, qBittorrent, gluetun) changes its tag and digest together, in `compose.yml` for the clients or `compose.vpn.yml` for gluetun (then regenerate `compose.vpn.merged.yml`), in its own pull request. For a client, [re-record the adapter's fixtures](#download-client-fixtures) in it too. `bun run check-ports` fails on an image without a digest in the shipped files.
+**A third-party pin** (NZBGet, qBittorrent, gluetun) changes its tag and digest together, in its own pull request, in every file that pins the image:
+
+- NZBGet: `compose.yml`, `e2e/compose.wireguard.test.yml` and `e2e/stack.ts`;
+- qBittorrent: `compose.yml`;
+- gluetun: `compose.vpn.yml` and `e2e/compose.wireguard.test.yml`;
+- all three: the table under [Dependency licences](#dependency-licences).
+
+Then regenerate `compose.vpn.merged.yml`. For a client (NZBGet or qBittorrent), [re-record the adapter's fixtures](#download-client-fixtures) in the same pull request. `bun run check-ports` fails on an image without a digest in the shipped files.
 
 **100.x upgrades:** keep the full migration sequence and preserve the applied reference-seed records (`packages/backend/convex/seeds/_reference.ts`).
 
@@ -253,7 +284,7 @@ Convex owns state; the worker owns effects. The components, the library data mod
 
 ## Dependency licences
 
-The platform's own code is GPL-3.0. Each project image carries `/licenses`: the platform's `LICENSE` and `THIRD_PARTY_NOTICES.md`, written by `node scripts/notices.ts --workspace <name> --out <file>` in its build stage from `bun.lock` and each bundled package's licence file. The worker's also holds `packages.txt` (its Debian packages by `dpkg-query -W`, with the source offer) and `ffmpeg-configure.txt`.
+The platform's own code is GPL-3.0. Each project image carries `/licenses`: the platform's `LICENSE` and `THIRD_PARTY_NOTICES.md`, written by `scripts/notices.ts` in its build stage from `bun.lock` and each bundled package's licence file. The worker's also holds `packages.txt` (its Debian packages by `dpkg-query -W`, with the source offer) and `ffmpeg-configure.txt`.
 
 | Package                                                                                                                                                                                                                 | Licence                                                                                                              |
 | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------- |
@@ -295,12 +326,11 @@ The platform's own code is GPL-3.0. Each project image carries `/licenses`: the 
 
 ## Download-client fixtures
 
-The NZBGet and qBittorrent adapters' tests run against fixtures recorded from the pinned images (`apps/worker/test/fixtures/nzbget/`, `apps/worker/test/fixtures/qbittorrent/`). A version bump of a client image is its own pull request, which:
+The NZBGet and qBittorrent adapters' tests run against fixtures recorded from the pinned images (`apps/worker/test/fixtures/nzbget/`, `apps/worker/test/fixtures/qbittorrent/`). To bump a client's version, change its pin as [Maintaining release files](#maintaining-release-files) describes. The same pull request also:
 
 - re-records the fixtures from the new version as [NZBGet's](apps/worker/test/fixtures/nzbget/README.md) or [qBittorrent's](apps/worker/test/fixtures/qbittorrent/README.md) fixture README describes, never against a public news server or tracker, with each case added the way the adapter adds it, and marks hand-written entries as derived or synthetic;
-- checks the info hashes the new version reports for the recorded `.torrent` files (`release/torrent.ts`);
-- changes the client's state table (`apps/worker/src/failures.ts`) together with its fixtures, never one without the other: a status the new version adds stays `unknownClientFailure` until a row maps it;
-- bumps the tag and the digest together.
+- checks the info hashes the new version reports for the recorded `.torrent` files (`apps/worker/src/release/torrent.ts`);
+- changes the client's state table (`apps/worker/src/failures.ts`) together with its fixtures, never one without the other: a status the new version adds stays `unknownClientFailure` until a row maps it.
 
 ## Media fixtures
 
