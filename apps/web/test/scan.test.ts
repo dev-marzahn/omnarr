@@ -100,7 +100,7 @@ describe("the run's states", () => {
   });
 
   test("reading shows the worker's progress, or waits for it", () => {
-    expect(scanView(status({ state: 'reading', progress: { fraction: 0.532, detail: '640 / 1,204' } }))).toEqual({
+    expect(scanView(status({ state: 'reading', progress: { fraction: 0.532, detail: '640 / 1,204 files' } }))).toEqual({
       kind: 'reading',
       title: 'Reading the library folders…',
       progress: { text: '640 / 1,204 files', percent: 53 },
