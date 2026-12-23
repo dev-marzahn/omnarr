@@ -41,7 +41,7 @@
     </style>
   </head>
   <body>
-    <h1>Fake Player</h1>
+    <h1>Loading</h1>
     <button id="play" autofocus>Play video</button>
     <button id="fail">Break the server</button>
     <button id="change">Change server</button>
@@ -82,6 +82,16 @@
         const next = buttons.indexOf(document.activeElement) + step;
         buttons[Math.max(0, Math.min(next, buttons.length - 1))].focus();
       });
+
+      const visit = Number(sessionStorage.getItem('visit')) + 1;
+      sessionStorage.setItem('visit', visit);
+
+      const showThatKeysReachThePage = () => {
+        document.querySelector('h1').textContent = `Fake Player, visit ${visit}`;
+      };
+      new PerformanceObserver((paints) => {
+        if (paints.getEntriesByName('first-contentful-paint').length > 0) showThatKeysReachThePage();
+      }).observe({ type: 'paint', buffered: true });
     </script>
   </body>
 </html>

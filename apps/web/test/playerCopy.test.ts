@@ -15,7 +15,7 @@ import type { OfflinePlayback } from '../lib/offline/downloads';
 import { DROPPED_AFTER_MS, SAVE_EVERY_MS } from '../lib/player';
 import { READ_EVERY_MS, STEP_UP_AFTER_MS } from '../lib/playerAuto';
 import { ANSWERS_WITHIN_MS, copySession, type CopyServer } from '../lib/playerCopy';
-import type { PlayOn } from '../lib/playerSession';
+import type { PlayOn, SavePosition } from '../lib/playerSession';
 import { skipAt } from '../lib/skip';
 import { streamFileUrl } from '../lib/urls';
 import { FakeVideo } from './fakePlayer';
@@ -83,12 +83,14 @@ function openPlayer(openCopy: Opens, { startAt = 0, playOn, ...overrides }: Play
   const settled: number[] = [];
   const play = vi.fn(() => Promise.resolve(streamed()));
   const remuxStart = vi.fn(() => Promise.resolve(0));
+  const savePosition: SavePosition = (seconds) => {
+    saved.push(seconds);
+    return Promise.resolve({ watched: seconds > 3400, resumeSeconds: null });
+  };
   const server: CopyServer = {
     play,
-    savePosition: (seconds) => {
-      saved.push(seconds);
-      return Promise.resolve<WatchResult>({ watched: seconds > 3400, resumeSeconds: null });
-    },
+    savePosition,
+    savePositionAsPageCloses: savePosition,
     streamUrl: (url) => streamFileUrl(url, 'http://stream'),
     decodes: (format) => format?.video.codec === 'h264',
     settledHeight: { get: () => settled.at(-1), set: (height) => settled.push(height) > 0 },

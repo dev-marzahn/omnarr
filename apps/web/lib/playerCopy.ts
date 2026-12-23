@@ -2,7 +2,7 @@ import type { OfflineAudio, ViewerPreferences } from '@omnarr/contracts';
 
 import type { OfflinePlayback } from './offline/downloads';
 import { pause, runWithin } from './offline/timing';
-import { type PlayerLinks, type PlayerPlay, type PlayerSession, playerSession, type PlayOn } from './playerSession';
+import { type PlayerLinks, type PlayerPlay, type PlayerSession, playerSession, type PlayOn, type SavePosition } from './playerSession';
 import type { PlayerAudio } from './playerStream';
 
 export const ANSWERS_WITHIN_MS = 3_000;
@@ -12,8 +12,6 @@ export type CopyServer = PlayerLinks & {
   reachable: () => boolean;
   preferences: () => Promise<ViewerPreferences | undefined>;
 };
-
-type SavePosition = PlayerLinks['savePosition'];
 
 const SILENT = Symbol('silent');
 

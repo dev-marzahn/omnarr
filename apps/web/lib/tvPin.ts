@@ -1,5 +1,6 @@
-import type { ClearPinResult, DeviceViewerDto, SetPinResult, SwitchDeviceViewerResult } from '@omnarr/contracts';
+import type { ClearPinResult, DeviceViewerDto, PinStatusDto, SetPinResult, SwitchDeviceViewerResult } from '@omnarr/contracts';
 import { PIN_LENGTH } from '@omnarr/contracts';
+import { computed, onScopeDispose, ref, watch } from 'vue';
 
 import type { FocusZone } from './focus';
 import { PLAYER_HOME } from './shells';
@@ -67,11 +68,9 @@ export function backFromPinRoute(options: { isManageMode: boolean; viewerId: str
 
 export type UnlockPinOutcome = { kind: 'navigate'; to: string } | { kind: 'wrongPin'; message: string } | { kind: 'locked'; lockedUntil: number };
 
-export async function unlockPinFlow(
-  viewer: Pick<DeviceViewerDto, 'id' | 'username'> | null,
-  pin: string,
-  deps: { switchViewer: (viewerId: string, pin: string) => Promise<SwitchDeviceViewerResult> },
-): Promise<UnlockPinOutcome> {
+export type UnlockPinDeps = { switchViewer: (viewerId: string, pin: string) => Promise<SwitchDeviceViewerResult> };
+
+export async function unlockPinFlow(viewer: Pick<DeviceViewerDto, 'id' | 'username'> | null, pin: string, deps: UnlockPinDeps): Promise<UnlockPinOutcome> {
   if (!viewer) return { kind: 'navigate', to: TV_WHO_PATH };
   const result = await deps.switchViewer(viewer.id, pin);
   if ('ok' in result) return { kind: 'navigate', to: PLAYER_HOME };
@@ -107,7 +106,8 @@ export function createPinManageState(hasExistingPin: boolean): PinManageState {
   };
 }
 
-export function pinManageHeading(state: PinManageState): { heading: string; prompt: string; showClearButton: boolean } {
+export function pinManageHeading(state: PinManageState | undefined): { heading: string; prompt: string | null; showClearButton: boolean } {
+  if (!state) return { heading: 'TV PIN', prompt: null, showClearButton: false };
   if (state.step === 'current') return { heading: 'TV PIN', prompt: 'Enter your PIN', showClearButton: true };
   if (state.step === 'clearCurrent') return { heading: 'Clear PIN', prompt: 'Enter your PIN', showClearButton: false };
   if (state.step === 'new') return { heading: 'New PIN', prompt: 'Enter your PIN', showClearButton: false };
@@ -154,15 +154,14 @@ export type ManagePinOutcome =
   | { kind: 'locked'; lockedUntil: number }
   | { kind: 'navigate'; to: string };
 
-export async function managePinFlow(
-  state: PinManageState,
-  pin: string,
-  options: { username: string; returnTo: string },
-  deps: {
-    setPin: (args: { pin: string; currentPin?: string }) => Promise<SetPinResult>;
-    clearPin: (args: { currentPin?: string }) => Promise<ClearPinResult>;
-  },
-): Promise<ManagePinOutcome> {
+export type ManagePinOptions = { username: string; returnTo: string };
+
+export type ManagePinDeps = {
+  setPin: (args: { pin: string; currentPin?: string }) => Promise<SetPinResult>;
+  clearPin: (args: { currentPin?: string }) => Promise<ClearPinResult>;
+};
+
+export async function managePinFlow(state: PinManageState, pin: string, options: ManagePinOptions, deps: ManagePinDeps): Promise<ManagePinOutcome> {
   const completed = completePinManageEntry(state, pin);
   if (completed.action === 'advance') {
     return { kind: 'state', state: completed.state, message: null };
@@ -198,4 +197,96 @@ export async function managePinFlow(
     state: { ...state, step: retryStep, currentPin: null, newPin: null, error: 'Wrong PIN.' },
     message: 'Wrong PIN.',
   };
+}
+
+const LOCKOUT_TICK_MS = 15_000;
+
+export type SubmitPin = (pin: string) => Promise<UnlockPinOutcome | ManagePinOutcome>;
+
+export function pinEntry(submitPin: () => SubmitPin | undefined, leave: (to: string) => void) {
+  const digits = ref('');
+  const errorMessage = ref<string | null>(null);
+  const lockedUntil = ref(0);
+  const submitting = ref(false);
+  const now = ref(Date.now());
+
+  const isLocked = computed(() => lockedUntil.value > now.value);
+  const disabled = computed(() => submitting.value || isLocked.value || submitPin() === undefined);
+  const message = computed(() => (isLocked.value ? pinLockoutText(lockedUntil.value, now.value) : errorMessage.value));
+
+  const ticking = setInterval(() => (now.value = Date.now()), LOCKOUT_TICK_MS);
+  onScopeDispose(() => clearInterval(ticking));
+
+  function lock(until: number) {
+    lockedUntil.value = until;
+    errorMessage.value = null;
+  }
+
+  async function press(digit: string) {
+    const submit = submitPin();
+    if (disabled.value || !submit) return;
+    errorMessage.value = null;
+    digits.value = appendPinDigit(digits.value, digit);
+    if (digits.value.length < PIN_LENGTH) return;
+    submitting.value = true;
+    try {
+      const outcome = await submit(digits.value);
+      digits.value = '';
+      if (outcome.kind === 'navigate') leave(outcome.to);
+      else if (outcome.kind === 'locked') lock(outcome.lockedUntil);
+      else errorMessage.value = outcome.message;
+    } finally {
+      submitting.value = false;
+    }
+  }
+
+  function erase() {
+    if (!disabled.value) digits.value = deletePinDigit(digits.value);
+  }
+
+  function restart() {
+    digits.value = '';
+    errorMessage.value = null;
+  }
+
+  return { digits, message, disabled, press, erase, restart, lock };
+}
+
+export function pinUnlock(viewers: () => DeviceViewerDto[] | undefined, viewerId: () => string, deps: UnlockPinDeps) {
+  const viewer = computed(() => viewers()?.find((candidate) => candidate.id === viewerId()) ?? null);
+
+  const submitPin = computed<SubmitPin | undefined>(() => {
+    if (!viewers()) return undefined;
+    return (pin) => unlockPinFlow(viewer.value, pin, deps);
+  });
+
+  return { viewer, submitPin };
+}
+
+export function pinManagement(status: () => PinStatusDto | undefined, options: () => ManagePinOptions, deps: ManagePinDeps) {
+  const state = ref<PinManageState>();
+
+  watch(
+    status,
+    (known) => {
+      if (known) state.value ??= createPinManageState(known.hasPin);
+    },
+    { immediate: true },
+  );
+
+  const submitPin = computed<SubmitPin | undefined>(() => {
+    const current = state.value;
+    if (!current) return undefined;
+    return async (pin) => {
+      const outcome = await managePinFlow(current, pin, options(), deps);
+      if (outcome.kind === 'state') state.value = outcome.state;
+      return outcome;
+    };
+  });
+
+  function askToClear() {
+    if (state.value) state.value = { ...state.value, step: 'clearCurrent', currentPin: null, newPin: null };
+  }
+
+  return { header: computed(() => pinManageHeading(state.value)), submitPin, askToClear };
 }

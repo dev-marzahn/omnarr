@@ -57,6 +57,13 @@ const recordFirstPlayingTime = () => {
 const firstPlayingTime = async (page: Page): Promise<number> =>
   Number(await page.waitForFunction(() => document.documentElement.dataset.firstPlayingAt).then((handle) => handle.jsonValue()));
 
+const holdPictureOncePlaying = () => {
+  const hold = (event: Event) => {
+    if (event.target instanceof HTMLVideoElement) event.target.playbackRate = 0;
+  };
+  document.addEventListener('playing', hold, { capture: true });
+};
+
 async function assertMinTvTextSize(page: Page, screen: string, minPx = TV_MIN_FONT_PX): Promise<void> {
   const offenders = await page.evaluate((min) => {
     const found: { text: string; fontSize: number; tag: string }[] = [];
@@ -444,11 +451,14 @@ test('the TV layout activates for OmnarrTV/ and ?tv=1, scales 1080p to 720p, and
   await page.waitForURL((url) => !url.pathname.startsWith('/watch/play/'));
 
   await page.addInitScript(recordFirstPlayingTime);
-  await page.goto(`/watch/play/${secondEpisode.unitId}?at=0&tv=1`);
+  const pictureHold = await page.addInitScript(holdPictureOncePlaying);
+  await page.goto(`/watch/play/${secondEpisode.unitId}?at=1&tv=1`);
+  await pictureHold.dispose();
   await page.locator('[data-tv-screen="player"]').waitFor();
-  await firstPlayingTime(page);
+  expect(await firstPlayingTime(page)).toBeGreaterThanOrEqual(1);
   await page.keyboard.press('ArrowLeft');
-  await page.getByText('−10 s', { exact: true }).waitFor();
+  await page.getByText('−1 s', { exact: true }).waitFor();
+  expect(await page.locator('video').evaluate((video: HTMLVideoElement) => video.currentTime)).toBe(0);
   await page.keyboard.press('Enter');
   await page.getByRole('button', { name: 'Pause' }).waitFor();
   await page.keyboard.press('ArrowRight');

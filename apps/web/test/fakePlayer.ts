@@ -1,9 +1,9 @@
-import { noPreferences, type PlayDto, type PlayResult, type WatchResult } from '@omnarr/contracts';
+import { noPreferences, type PlayDto, type PlayResult } from '@omnarr/contracts';
 import { vi } from 'vite-plus/test';
 import { watch } from 'vue';
 
 import type { SettledHeight } from '../lib/playerAuto';
-import { FIRST_PLAY, playerSession, type PlayerLinks, type PlayOn } from '../lib/playerSession';
+import { FIRST_PLAY, playerSession, type PlayerLinks, type PlayOn, type SavePosition } from '../lib/playerSession';
 
 export class FakeVideo extends EventTarget {
   public currentTime = 0;
@@ -72,12 +72,14 @@ export function links(...results: PlayResult[]) {
     const at = Number(new URL(url).searchParams.get('t'));
     return Promise.resolve(url.includes('broken') ? undefined : Math.floor(at / KEYFRAME_EVERY_SECONDS) * KEYFRAME_EVERY_SECONDS);
   });
+  const savePosition: SavePosition = (seconds) => {
+    saved.push(seconds);
+    return Promise.resolve({ watched: false, resumeSeconds: seconds });
+  };
   const fake: PlayerLinks = {
     play,
-    savePosition: (seconds) => {
-      saved.push(seconds);
-      return Promise.resolve<WatchResult>({ watched: false, resumeSeconds: seconds });
-    },
+    savePosition,
+    savePositionAsPageCloses: savePosition,
     streamUrl: (url) => `http://stream${url}`,
     decodes: (format) => format?.video.codec === 'h264',
     settledHeight: settledIn(settled),
