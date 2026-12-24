@@ -42,7 +42,7 @@
   </head>
   <body>
     <h1>Loading</h1>
-    <button id="play" autofocus>Play video</button>
+    <button id="play">Play video</button>
     <button id="fail">Break the server</button>
     <button id="change">Change server</button>
     <figure>
@@ -86,12 +86,17 @@
       const visit = Number(sessionStorage.getItem('visit')) + 1;
       sessionStorage.setItem('visit', visit);
 
-      const showThatKeysReachThePage = () => {
+      const firstPaint = new Promise((resolve) => {
+        new PerformanceObserver((paints) => {
+          if (paints.getEntriesByName('first-contentful-paint').length > 0) resolve();
+        }).observe({ type: 'paint', buffered: true });
+      });
+      const appFocusesFirstButtonAfterLoad = new Promise((resolve) => {
+        buttons[0].addEventListener('focus', resolve, { once: true });
+      });
+      Promise.all([firstPaint, appFocusesFirstButtonAfterLoad]).then(() => {
         document.querySelector('h1').textContent = `Fake Player, visit ${visit}`;
-      };
-      new PerformanceObserver((paints) => {
-        if (paints.getEntriesByName('first-contentful-paint').length > 0) showThatKeysReachThePage();
-      }).observe({ type: 'paint', buffered: true });
+      });
     </script>
   </body>
 </html>
