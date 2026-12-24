@@ -1,6 +1,6 @@
 import type { CreateViewerResult, LibraryList, OfflineWatchEntry, ScanImportResponse, ScanRunState, ScanStatus, UnitState } from '@omnarr/contracts';
 import { chromium, devices, type Browser, type BrowserContext, type CDPSession, type Locator, type Page } from 'playwright';
-import { afterAll, beforeAll, expect, test } from 'vite-plus/test';
+import { afterAll, beforeAll, beforeEach, expect, test } from 'vite-plus/test';
 
 import { promotedWebRelease, rebuiltWebRelease, type Release } from './releases.ts';
 import {
@@ -26,6 +26,7 @@ import {
   PAGE_MS,
   pausedOnceItPlays,
   type Published,
+  saveShot,
   signedInViewer,
   signInViewer,
   unitsOf,
@@ -47,9 +48,9 @@ const TWENTY_SECONDS_IN_TWENTY_MEGABYTES = [
   '-c:a aac -ac 2 -metadata:s:a:0 language=eng -c:s mov_text -metadata:s:s:0 language=eng -movflags +faststart',
 ].flatMap((group) => group.split(' '));
 const PHONE_BYTES_PER_SECOND = 2_000_000;
-const ALMOST_STANDING_STILL = 1;
 const UNLIMITED = -1;
 const CUT_FROM_PERCENT = 40;
+const NOTICES_CUT_MS = 60_000;
 const SECOND_MISS_CONFIRMS_AFTER_MS = 1_000;
 const MOST_TABS = 20;
 const BESIDE_THE_DIALOG = [200, 20] as const;
@@ -75,6 +76,20 @@ beforeAll(async () => {
 afterAll(async () => {
   await browser?.close();
   if (process.env.E2E_KEEP !== '1') await down();
+});
+
+async function saveOpenPages(testName: string): Promise<void> {
+  const failedTest = testName.replaceAll(/[^a-z0-9]+/gi, '-').slice(0, 60);
+  const openPages = browser.contexts().flatMap((device) => device.pages());
+  await Promise.all(
+    openPages.map((page, index) =>
+      saveShot(page, 'offline', `failed-${failedTest}-${index + 1}.png`).catch((error: unknown) => console.log(`e2e: no screenshot of ${page.url()}`, error)),
+    ),
+  );
+}
+
+beforeEach(({ onTestFailed, task }) => {
+  onTestFailed(() => saveOpenPages(task.name));
 });
 
 const moviePage = () => `/watch/${movie.workId}`;
@@ -481,10 +496,10 @@ test(
     const progress = phone.getByRole('progressbar', { name: 'Downloading', exact: true });
     await expect.poll(async () => Number(await progress.getAttribute('aria-valuenow')), { timeout: PAGE_MS }).toBeGreaterThanOrEqual(CUT_FROM_PERCENT);
 
-    await limitDownload(network, ALMOST_STANDING_STILL);
+    await phone.context().setOffline(true);
     stopStreamService();
-    await limitDownload(network, UNLIMITED);
-    await phone.getByText('Waiting for a connection', { exact: true }).waitFor();
+    await phone.context().setOffline(false);
+    await phone.getByText('Waiting for a connection', { exact: true }).waitFor({ timeout: NOTICES_CUT_MS });
     const keptLine = await phone.getByText(/^\d+% is on this phone\. The rest follows by itself\.$/).innerText();
     const keptPercent = Number.parseInt(keptLine, 10);
     expect(keptPercent).toBeGreaterThanOrEqual(CUT_FROM_PERCENT);
