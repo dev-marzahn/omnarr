@@ -5,8 +5,7 @@ import { execFileSync, spawnSync } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { setTimeout as sleep } from 'node:timers/promises';
 
-/** The backend build @dev-marzahn/convex-release 100.2.1 pins. Bump with it. */
-export const BACKEND_IMAGE = 'ghcr.io/convex/convex-backend:d1fcbeaf939502a23a0f4b7e9095a12e84866294';
+const CONVEX_RELEASE_BACKEND_IMAGE = 'ghcr.io/convex/convex-backend:d1fcbeaf939502a23a0f4b7e9095a12e84866294';
 
 export type Backend = {
   url: string;
@@ -35,7 +34,7 @@ export async function startBackend(name: string, timeoutMs = 120_000): Promise<B
     `INSTANCE_SECRET=${randomBytes(32).toString('hex')}`,
     '-e',
     'CONVEX_SITE_ORIGIN=http://127.0.0.1:3211',
-    BACKEND_IMAGE,
+    CONVEX_RELEASE_BACKEND_IMAGE,
   ]);
   const stop = () => void spawnSync('docker', ['rm', '-f', name], { stdio: 'ignore' });
   try {
