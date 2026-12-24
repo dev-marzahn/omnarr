@@ -10,7 +10,7 @@
 
 ## First start
 
-1. Download `compose.yml` and `compose.vpn.yml` from the [latest release](https://github.com/dev-marzahn/omnarr/releases/latest) into an empty folder. They pull the `ghcr.io/dev-marzahn/omnarr-*` images of that release.
+1. Download `compose.yml` and `compose.vpn.yml` from the [latest release](https://github.com/dev-marzahn/omnarr/releases/latest) into an empty folder. They pull the `ghcr.io/dev-marzahn/omnarr-*` images of the newest 100.x release.
 2. Run `docker compose up -d`. No `.env` is needed. The `setup` container runs first on every `up`, generates the secrets it needs once, creates the media tree, and exits.
 3. Get the setup password: `docker compose logs setup` shows it once, in the line `[setup] Setup password (needed once, to create the admin account): …`. If the logs are gone, `docker compose run --rm setup show-setup-password` prints it again. To choose it yourself, set `OMNARR_SETUP_PASSWORD` in `.env` before the first start.
 4. Open `http://<this host>:3000`. First run asks for the setup password, creates the admin account, and walks you through the addresses, the indexer, the Usenet provider, torrents, your platforms, the metadata key and your existing media. The setup password stops working once the admin exists.
@@ -29,7 +29,7 @@ Every setting is optional. Save the release's `env.example` in the install folde
 | `OMNARR_SETUP_PASSWORD` | unset: generated | The setup password first run asks for. |
 | `OMNARR_DATA_DIR` | `./data` | The media folder: a host path, absolute or relative to the install folder, never a Docker volume name. |
 | `PUID`, `PGID` | 1000, 1000 | The user and group the worker, stream service and clients run as. `setup` assigns them ownership of the standard subdirectories it manages under `OMNARR_DATA_DIR`. |
-| `OMNARR_TAG` | unset: the release your compose files name | The omnarr images to run: `canary`, `nightly` or the exact version of a release, `X.Y.Z`. See [Trying a canary or nightly](#trying-a-canary-or-nightly). |
+| `OMNARR_TAG` | unset: the newest 100.x release you pulled | The omnarr images to run: the exact version of a release, `X.Y.Z`, to [stay on it](#staying-on-an-exact-version), or `canary` or `nightly` to [try one](#trying-a-canary-or-nightly). |
 | `OMNARR_UPDATE_CHECK` | `on` | The daily release check. |
 | `TMDB_API_TOKEN` | unset: built-in | Your own TMDB Read Access Token. |
 | `COMPOSE_FILE` | unset | `compose.yml:compose.vpn.yml` for the VPN layout. |
@@ -87,31 +87,41 @@ Without a web URL, omnarr accepts sign-in from any address on the web port, whic
 
 ### Coolify and other compose front ends
 
-For a deployment from Git, use the `release` branch of `https://github.com/dev-marzahn/omnarr`. Choose `/compose.yml` for direct connections or `/compose.vpn.merged.yml` for the VPN layout in a single file. Set [the variables](#configuration) on the resource. Use an absolute path for `OMNARR_DATA_DIR` and check each `/data` mount before starting.
+For a deployment from Git, use the `main` branch of `https://github.com/dev-marzahn/omnarr`. Its compose files run the newest 100.x release, not the code on `main`. In Coolify, use version 4.4 or later, which pulls the newest images at every deployment. Set any other front end to pull the images when it redeploys: without a pull, it keeps running the ones it has.
+
+**If your Coolify resource follows the `release` branch,** switch it to `main`: that branch gets no more updates and will be deleted. Change **Branch** under **Git Source** to `main`, save, and [upgrade](#upgrades).
+
+Choose `/compose.yml` for direct connections or `/compose.vpn.merged.yml` for the VPN layout in a single file. Set [the variables](#configuration) on the resource. Use an absolute path for `OMNARR_DATA_DIR` and check each `/data` mount before starting.
 
 Let `setup` finish before starting the other services. An exit code of zero means success. Keep VPN settings in omnarr: variables copied from `vpn/gluetun.env` into the resource can outlive a provider change. Check the deployed volume names and bind paths before backing up.
 
 ## Upgrades
 
-1. Read the release notes.
-2. Replace `compose.yml` and `compose.vpn.yml` with the new release's. Keep `.env`.
+1. Read the [release notes](https://github.com/dev-marzahn/omnarr/releases) of every release since yours. If your install includes Jellyfin, also read [Upgrading from a release that included Jellyfin](#upgrading-from-a-release-that-included-jellyfin).
+2. Replace `compose.yml` and `compose.vpn.yml`, or `compose.vpn.merged.yml` if you use that file, with the [latest release's](https://github.com/dev-marzahn/omnarr/releases/latest) in two cases: the notes ask for it, or `grep OMNARR_TAG compose.yml` finds nothing (search `compose.vpn.merged.yml` if you use that one). Files without `OMNARR_TAG`, such as those of 100.0.2, always run the one release they name. Keep `.env`.
 3. Run `docker compose pull && docker compose up -d --remove-orphans`.
 
-For a deployment from the `release` branch, redeploy instead of steps 2 and 3.
+For a [deployment from Git](#coolify-and-other-compose-front-ends), redeploy instead of steps 2 and 3. If `OMNARR_TAG` is set to an exact version, change or remove it first, as [Staying on an exact version](#staying-on-an-exact-version) describes.
 
 The web app is unreachable until the backend has applied the release, because Compose starts the web container only then. If the web container is up while the backend isn't, for example while the backend restarts, opening omnarr shows "Connecting to omnarr…" and, after 10 seconds, "Can't reach omnarr" with **Try again** (and **Change server** in the TV app). The page opens by itself once the backend answers.
 
-Any 100.x release upgrades to the latest. The files' pins are the tested set: you may pin other versions, at your own risk. A downgrade is a restore of the backup taken before the upgrade.
+Any 100.x release upgrades to the latest. The compose files pin NZBGet, qBittorrent and gluetun to the versions omnarr is tested with: you may pin others, at your own risk. A downgrade is a [restore](#backups) of the backup taken before the upgrade, running [the version it was made with](#running-the-version-of-a-backup).
 
 **Intros and credits.** After an upgrade, the worker reads the series and films already in your library once, in the background, to find their intros and credits. There is nothing to start, and later upgrades don't repeat it. Expect extra processor and disk activity for a while: an estimated 90 seconds of worker time per 100 episodes on an Apple M4 Max, longer on a slower server. omnarr queues at most 50 seasons and films every 5 minutes, about 600 an hour, so 3,000 films take about 5 hours. That puts little load on the server, because the worker reads only a film's chapters. New files go first, and you can use omnarr meanwhile. The Player's skip buttons appear season by season. If you restart omnarr, the check carries on. If a share was offline, omnarr queues its files again once it sees them; it looks every 6 hours.
 
+### Staying on an exact version
+
+Set `OMNARR_TAG` in `.env` to the version that System shows, for example `OMNARR_TAG=100.0.2`, and run `docker compose up -d`. For a deployment from Git, set it on the resource and redeploy. While it is set, `docker compose pull` or a redeploy doesn't update omnarr.
+
+To update, set `OMNARR_TAG` to a higher version, or remove it to run the newest release, and follow [Upgrades](#upgrades). Don't set a version lower than the one you run: a downgrade needs a [restore](#backups).
+
 ### Trying a canary or nightly
 
-A canary has the latest changes, before the end-to-end tests have run on them. A nightly is built overnight if there are changes, and only published if those tests pass. These steps are for an install folder, not for a deployment from the `release` branch, which has only the compose files of stable releases.
+A canary has the latest changes, before the end-to-end tests have run on them. A nightly is built overnight if there are changes, and only published if those tests pass. These steps are for an install folder, not for a deployment from Git.
 
 1. [Back up](#backups) the install and keep that copy. You need it to go back. The exports in `./backups` don't replace it, because omnarr keeps only the newest three.
 2. Replace `compose.yml` and `compose.vpn.yml`, or `compose.vpn.merged.yml` if you use that file, with the ones from the [canary](https://github.com/dev-marzahn/omnarr/releases/tag/canary) or [nightly](https://github.com/dev-marzahn/omnarr/releases/tag/nightly) release. Keep `.env`.
-3. Set `OMNARR_TAG=canary` or `OMNARR_TAG=nightly` in `.env`. Without it, these files run the stable release they name.
+3. Set `OMNARR_TAG=canary` or `OMNARR_TAG=nightly` in `.env`. Without it, these files run the newest 100.x release.
 4. Run `docker compose pull && docker compose up -d --remove-orphans`.
 
 **To update,** repeat steps 2 and 4. The release check doesn't work on a canary or nightly: System says "Up to date" even when a newer build or stable release is out. Watch the [releases page](https://github.com/dev-marzahn/omnarr/releases) instead.
@@ -122,13 +132,14 @@ A canary has the latest changes, before the end-to-end tests have run on them. A
 2. Run `docker compose down` in the install folder.
 3. List the install's volumes with `docker volume ls --filter 'name=^omnarr_'` and remove each one with `docker volume rm <name>`. The restore script stops without a message if one it needs to create still exists.
 4. Put the compose files, `.env`, `vpn/`, `definitions/` and `volume-backups/` from your copy back in the install folder. Leave the media folder (`data/` by default) in place.
-5. Run the script under "Restoring on a clean host" in [Backups](#backups).
+5. Set the version, as [Running the version of a backup](#running-the-version-of-a-backup) describes.
+6. Run the script under "Restoring on a clean host" in [Backups](#backups).
 
 **To move to a stable release or a nightly without a restore,** wait until it contains your build's commit. A higher version number isn't enough, because a release can be cut from a commit older than your canary.
 
-1. Find your version on System, for example `100.0.2+5.8607361a`. The part after the last dot is the commit.
-2. Open `https://github.com/dev-marzahn/omnarr/commit/<commit>`. Below the commit message, GitHub lists the tags that contain the commit. Continue only if the tag you want is there: `vX.Y.Z` for a stable release, or `nightly`.
-3. For a stable release, remove `OMNARR_TAG` from `.env` and follow the steps under [Upgrades](#upgrades). While `OMNARR_TAG` is set, new compose files don't change which omnarr version runs. For a nightly, set `OMNARR_TAG=nightly` and repeat steps 2 and 4 of the switch above.
+1. Find your version on System, for example `100.0.2+70.bf58534`. The part after the last dot is the commit.
+2. Open `https://github.com/dev-marzahn/omnarr/commit/<commit>`. Below the commit message, GitHub lists the tags that contain the commit. Continue only if the tag you want is there: the `vX.Y.Z` of the [latest release](https://github.com/dev-marzahn/omnarr/releases/latest), or `nightly`.
+3. For the latest release, remove `OMNARR_TAG` from `.env`, replace the compose files with that release's, and run `docker compose pull && docker compose up -d --remove-orphans`. For a nightly, set `OMNARR_TAG=nightly` and repeat steps 2 and 4 of the switch above.
 
 ### Upgrading from a release that included Jellyfin
 
@@ -138,7 +149,7 @@ Keep `jellyfin-config` until you finish the import. Stop Jellyfin. In **Settings
 
 | What | Where | Back up | Why |
 | --- | --- | --- | --- |
-| Compose files and `.env` | the install folder | yes | The pins and your settings. |
+| Compose files and `.env` | the install folder | yes | The services and your settings. |
 | Convex data | `omnarr_convex-data` | yes | The library, settings, accounts and the backend's credentials. |
 | Backend secrets | `omnarr_backend-secrets` | yes, always with the Convex data | They encrypt Better Auth's keys, and hold the worker token, the stream signing key and the generated setup password. |
 | Stream secret | `omnarr_stream-secrets` | no | `setup` copies the signing key there from the backend secrets on every `up`. |
@@ -152,7 +163,7 @@ Keep `jellyfin-config` until you finish the import. Stop Jellyfin. In **Settings
 | Fingerprint cache | `fingerprints/` in the media folder (`/data/fingerprints`) | no | Sound fingerprints for finding intros and credits. The files in it are safe to delete: the worker makes the ones it needs again. If you delete the folder itself, run `docker compose up -d` so `setup` creates it again. |
 | Exports | `./backups` | copy off the host, encrypted | They hold secrets in plain text. |
 
-**Backing up.** Use Bash and `jq` in the install folder on the Docker host. Stop the stack for a consistent copy. Use a fresh `volume-backups` directory each time. This saves the named volumes in the active layout, including the stream secret.
+**Backing up.** Use Bash and `jq` in the install folder on the Docker host, while omnarr runs. The script stops the stack for a consistent copy. Use a fresh `volume-backups` directory each time. This saves the named volumes in the active layout, including the stream secret, and writes the running omnarr version and images to `volume-backups/images.txt`.
 
 ```bash
 (
@@ -161,6 +172,13 @@ Keep `jellyfin-config` until you finish the import. Stop Jellyfin. In **Settings
   mkdir volume-backups
   image=$(docker compose config --format json | jq -er '.services.worker.image')
   volumes=$(docker compose config --format json | jq -er '.volumes[].name')
+  for s in backend worker web; do
+    container=$(docker compose ps -aq "$s")
+    version=$(docker inspect --format '{{index .Config.Labels "org.opencontainers.image.version"}}' "$container")
+    id=$(docker inspect --format '{{.Image}}' "$container")
+    digest=$(docker image inspect --format '{{index .RepoDigests 0}}' "$id" 2>/dev/null || echo "$id")
+    echo "$s $version ghcr.io/dev-marzahn/omnarr-$s@${digest##*@}"
+  done > volume-backups/images.txt
   docker compose stop
   for v in $volumes; do
     docker volume inspect "$v" >/dev/null
@@ -170,9 +188,11 @@ Keep `jellyfin-config` until you finish the import. Stop Jellyfin. In **Settings
 )
 ```
 
-On error, keep the stack stopped and discard the incomplete backup. Copy the install folder and any external media you want to keep while stopped, as root, because only root can read `backups/` and only root and `PUID` the files in `vpn/`, then run `docker compose up -d`. Encrypt the copies.
+If `mkdir` fails because `volume-backups` exists, move that earlier backup elsewhere and run the script again. After any other error, delete the incomplete `volume-backups`, fix the cause and run the script again. The script can fail before or after it stops the stack: `docker compose ps` shows whether omnarr still runs, and `docker compose up -d` starts it if you don't retry at once.
 
-**Restoring on a clean host.** Use a trusted backup, the same Compose project name and layout, and no existing volumes for that project. Restore the folder and media first. Run this in the install folder:
+After the script succeeds, copy the install folder and any external media you want to keep while stopped, as root, because only root can read `backups/` and only root and `PUID` the files in `vpn/`, then run `docker compose up -d`. Encrypt the copies.
+
+**Restoring on a clean host.** Use a trusted backup, the same Compose project name and layout, and no existing volumes for that project. Restore the folder and media first, then [set the version of the backup](#running-the-version-of-a-backup). Run this in the install folder:
 
 ```bash
 (
@@ -195,10 +215,24 @@ On error, keep the stack stopped and discard the incomplete backup. Copy the ins
 **Restoring Convex from an export** in `./backups`, for a downgrade or a lost Convex volume:
 
 1. Run `docker compose down`. Keep the original volumes and the matching backend secrets.
-2. Use the export's release files. In the top-level `volumes` section of the active base compose file, give `convex-data` a `name:` set to an unused Docker volume name. Check with `docker volume ls`. An upgrade replaces the compose file, so set this name again in the new one before you start it. Without it, the backend uses the original volume.
-3. Set `CONVEX_RELEASE_SNAPSHOT=/backups/<file>.zip` in `.env` with the export's filename. Run `docker compose up -d`, check the backend logs and your library, then remove the snapshot setting. If the restore fails, stop the stack before investigating. The original Convex volume stays intact.
+2. Find the version the export was made with in its filename, `<date>-<time>-<from>-to-<to>.zip`: it is `<from>`. Use the compose files of [that release](https://github.com/dev-marzahn/omnarr/releases), or for a canary or nightly the ones in the repository at its commit, and [set that version](#running-the-version-of-a-backup).
+3. In the top-level `volumes` section of the active base compose file, give `convex-data` a `name:` set to an unused Docker volume name. Check with `docker volume ls`. If you replace the compose file later, set this name again in the new one before you start it. Without it, the backend uses the original volume.
+4. Set `CONVEX_RELEASE_SNAPSHOT=/backups/<file>.zip` in `.env` with the export's filename. Run `docker compose up -d`, check the backend logs and your library, then remove the snapshot setting. If the restore fails, stop the stack before investigating. The original Convex volume stays intact.
 
 Scan for files imported since the export. Startup reconciliation reports unmatched client items as `orphanClientItem` and leaves them in the client.
+
+### Running the version of a backup
+
+Without an exact version, the compose files run the newest 100.x release or, with `OMNARR_TAG=canary` or `nightly`, that channel's newest build. Before you start restored data, set the version it was made with. For a backup of the volumes, it is the second word of each line in `volume-backups/images.txt`. For an export, it is in the filename.
+
+- **A release, `X.Y.Z`:** set `OMNARR_TAG=X.Y.Z` in `.env`, or on the resource for a deployment from Git, in place of any other `OMNARR_TAG`. Compose files without `OMNARR_TAG`, such as those of 100.0.2, already name their version.
+- **A canary or nightly, `X.Y.Z+<number>.<commit>`:** it has no image tag of its own. In the compose files, replace the value of each omnarr `image:` with the image of that version: `backend` and `web` have their own, and `setup`, `worker` and `stream` use the worker's. Where you find the three images depends on `volume-backups/images.txt`, which describes the volume backup next to it, not an export:
+  - If the second word of its lines is exactly the version you are restoring, use the images in it.
+  - If it names another version, or there is no such file, open the canary or nightly run of that commit under [Actions](https://github.com/dev-marzahn/omnarr/actions). Its summary lists the three images. If a run's summary has no such list, sign in to GitHub and search the log of each of its `Build omnarr-<name>` jobs for `containerimage.digest`: the image is `ghcr.io/dev-marzahn/omnarr-<name>@<digest>`.
+
+Check with `docker compose config --images`, which lists the images that `docker compose up` starts. Each omnarr image must name the release's version, or have the digest of the image you chose.
+
+To update again later, remove `OMNARR_TAG`, or set it back to the channel, and follow [Upgrades](#upgrades) or the update steps of [the channel](#trying-a-canary-or-nightly).
 
 ## Forgotten password
 
