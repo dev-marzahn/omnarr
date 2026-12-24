@@ -179,7 +179,7 @@
     "@convex-dev/migrations": "^0.3.8",
     "@convex-dev/workflow": "0.5.1",
     "@convex-dev/workpool": "0.5.1",
-    "@ctrl/video-filename-parser": "5.13.1",
+    "@ctrl/video-filename-parser": "5.14.7",
     "@dev-marzahn/convex-release": "100.3.0",
     "@dev-marzahn/convex-workflow-migrations": "^101.0.0",
     "@edge-runtime/vm": "5.0.0",
@@ -338,7 +338,7 @@
 
     "@csstools/css-tokenizer": ["@csstools/css-tokenizer@4.0.2", "", {}, "sha512-OoKoR0f76dCY666JlcbhmVTs2drYj1GUXZTYTcbUgJjh9Nv41aFfZ21bPQTERm5+L5cBDo466NltB2lplS5GBw=="],
 
-    "@ctrl/video-filename-parser": ["@ctrl/video-filename-parser@5.13.1", "", {}, "sha512-h9cKWOMVq17Kn0OkWWi6r+ljDIRYrfaNEFJqUXybxaOiTvSPhvWm0ZOtqhJqapjf40JjAuY9iHKV6J/hzCyz3Q=="],
+    "@ctrl/video-filename-parser": ["@ctrl/video-filename-parser@5.14.7", "", {}, "sha512-78GrSPSrxz/hkD3Nag8UQKMi799PlTWNvGtKpkR7/60D1F7TNrY2Xpkfq6c5brjZEOYHrE2hdJgn+YCzXp+UvQ=="],
 
     "@dev-marzahn/convex-release": ["@dev-marzahn/convex-release@100.3.0", "", { "dependencies": { "@clack/prompts": "^1.9.0", "@faker-js/faker": "^10.6.0", "commander": "^15.1.0" }, "peerDependencies": { "@convex-dev/migrations": "^0.3.8", "convex": "^1.50.0" }, "bin": { "convex-release": "dist/cli.mjs" } }, "sha512-ZUxcg9Yq4WL8hDDNwB6p3S36FHzAQXVzMhG3prde9hVqDd59FBys6XCwvpR+HQpwM27IXK/owyQoayDrq5L3lw=="],
 
