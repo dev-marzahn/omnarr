@@ -56,7 +56,7 @@
     "@nuxt/ui": "^4.12.2",
     "@types/node": "^26.6.6",
     "@vitest/coverage-v8": "5.1.2",
-    "auth": "1.7.31",
+    "auth": "1.7.32",
     "better-auth": "1.7.31",
     "convex": "^1.50.0",
     "convex-helpers": "^0.1.135",
