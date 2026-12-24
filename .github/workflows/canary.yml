@@ -5,9 +5,7 @@ on:
     branches: [main]
   workflow_dispatch:
 
-permissions:
-  contents: read
-  packages: write
+permissions: {}
 
 concurrency:
   group: canary-${{ github.ref }}
@@ -16,84 +14,89 @@ concurrency:
 jobs:
   version:
     if: github.ref == 'refs/heads/main'
-    uses: dev-marzahn/conventions/.github/workflows/prerelease-version.yml@107.0.0
-
-  tv-walk:
-    name: Walk through the TV app
     permissions:
       contents: read
-    uses: dev-marzahn/conventions/.github/workflows/smoke.yml@107.0.0
+    uses: dev-marzahn/conventions/.github/workflows/prerelease-version.yml@107.2.0
+
+  walk:
+    permissions:
+      contents: read
+    uses: dev-marzahn/conventions/.github/workflows/smoke.yml@107.2.0
     with:
       channel: canary
       application-id: dev.marzahn.omnarr.tv
       smoke-task: ':smoke-test:connectedSmokeAndroidTest'
       working-directory: apps/android
 
-  build:
+  images:
     needs: version
-    uses: ./.github/workflows/_build-images.yml
-    with:
-      version: ${{ needs.version.outputs.version }}
-    secrets: inherit
-
-  build-android:
-    name: Build Android TV APK
-    needs: version
-    runs-on: ubuntu-latest
-    environment: canary
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-      - uses: dev-marzahn/conventions/.github/android-signing@107.0.0
-        env:
-          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
-          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
-          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
-          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
-      - uses: ./.github/actions/build-android-apk
-        env:
-          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
-          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
-          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
-        with:
-          version: ${{ needs.version.outputs.version }}
-          artifact-suffix: canary
-
-  assets:
-    needs: [build, build-android]
     permissions:
       contents: read
-    outputs:
-      images: ${{ steps.assets.outputs.images }}
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-      - uses: ./.github/actions/setup-workspace
-      - uses: ./.github/actions/channel-assets
-        id: assets
-        with:
-          channel: canary
-          backend: ${{ needs.build.outputs.omnarr-backend }}
-          worker: ${{ needs.build.outputs.omnarr-worker }}
-          web: ${{ needs.build.outputs.omnarr-web }}
+      packages: write
+    uses: dev-marzahn/conventions/.github/workflows/docker-images.yml@107.2.0
+    with:
+      version: ${{ needs.version.outputs.version }}
+      channel: canary
+      images: |
+        [
+          {
+            "name": "omnarr-backend",
+            "dockerfile": "packages/backend/Dockerfile",
+            "build-secret-id": "tmdb_token"
+          },
+          {
+            "name": "omnarr-worker",
+            "dockerfile": "apps/worker/Dockerfile"
+          },
+          {
+            "name": "omnarr-web",
+            "dockerfile": "apps/web/Dockerfile"
+          }
+        ]
+    secrets:
+      build-secret: ${{ secrets.TMDB_TOKEN }}
+
+  apk:
+    needs: version
+    permissions:
+      contents: read
+    uses: dev-marzahn/conventions/.github/workflows/android-apk.yml@107.2.0
+    with:
+      app-name: omnarr-tv
+      version: ${{ needs.version.outputs.version }}
+      channel: canary
+      apk-task: ':app:assembleRelease'
+      app-directory: app
+      working-directory: apps/android
+    secrets:
+      ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+      ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+      ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+      ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
 
   publish:
     name: Publish canary
-    needs: [version, tv-walk, assets]
+    needs: [version, walk, images, apk]
+    if: needs.apk.outputs.built == 'true'
     permissions:
       contents: write
-    uses: dev-marzahn/conventions/.github/workflows/publish-prerelease.yml@107.0.0
+    uses: dev-marzahn/conventions/.github/workflows/publish-prerelease.yml@107.2.0
     with:
       channel: canary
       built-version: ${{ needs.version.outputs.version }}
-      assets-artifact: channel-assets
-      extra-notes: images.md
+      assets-artifact: android-apk
+      required-assets: omnarr-tv-canary.apk
+      repo-files: |
+        compose.yml
+        compose.vpn.yml
+        compose.vpn.merged.yml
+        .env.example
 
-  tag-images:
-    needs: [assets, publish]
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-      - uses: ./.github/actions/tag-channel-images
-        with:
-          channel: canary
-          images: ${{ needs.assets.outputs.images }}
+  image-tags:
+    needs: publish
+    permissions:
+      contents: read
+      packages: write
+    uses: dev-marzahn/conventions/.github/workflows/tag-docker-images.yml@107.2.0
+    with:
+      channel: canary

@@ -5,162 +5,47 @@ on:
     - cron: '0 3 * * *'
   workflow_dispatch:
 
-permissions:
-  contents: read
-  packages: write
-  actions: read
+permissions: {}
 
 concurrency:
   group: nightly
   cancel-in-progress: false
 
-env:
-  REGISTRY: ghcr.io/dev-marzahn
-  CHANNEL: nightly
-
 jobs:
-  plan:
-    name: Check main and plan heavy suites
-    runs-on: ubuntu-latest
-    outputs:
-      run: ${{ steps.check.outputs.run }}
-      matrix: ${{ steps.matrix.outputs.matrix }}
-      from_version: ${{ steps.from.outputs.version }}
-    steps:
-      - name: Require main branch
-        run: |
-          if [ "$GITHUB_REF" != refs/heads/main ]; then
-            echo "Nightly runs on main only, not $GITHUB_REF."
-            exit 1
-          fi
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
-        with:
-          node-version: 24
-      - name: Check whether main moved since the last nightly
-        id: check
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          node scripts/ci-nightly.ts should-run-nightly \
-            --repo "$GITHUB_REPOSITORY" \
-            --sha "$GITHUB_SHA" \
-            --run-id "$GITHUB_RUN_ID" \
-            --github-output "$GITHUB_OUTPUT"
-      - name: Discover e2e scenarios
-        id: matrix
-        if: steps.check.outputs.run == 'true'
-        run: node scripts/ci-nightly.ts e2e-matrix --github-output "$GITHUB_OUTPUT"
-      - name: Find previous real release
-        id: from
-        if: steps.check.outputs.run == 'true'
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          version=$(node scripts/ci-nightly.ts previous-release --strip-v)
-          test -n "$version" || { echo '::error::No stable release found for stackUpgrade'; exit 1; }
-          echo "version=$version" >> "$GITHUB_OUTPUT"
+  suites:
+    if: github.ref == 'refs/heads/main'
+    permissions:
+      actions: read
+      contents: read
+    uses: dev-marzahn/conventions/.github/workflows/command-nightly.yml@107.2.0
+    with:
+      bun-version: '1.4.4'
+      node-version: '24'
+      jobs-command: node e2e/nightly-jobs.ts
+
+  tv-app:
+    if: github.ref == 'refs/heads/main'
+    permissions:
+      actions: read
+      contents: read
+    uses: dev-marzahn/conventions/.github/workflows/nightly.yml@107.2.0
+    with:
+      heavy-test-task: testDebugUnitTest
+      working-directory: apps/android
 
   version:
-    needs: plan
-    if: needs.plan.outputs.run == 'true'
-    uses: dev-marzahn/conventions/.github/workflows/prerelease-version.yml@107.0.0
-
-  build:
-    needs: version
-    uses: ./.github/workflows/_build-images.yml
-    with:
-      version: ${{ needs.version.outputs.version }}
-    secrets: inherit
-
-  worker-image:
-    name: Worker image and its tests
-    needs: plan
-    if: needs.plan.outputs.run == 'true'
-    runs-on: ubuntu-latest
-    timeout-minutes: 20
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-      - uses: ./.github/actions/setup-workspace
-      - name: Build and test worker image
-        run: |
-          set -o pipefail
-          mkdir -p "$RUNNER_TEMP/worker-junit"
-          chmod 777 "$RUNNER_TEMP/worker-junit"
-          docker build -f apps/worker/Dockerfile --target test -t omnarr-worker-test:nightly .
-          docker run --rm \
-            -v "$RUNNER_TEMP/worker-junit:/reports" \
-            omnarr-worker-test:nightly \
-            /src/apps/worker/node_modules/.bin/vp test run --reporter=default --reporter=junit --outputFile=/reports/junit.xml \
-            2>&1 | tee "$RUNNER_TEMP/worker.log"
-      - if: failure()
-        uses: ./.github/actions/report-nightly-failure
-        with:
-          job: Worker image and its tests
-          artifact-name: worker-image
-          junit-dir: ${{ runner.temp }}/worker-junit
-          log-path: ${{ runner.temp }}/worker.log
-
-  smoke:
-    name: Deploy and worker handshake
-    needs: plan
-    if: needs.plan.outputs.run == 'true'
-    runs-on: ubuntu-latest
-    timeout-minutes: 20
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-      - uses: ./.github/actions/setup-workspace
-      - run: bun run build
-      - name: Run deploy smoke test
-        run: |
-          set -o pipefail
-          bun run smoke 2>&1 | tee "$RUNNER_TEMP/smoke.log"
-      - if: failure()
-        uses: ./.github/actions/report-nightly-failure
-        with:
-          job: Deploy and worker handshake
-          artifact-name: smoke
-          log-path: ${{ runner.temp }}/smoke.log
-
-  build-android:
-    name: Android TV APK and unit tests
-    needs: version
-    runs-on: ubuntu-latest
-    environment: canary
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-      - uses: ./.github/actions/setup-workspace
-      - uses: dev-marzahn/conventions/.github/android-signing@107.0.0
-        env:
-          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
-          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
-          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
-          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
-      - uses: ./.github/actions/build-android-apk
-        env:
-          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
-          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
-          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
-        with:
-          version: ${{ needs.version.outputs.version }}
-          artifact-suffix: ${{ env.CHANNEL }}
-          tasks: testDebugUnitTest detektNonDebug assembleRelease
-          log-path: ${{ runner.temp }}/android.log
-      - if: failure()
-        uses: ./.github/actions/report-nightly-failure
-        with:
-          job: Android TV APK and unit tests
-          artifact-name: android
-          junit-dir: apps/android/app/build/test-results/testDebugUnitTest
-          log-path: ${{ runner.temp }}/android.log
-
-  tv-walk:
-    name: Walk through the TV app
-    needs: plan
-    if: needs.plan.outputs.run == 'true'
+    needs: [suites, tv-app]
+    if: needs.suites.outputs.tested == 'true' && needs.tv-app.outputs.tested == 'true'
     permissions:
       contents: read
-    uses: dev-marzahn/conventions/.github/workflows/smoke.yml@107.0.0
+    uses: dev-marzahn/conventions/.github/workflows/prerelease-version.yml@107.2.0
+
+  walk:
+    needs: [suites, tv-app]
+    if: needs.suites.outputs.tested == 'true' && needs.tv-app.outputs.tested == 'true'
+    permissions:
+      contents: read
+    uses: dev-marzahn/conventions/.github/workflows/smoke.yml@107.2.0
     with:
       channel: nightly
       application-id: dev.marzahn.omnarr.tv
@@ -168,141 +53,100 @@ jobs:
       monkey-events: 500
       working-directory: apps/android
 
-  e2e:
-    name: End-to-end (${{ matrix.scenario }})
-    needs: plan
-    if: needs.plan.outputs.run == 'true'
-    runs-on: ubuntu-latest
-    timeout-minutes: 45
-    strategy:
-      fail-fast: false
-      matrix:
-        include: ${{ fromJSON(needs.plan.outputs.matrix) }}
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with:
-          fetch-depth: ${{ matrix.scenario == 'tv' && '0' || '1' }}
-      - uses: ./.github/actions/setup-workspace
-      - if: matrix.kind == 'ui' || matrix.kind == 'screenshot'
-        run: e2e/node_modules/.bin/playwright install --with-deps chromium
-      - name: Run ${{ matrix.scenario }} scenario
-        run: |
-          set -o pipefail
-          node e2e/run.ts "${{ matrix.scenario }}" 2>&1 | tee "$RUNNER_TEMP/e2e.log"
-      - if: failure()
-        uses: ./.github/actions/report-nightly-failure
-        with:
-          job: End-to-end (${{ matrix.scenario }})
-          artifact-name: e2e-${{ matrix.scenario }}
-          log-path: ${{ runner.temp }}/e2e.log
-      - if: failure()
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
-        with:
-          name: e2e-${{ matrix.scenario }}-failure
-          path: e2e/artifacts/
-          if-no-files-found: warn
-          retention-days: 14
-
-  stack-upgrade:
-    name: End-to-end (stackUpgrade)
-    needs: [plan, version, build]
-    if: needs.plan.outputs.run == 'true'
-    runs-on: ubuntu-latest
-    timeout-minutes: 90
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with:
-          fetch-depth: 0
-      - uses: ./.github/actions/setup-workspace
-      - uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9
-        with:
-          registry: ghcr.io
-          username: ${{ github.actor }}
-          password: ${{ secrets.GITHUB_TOKEN }}
-      - name: Run stackUpgrade from previous release
-        env:
-          E2E_FROM_VERSION: ${{ needs.plan.outputs.from_version }}
-          E2E_TO_VERSION: ${{ needs.version.outputs.version }}
-          E2E_TO_BACKEND_IMAGE: ${{ env.REGISTRY }}/omnarr-backend@${{ needs.build.outputs.omnarr-backend }}
-          E2E_TO_WORKER_IMAGE: ${{ env.REGISTRY }}/omnarr-worker@${{ needs.build.outputs.omnarr-worker }}
-          E2E_TO_WEB_IMAGE: ${{ env.REGISTRY }}/omnarr-web@${{ needs.build.outputs.omnarr-web }}
-        run: |
-          set -o pipefail
-          node e2e/run.ts stackUpgrade 2>&1 | tee "$RUNNER_TEMP/stack-upgrade.log"
-      - if: failure()
-        uses: ./.github/actions/report-nightly-failure
-        with:
-          job: End-to-end (stackUpgrade)
-          artifact-name: stack-upgrade
-          log-path: ${{ runner.temp }}/stack-upgrade.log
-      - if: failure()
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
-        with:
-          name: e2e-stackUpgrade-failure
-          path: e2e/artifacts/
-          if-no-files-found: warn
-          retention-days: 14
-
-  assets:
-    needs: [build, worker-image, smoke, build-android, e2e, stack-upgrade]
+  images:
+    needs: version
     permissions:
       contents: read
-    outputs:
-      images: ${{ steps.assets.outputs.images }}
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-      - uses: ./.github/actions/setup-workspace
-      - uses: ./.github/actions/channel-assets
-        id: assets
-        with:
-          channel: ${{ env.CHANNEL }}
-          backend: ${{ needs.build.outputs.omnarr-backend }}
-          worker: ${{ needs.build.outputs.omnarr-worker }}
-          web: ${{ needs.build.outputs.omnarr-web }}
+      packages: write
+    uses: dev-marzahn/conventions/.github/workflows/docker-images.yml@107.2.0
+    with:
+      version: ${{ needs.version.outputs.version }}
+      channel: nightly
+      images: |
+        [
+          {
+            "name": "omnarr-backend",
+            "dockerfile": "packages/backend/Dockerfile",
+            "build-secret-id": "tmdb_token"
+          },
+          {
+            "name": "omnarr-worker",
+            "dockerfile": "apps/worker/Dockerfile"
+          },
+          {
+            "name": "omnarr-web",
+            "dockerfile": "apps/web/Dockerfile"
+          }
+        ]
+    secrets:
+      build-secret: ${{ secrets.TMDB_TOKEN }}
+
+  upgrade:
+    needs: [version, images]
+    permissions:
+      actions: read
+      contents: read
+    uses: dev-marzahn/conventions/.github/workflows/command-nightly.yml@107.2.0
+    with:
+      bun-version: '1.4.4'
+      node-version: '24'
+      jobs: |
+        [
+          {
+            "name": "End-to-end (stackUpgrade)",
+            "run": "node e2e/run.ts stackUpgrade",
+            "env": {
+              "E2E_FROM_VERSION": "stable",
+              "E2E_TO_VERSION": ${{ toJSON(needs.version.outputs.version) }},
+              "E2E_TO_IMAGES": ${{ toJSON(needs.images.outputs.images) }}
+            },
+            "timeout-minutes": 90,
+            "junit": ["e2e/artifacts/stackUpgrade.junit.xml"],
+            "failure-artifacts": ["e2e/artifacts"]
+          }
+        ]
+
+  apk:
+    needs: version
+    permissions:
+      contents: read
+    uses: dev-marzahn/conventions/.github/workflows/android-apk.yml@107.2.0
+    with:
+      app-name: omnarr-tv
+      version: ${{ needs.version.outputs.version }}
+      channel: nightly
+      apk-task: ':app:assembleRelease'
+      app-directory: app
+      working-directory: apps/android
+    secrets:
+      ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+      ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+      ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+      ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
 
   publish:
     name: Publish nightly
-    needs: [version, tv-walk, assets]
+    needs: [version, walk, upgrade, apk]
+    if: needs.upgrade.outputs.tested == 'true' && needs.apk.outputs.built == 'true'
     permissions:
       contents: write
-    uses: dev-marzahn/conventions/.github/workflows/publish-prerelease.yml@107.0.0
+    uses: dev-marzahn/conventions/.github/workflows/publish-prerelease.yml@107.2.0
     with:
       channel: nightly
       built-version: ${{ needs.version.outputs.version }}
-      assets-artifact: channel-assets
-      extra-notes: images.md
+      assets-artifact: android-apk
+      required-assets: omnarr-tv-nightly.apk
+      repo-files: |
+        compose.yml
+        compose.vpn.yml
+        compose.vpn.merged.yml
+        .env.example
 
-  tag-images:
-    needs: [assets, publish]
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-      - uses: ./.github/actions/tag-channel-images
-        with:
-          channel: nightly
-          images: ${{ needs.assets.outputs.images }}
-
-  summary:
-    name: Nightly failure summary
-    needs: [plan, build, worker-image, smoke, build-android, tv-walk, e2e, stack-upgrade]
-    if: always() && needs.plan.outputs.run == 'true' && contains(needs.*.result, 'failure')
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-      - uses: ./.github/actions/setup-workspace
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
-        with:
-          pattern: nightly-failures-*
-          path: ${{ runner.temp }}/failures
-          merge-multiple: true
-      - name: Write failing tests to run summary
-        env:
-          BUILD_RESULT: ${{ needs.build.result }}
-          TV_WALK_RESULT: ${{ needs.tv-walk.result }}
-        run: |
-          failed_jobs=$(jq -cn '{"Build images": env.BUILD_RESULT, "Walk through the TV app": env.TV_WALK_RESULT} | [to_entries[] | select(.value == "failure") | .key]')
-          node scripts/ci-failures.ts format-summary \
-            --dir "$RUNNER_TEMP/failures" \
-            --failed-jobs "$failed_jobs" \
-            --summary "$GITHUB_STEP_SUMMARY"
+  image-tags:
+    needs: publish
+    permissions:
+      contents: read
+      packages: write
+    uses: dev-marzahn/conventions/.github/workflows/tag-docker-images.yml@107.2.0
+    with:
+      channel: nightly

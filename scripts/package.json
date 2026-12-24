@@ -9,7 +9,6 @@
   },
   "dependencies": {
     "@omnarr/contracts": "workspace:*",
-    "fast-xml-parser": "catalog:",
     "yaml": "catalog:"
   },
   "devDependencies": {

@@ -3,9 +3,9 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-import { afterEach, describe, expect, test } from 'vite-plus/test';
+import { afterEach, describe, expect, test, vi } from 'vite-plus/test';
 
-import { archive } from './releases.ts';
+import { archive, lastStableVersion, publishedImages, toRelease } from './releases.ts';
 
 const dirs: string[] = [];
 const track = (dir: string) => {
@@ -14,6 +14,7 @@ const track = (dir: string) => {
 };
 
 afterEach(() => {
+  vi.unstubAllEnvs();
   for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true });
 });
 
@@ -27,6 +28,43 @@ function initRepo(): string {
   execFileSync('git', ['commit', '-m', 'init'], { cwd: repo, stdio: 'pipe' });
   return repo;
 }
+
+test('an upgrade starts from the highest stable release in the history, never a prerelease or a channel', () => {
+  const repo = initRepo();
+  for (const tag of ['v100.9.0', 'v100.10.0', 'v101.0.0-p1', 'canary', 'nightly']) execFileSync('git', ['tag', tag], { cwd: repo, stdio: 'pipe' });
+  expect(lastStableVersion(repo)).toBe('100.10.0');
+});
+
+describe('publishedImages', () => {
+  const published = ['backend', 'worker', 'web'].map((name) => ({
+    image: `ghcr.io/dev-marzahn/omnarr-${name}`,
+    'tag-suffix': '',
+    digest: `sha256:${name}`,
+  }));
+
+  test('takes each image by its digest', () => {
+    expect(publishedImages(JSON.stringify(published))).toEqual({
+      backend: 'ghcr.io/dev-marzahn/omnarr-backend@sha256:backend',
+      worker: 'ghcr.io/dev-marzahn/omnarr-worker@sha256:worker',
+      web: 'ghcr.io/dev-marzahn/omnarr-web@sha256:web',
+    });
+  });
+
+  test('refuses a list without one of the three images', () => {
+    expect(() => publishedImages(JSON.stringify(published.slice(1)))).toThrow(/no omnarr-backend/);
+  });
+
+  test('refuses an image without a digest', () => {
+    const [backend, worker, web] = published;
+    expect(() => publishedImages(JSON.stringify([backend, worker, { image: web!.image }]))).toThrow(/no omnarr-web/);
+  });
+});
+
+test('an empty list of published images is refused, never replaced by a local build', () => {
+  vi.stubEnv('E2E_TO_IMAGES', '');
+  vi.stubEnv('PATH', '');
+  expect(() => toRelease()).toThrow(SyntaxError);
+});
 
 describe('archive', () => {
   test('fails with a message naming the commit when the commit is missing from the checkout', () => {
