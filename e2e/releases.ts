@@ -62,7 +62,9 @@ export async function publishedRelease(version: string): Promise<Release> {
   const dir = mkdtempSync(join(tmpdir(), `omnarr-release-${version}-`));
   for (const file of ['compose.yml', 'compose.vpn.yml']) writeFileSync(join(dir, file), await releaseFile(version, file));
   const compose = readFileSync(join(dir, 'compose.yml'), 'utf8');
-  const images = imagesFrom(`release v${version}'s compose.yml`, (name) => new RegExp(`image:\\s*(\\S*/${name}:\\S+)`).exec(compose)?.[1]);
+  const images = imagesFrom(`release v${version}'s compose.yml`, (name) =>
+    new RegExp(`image:\\s*(\\S*/${name}:\\S+)`).exec(compose)?.[1]?.replace(/\$\{OMNARR_TAG:-[^}]*\}/, version),
+  );
   return { version, dir, images };
 }
 

@@ -1,9 +1,3 @@
-// Writes compose.vpn.merged.yml: compose.yml with compose.vpn.yml merged over
-// it, the VPN layout in one file for a front end that deploys a single compose
-// file and ignores COMPOSE_FILE (Coolify). The two source files stay the ones
-// to edit; `bun run ready` fails while the merged file is out of date, and the
-// release workflow runs this after it pins compose.yml.
-//
 //   node scripts/merge-vpn-compose.ts
 //
 // The merge is Compose's for the shapes compose.vpn.yml uses: mappings merge by

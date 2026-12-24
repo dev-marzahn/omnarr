@@ -148,7 +148,7 @@ services:
 
 describe('the shipped files', () => {
   const DIGEST = '@sha256:' + 'a'.repeat(64);
-  const TAG = '${OMNARR_TAG:-0.1.0}';
+  const TAG = '${OMNARR_TAG:-100}';
   const SHIPPED = `
 services:
   setup:
@@ -204,19 +204,28 @@ services:
     expect(imageViolations(SHIPPED, VPN.replace(DIGEST, ''))).toEqual(['gluetun: image qmcgaw/gluetun:v3.41.3 has no @sha256: digest']);
   });
 
-  test.each(['0.1.0', `0.1.0${DIGEST}`, '${OMNARR_TAG}', '${OMNARR_TAG-0.1.0}', '${OMNARR_TAG:-}', '${WEB_TAG:-0.1.0}'])(
-    'fails an omnarr image that OMNARR_TAG cannot move off its default: %s',
-    (tag) => {
-      const image = `ghcr.io/dev-marzahn/omnarr-web:${tag}`;
-      expect(imageViolations(SHIPPED.replace(`omnarr-web:${TAG}`, `omnarr-web:${tag}`))).toEqual([
-        `web: image ${image} doesn't take its tag from \${OMNARR_TAG:-<version>}`,
-      ]);
-    },
-  );
+  test.each([
+    '100',
+    `100${DIGEST}`,
+    '${OMNARR_TAG}',
+    '${OMNARR_TAG-100}',
+    '${OMNARR_TAG:-}',
+    '${WEB_TAG:-100}',
+    '${OMNARR_TAG:-100.0.2}',
+    `\${OMNARR_TAG:-100${DIGEST}}`,
+    `\${OMNARR_TAG:-100.0.2${DIGEST}}`,
+    `\${OMNARR_TAG:-100}${DIGEST}`,
+    '${OMNARR_TAG:-nightly}',
+  ])('fails an omnarr image that OMNARR_TAG cannot choose or that does not default to a version line: %s', (tag) => {
+    const image = `ghcr.io/dev-marzahn/omnarr-web:${tag}`;
+    expect(imageViolations(SHIPPED.replace(`omnarr-web:${TAG}`, () => `omnarr-web:${tag}`))).toEqual([
+      `web: image ${image} doesn't take its tag from \${OMNARR_TAG:-<major version>}`,
+    ]);
+  });
 
   test('fails omnarr images with different default tags', () => {
-    expect(imageViolations(SHIPPED.replace(`omnarr-web:${TAG}`, 'omnarr-web:${OMNARR_TAG:-0.2.0}'))).toEqual([
-      "web: image ghcr.io/dev-marzahn/omnarr-web:${OMNARR_TAG:-0.2.0} doesn't default to 0.1.0 like the other omnarr images",
+    expect(imageViolations(SHIPPED.replace(`omnarr-web:${TAG}`, 'omnarr-web:${OMNARR_TAG:-101}'))).toEqual([
+      "web: image ghcr.io/dev-marzahn/omnarr-web:${OMNARR_TAG:-101} doesn't default to 100 like the other omnarr images",
     ]);
   });
 

@@ -173,9 +173,9 @@ export function shippedPortViolations(compose: unknown, file: string, layout: La
   return violations;
 }
 
-export const REGISTRY = 'ghcr.io/dev-marzahn';
-export const PROJECT_IMAGES = ['omnarr-backend', 'omnarr-worker', 'omnarr-web'] as const;
-const SELECTABLE_IMAGE = new RegExp(`^${REGISTRY}/(?:${PROJECT_IMAGES.join('|')}):\\$\\{OMNARR_TAG:-([\\w.-]+)(?:@sha256:[0-9a-f]{64})?\\}$`);
+const REGISTRY = 'ghcr.io/dev-marzahn';
+const PROJECT_IMAGES = ['omnarr-backend', 'omnarr-worker', 'omnarr-web'];
+const SELECTABLE_IMAGE = new RegExp(`^${REGISTRY}/(?:${PROJECT_IMAGES.join('|')}):\\$\\{OMNARR_TAG:-(\\d+)\\}$`);
 
 export function shippedImageViolations(uninterpolated: unknown, file: string): Violation[] {
   const violations: Violation[] = [];
@@ -186,13 +186,13 @@ export function shippedImageViolations(uninterpolated: unknown, file: string): V
       if (!image.includes('@sha256:')) violations.push({ file, service, reason: `image ${image} has no @sha256: digest` });
       continue;
     }
-    const defaultTag = SELECTABLE_IMAGE.exec(image)?.[1];
-    if (!defaultTag) {
-      violations.push({ file, service, reason: `image ${image} doesn't take its tag from \${OMNARR_TAG:-<version>}` });
+    const versionLine = SELECTABLE_IMAGE.exec(image)?.[1];
+    if (!versionLine) {
+      violations.push({ file, service, reason: `image ${image} doesn't take its tag from \${OMNARR_TAG:-<major version>}` });
       continue;
     }
-    sharedDefault ??= defaultTag;
-    if (defaultTag !== sharedDefault)
+    sharedDefault ??= versionLine;
+    if (versionLine !== sharedDefault)
       violations.push({ file, service, reason: `image ${image} doesn't default to ${sharedDefault} like the other omnarr images` });
   }
   return violations;

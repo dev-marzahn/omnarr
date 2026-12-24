@@ -5,7 +5,7 @@ import { join } from 'node:path';
 
 import { afterEach, describe, expect, test, vi } from 'vite-plus/test';
 
-import { archive, lastStableVersion, publishedImages, toRelease } from './releases.ts';
+import { archive, lastStableVersion, publishedImages, publishedRelease, toRelease } from './releases.ts';
 
 const dirs: string[] = [];
 const track = (dir: string) => {
@@ -15,6 +15,7 @@ const track = (dir: string) => {
 
 afterEach(() => {
   vi.unstubAllEnvs();
+  vi.unstubAllGlobals();
   for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true });
 });
 
@@ -33,6 +34,35 @@ test('an upgrade starts from the highest stable release in the history, never a 
   const repo = initRepo();
   for (const tag of ['v100.9.0', 'v100.10.0', 'v101.0.0-p1', 'canary', 'nightly']) execFileSync('git', ['tag', tag], { cwd: repo, stdio: 'pipe' });
   expect(lastStableVersion(repo)).toBe('100.10.0');
+});
+
+describe('publishedRelease', () => {
+  const serveCompose = (tagOf: (name: string) => string) => {
+    const services = ['worker', 'backend', 'web'].map((name) => `  ${name}:\n    image: ghcr.io/dev-marzahn/omnarr-${name}:${tagOf(name)}\n`);
+    vi.stubGlobal('fetch', async () => new Response(`services:\n${services.join('')}`));
+  };
+
+  test('runs the images a release pins by digest', async () => {
+    serveCompose((name) => `100.0.2@sha256:${name}`);
+    const { dir, images } = await publishedRelease('100.0.2');
+    track(dir);
+    expect(images).toEqual({
+      backend: 'ghcr.io/dev-marzahn/omnarr-backend:100.0.2@sha256:backend',
+      worker: 'ghcr.io/dev-marzahn/omnarr-worker:100.0.2@sha256:worker',
+      web: 'ghcr.io/dev-marzahn/omnarr-web:100.0.2@sha256:web',
+    });
+  });
+
+  test('runs exactly that release when its files name the version line, which later releases move', async () => {
+    serveCompose(() => '${OMNARR_TAG:-100}');
+    const { dir, images } = await publishedRelease('100.1.0');
+    track(dir);
+    expect(images).toEqual({
+      backend: 'ghcr.io/dev-marzahn/omnarr-backend:100.1.0',
+      worker: 'ghcr.io/dev-marzahn/omnarr-worker:100.1.0',
+      web: 'ghcr.io/dev-marzahn/omnarr-web:100.1.0',
+    });
+  });
 });
 
 describe('publishedImages', () => {
