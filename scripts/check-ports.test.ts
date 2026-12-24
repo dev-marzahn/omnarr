@@ -1,6 +1,14 @@
 import { describe, expect, test } from 'vite-plus/test';
 
-import { composeLayouts, mergeCompose, parseCompose, publishedWebUiPorts, shippedViolations } from './check-ports.ts';
+import {
+  composeLayouts,
+  mergeCompose,
+  parseCompose,
+  parseUninterpolated,
+  publishedWebUiPorts,
+  shippedImageViolations,
+  shippedPortViolations,
+} from './check-ports.ts';
 
 const check = (compose: string) => publishedWebUiPorts(parseCompose(compose), 'compose.yaml').map((v) => `${v.service}: ${v.reason}`);
 const checkVpn = (base: string, override: string) =>
@@ -138,19 +146,20 @@ services:
   });
 });
 
-describe('shippedViolations', () => {
+describe('the shipped files', () => {
   const DIGEST = '@sha256:' + 'a'.repeat(64);
+  const TAG = '${OMNARR_TAG:-0.1.0}';
   const SHIPPED = `
 services:
   setup:
-    image: ghcr.io/dev-marzahn/omnarr-worker:0.1.0${DIGEST}
+    image: ghcr.io/dev-marzahn/omnarr-worker:${TAG}
   backend:
-    image: ghcr.io/dev-marzahn/omnarr-backend:0.1.0${DIGEST}
+    image: ghcr.io/dev-marzahn/omnarr-backend:${TAG}
     ports: ['\${OMNARR_BIND_ADDRESS:-0.0.0.0}:\${OMNARR_CONVEX_PORT:-3210}:3210', '\${OMNARR_BIND_ADDRESS:-0.0.0.0}:\${OMNARR_CONVEX_SITE_PORT:-3211}:3211']
   worker:
-    image: ghcr.io/dev-marzahn/omnarr-worker:0.1.0${DIGEST}
+    image: ghcr.io/dev-marzahn/omnarr-worker:${TAG}
   web:
-    image: ghcr.io/dev-marzahn/omnarr-web:0.1.0${DIGEST}
+    image: ghcr.io/dev-marzahn/omnarr-web:${TAG}
     ports: ['\${OMNARR_BIND_ADDRESS:-0.0.0.0}:\${OMNARR_WEB_PORT:-3000}:3000']
   qbittorrent:
     image: qbittorrentofficial/qbittorrent-nox:5.3.0-2${DIGEST}
@@ -165,17 +174,21 @@ services:
     ports: !reset []
 `;
   const shipped = (text: string, layout: 'direct' | 'vpn' = 'direct', override?: string) =>
-    shippedViolations(override ? mergeCompose([parseCompose(text), parseCompose(override)]) : parseCompose(text), 'compose.yml', layout).map(
+    shippedPortViolations(override ? mergeCompose([parseCompose(text), parseCompose(override)]) : parseCompose(text), 'compose.yml', layout).map(
       (v) => `${v.service}: ${v.reason}`,
     );
+  const imageViolations = (...files: string[]) =>
+    shippedImageViolations(mergeCompose(files.map(parseUninterpolated)), 'compose.yml').map((v) => `${v.service}: ${v.reason}`);
 
-  test('passes the shipped ports, all pinned, in both layouts', () => {
+  test('passes the shipped ports and images in both layouts', () => {
     expect(shipped(SHIPPED)).toEqual([]);
     expect(shipped(SHIPPED, 'vpn', VPN)).toEqual([]);
+    expect(imageViolations(SHIPPED)).toEqual([]);
+    expect(imageViolations(SHIPPED, VPN)).toEqual([]);
   });
 
   test('fails a published setup or worker port, and a second backend port', () => {
-    expect(shipped(SHIPPED.replace('worker:0.1.0' + DIGEST + '\n  backend:', `worker:0.1.0${DIGEST}\n    ports: ['9000:9000']\n  backend:`))).toEqual([
+    expect(shipped(SHIPPED.replace('\n  backend:', `\n    ports: ['9000:9000']\n  backend:`))).toEqual([
       'setup: publishes port 9000; only backend:3210, backend:3211, web:3000, stream:3212 and the peer port are published',
     ]);
     expect(shipped(`${SHIPPED}  worker2:\n    image: x${DIGEST}\n    ports: ['3001:3001']\n`)).toEqual([
@@ -186,9 +199,24 @@ services:
     ]);
   });
 
-  test('fails an image without a digest', () => {
-    expect(shipped(SHIPPED.replace(`omnarr-web:0.1.0${DIGEST}`, 'omnarr-web:0.1.0'))).toEqual([
-      'web: image ghcr.io/dev-marzahn/omnarr-web:0.1.0 has no @sha256: digest',
+  test('fails a third-party image without a digest', () => {
+    expect(imageViolations(SHIPPED.replace(DIGEST, ''))).toEqual(['qbittorrent: image qbittorrentofficial/qbittorrent-nox:5.3.0-2 has no @sha256: digest']);
+    expect(imageViolations(SHIPPED, VPN.replace(DIGEST, ''))).toEqual(['gluetun: image qmcgaw/gluetun:v3.41.3 has no @sha256: digest']);
+  });
+
+  test.each(['0.1.0', `0.1.0${DIGEST}`, '${OMNARR_TAG}', '${OMNARR_TAG-0.1.0}', '${OMNARR_TAG:-}', '${WEB_TAG:-0.1.0}'])(
+    'fails an omnarr image that OMNARR_TAG cannot move off its default: %s',
+    (tag) => {
+      const image = `ghcr.io/dev-marzahn/omnarr-web:${tag}`;
+      expect(imageViolations(SHIPPED.replace(`omnarr-web:${TAG}`, `omnarr-web:${tag}`))).toEqual([
+        `web: image ${image} doesn't take its tag from \${OMNARR_TAG:-<version>}`,
+      ]);
+    },
+  );
+
+  test('fails omnarr images with different default tags', () => {
+    expect(imageViolations(SHIPPED.replace(`omnarr-web:${TAG}`, 'omnarr-web:${OMNARR_TAG:-0.2.0}'))).toEqual([
+      "web: image ghcr.io/dev-marzahn/omnarr-web:${OMNARR_TAG:-0.2.0} doesn't default to 0.1.0 like the other omnarr images",
     ]);
   });
 

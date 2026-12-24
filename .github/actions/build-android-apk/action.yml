@@ -33,9 +33,9 @@ runs:
         set -o pipefail
         read -r -a task_args <<< "$GRADLE_TASKS"
         if [ -n "$LOG_PATH" ]; then
-          ./gradlew "${task_args[@]}" -PomnarrVersion="$OMNARR_VERSION" 2>&1 | tee -a "$LOG_PATH"
+          ./gradlew "${task_args[@]}" -PconventionsVersion="$OMNARR_VERSION" 2>&1 | tee -a "$LOG_PATH"
         else
-          ./gradlew "${task_args[@]}" -PomnarrVersion="$OMNARR_VERSION"
+          ./gradlew "${task_args[@]}" -PconventionsVersion="$OMNARR_VERSION"
         fi
         cp app/build/outputs/apk/release/app-release.apk "$RUNNER_TEMP/omnarr-tv-$ARTIFACT_SUFFIX.apk"
     - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9

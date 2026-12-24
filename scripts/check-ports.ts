@@ -45,7 +45,11 @@ const CLIENTS: Client[] = [
  * default (the shipped layout, never this machine's environment) and `$$` to `$`.
  */
 export function parseCompose(text: string): unknown {
-  return interpolate(parse(text, { customTags: [reset(), reset('seq'), reset('map')] }));
+  return interpolate(parseUninterpolated(text));
+}
+
+export function parseUninterpolated(text: string): unknown {
+  return parse(text, { customTags: [reset(), reset('seq'), reset('map')] });
 }
 
 /** What `!reset` parses to: an empty value that clears the key it overrides (see mergeCompose). */
@@ -92,6 +96,10 @@ export type Violation = { file: string; service: string; reason: string };
 
 type Service = { image?: string; ports?: unknown[]; environment?: Record<string, unknown> | string[]; network_mode?: string };
 
+function servicesOf(compose: unknown): Record<string, Service> {
+  return (compose as { services?: Record<string, Service> } | null)?.services ?? {};
+}
+
 function environmentOf(service: Service): Record<string, string> {
   const env = service.environment;
   if (Array.isArray(env)) return Object.fromEntries(env.map((entry) => String(entry).split(/=(.*)/s, 2) as [string, string]));
@@ -120,9 +128,8 @@ function range(spec: string): [number, number] | undefined {
 export type Layout = 'direct' | 'vpn';
 
 export function publishedWebUiPorts(compose: unknown, file: string, layout: Layout = 'direct'): Violation[] {
-  const services = (compose as { services?: Record<string, Service> } | null)?.services ?? {};
   const violations: Violation[] = [];
-  for (const [name, service] of Object.entries(services)) {
+  for (const [name, service] of Object.entries(servicesOf(compose))) {
     const client = CLIENTS.find((c) => service.image && c.image.test(service.image));
     if (!client) continue;
     if (service.network_mode === 'host') {
@@ -151,16 +158,9 @@ export function publishedWebUiPorts(compose: unknown, file: string, layout: Layo
 const SHIPPED_PORTS: Record<string, number[]> = { backend: [3210, 3211], web: [3000], stream: [3212] };
 const SHIPPED_RULE = 'only backend:3210, backend:3211, web:3000, stream:3212 and the peer port are published';
 
-/**
- * The rules for the root `compose.yml` and `compose.vpn.yml`: only the ports
- * above are published, and every image is pinned by digest. The client rules
- * (publishedWebUiPorts) apply as well.
- */
-export function shippedViolations(compose: unknown, file: string, layout: Layout): Violation[] {
-  const services = (compose as { services?: Record<string, Service> } | null)?.services ?? {};
+export function shippedPortViolations(compose: unknown, file: string, layout: Layout): Violation[] {
   const violations: Violation[] = [];
-  for (const [name, service] of Object.entries(services)) {
-    if (service.image && !service.image.includes('@sha256:')) violations.push({ file, service: name, reason: `image ${service.image} has no @sha256: digest` });
+  for (const [name, service] of Object.entries(servicesOf(compose))) {
     const allowed = [...(SHIPPED_PORTS[name] ?? [])];
     if (name === 'qbittorrent' && layout === 'direct') allowed.push(Number(environmentOf(service).QBT_TORRENTING_PORT ?? 6881));
     for (const entry of service.ports ?? []) {
@@ -169,6 +169,31 @@ export function shippedViolations(compose: unknown, file: string, layout: Layout
       const shown = published ? (published[0] === published[1] ? `${published[0]}` : `${published[0]}-${published[1]}`) : String(entry);
       violations.push({ file, service: name, reason: `publishes port ${shown}; ${SHIPPED_RULE}` });
     }
+  }
+  return violations;
+}
+
+export const REGISTRY = 'ghcr.io/dev-marzahn';
+export const PROJECT_IMAGES = ['omnarr-backend', 'omnarr-worker', 'omnarr-web'] as const;
+const SELECTABLE_IMAGE = new RegExp(`^${REGISTRY}/(?:${PROJECT_IMAGES.join('|')}):\\$\\{OMNARR_TAG:-([\\w.-]+)(?:@sha256:[0-9a-f]{64})?\\}$`);
+
+export function shippedImageViolations(uninterpolated: unknown, file: string): Violation[] {
+  const violations: Violation[] = [];
+  let sharedDefault: string | undefined;
+  for (const [service, { image }] of Object.entries(servicesOf(uninterpolated))) {
+    if (!image) continue;
+    if (!PROJECT_IMAGES.some((name) => image.includes(`${REGISTRY}/${name}`))) {
+      if (!image.includes('@sha256:')) violations.push({ file, service, reason: `image ${image} has no @sha256: digest` });
+      continue;
+    }
+    const defaultTag = SELECTABLE_IMAGE.exec(image)?.[1];
+    if (!defaultTag) {
+      violations.push({ file, service, reason: `image ${image} doesn't take its tag from \${OMNARR_TAG:-<version>}` });
+      continue;
+    }
+    sharedDefault ??= defaultTag;
+    if (defaultTag !== sharedDefault)
+      violations.push({ file, service, reason: `image ${image} doesn't default to ${sharedDefault} like the other omnarr images` });
   }
   return violations;
 }
@@ -207,11 +232,15 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const root = join(fileURLToPath(import.meta.url), '../..');
   const files = composeFiles(root);
   const violations = composeLayouts(files).flatMap(({ files: layoutFiles, layout }) => {
-    const merged = mergeCompose(layoutFiles.map((file) => parseCompose(readFileSync(file, 'utf8'))));
+    const uninterpolated = mergeCompose(layoutFiles.map((file) => parseUninterpolated(readFileSync(file, 'utf8'))));
+    const compose = interpolate(uninterpolated);
     const name = layoutFiles.map((file) => relative(root, file)).join(' + ');
     // The shipped files at the root.
     const shipped = layoutFiles.every((file) => dirname(file) === root);
-    return [...publishedWebUiPorts(merged, name, layout), ...(shipped ? shippedViolations(merged, name, layout) : [])];
+    return [
+      ...publishedWebUiPorts(compose, name, layout),
+      ...(shipped ? [...shippedPortViolations(compose, name, layout), ...shippedImageViolations(uninterpolated, name)] : []),
+    ];
   });
   for (const v of violations) console.error(`${v.file}: ${v.service} ${v.reason}`);
   if (violations.length > 0) process.exit(1);

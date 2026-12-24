@@ -29,6 +29,7 @@ Every setting is optional. Save the release's `env.example` in the install folde
 | `OMNARR_SETUP_PASSWORD` | unset: generated | The setup password first run asks for. |
 | `OMNARR_DATA_DIR` | `./data` | The media folder: a host path, absolute or relative to the install folder, never a Docker volume name. |
 | `PUID`, `PGID` | 1000, 1000 | The user and group the worker, stream service and clients run as. `setup` assigns them ownership of the standard subdirectories it manages under `OMNARR_DATA_DIR`. |
+| `OMNARR_TAG` | unset: the release your compose files name | The omnarr images to run: `canary`, `nightly` or the exact version of a release, `X.Y.Z`. See [Trying a canary or nightly](#trying-a-canary-or-nightly). |
 | `OMNARR_UPDATE_CHECK` | `on` | The daily release check. |
 | `TMDB_API_TOKEN` | unset: built-in | Your own TMDB Read Access Token. |
 | `COMPOSE_FILE` | unset | `compose.yml:compose.vpn.yml` for the VPN layout. |
@@ -103,6 +104,31 @@ The web app is unreachable until the backend has applied the release, because Co
 Any 100.x release upgrades to the latest. The files' pins are the tested set: you may pin other versions, at your own risk. A downgrade is a restore of the backup taken before the upgrade.
 
 **Intros and credits.** After an upgrade, the worker reads the series and films already in your library once, in the background, to find their intros and credits. There is nothing to start, and later upgrades don't repeat it. Expect extra processor and disk activity for a while: an estimated 90 seconds of worker time per 100 episodes on an Apple M4 Max, longer on a slower server. omnarr queues at most 50 seasons and films every 5 minutes, about 600 an hour, so 3,000 films take about 5 hours. That puts little load on the server, because the worker reads only a film's chapters. New files go first, and you can use omnarr meanwhile. The Player's skip buttons appear season by season. If you restart omnarr, the check carries on. If a share was offline, omnarr queues its files again once it sees them; it looks every 6 hours.
+
+### Trying a canary or nightly
+
+A canary has the latest changes, before the end-to-end tests have run on them. A nightly is built overnight if there are changes, and only published if those tests pass. These steps are for an install folder, not for a deployment from the `release` branch, which has only the compose files of stable releases.
+
+1. [Back up](#backups) the install and keep that copy. You need it to go back. The exports in `./backups` don't replace it, because omnarr keeps only the newest three.
+2. Replace `compose.yml` and `compose.vpn.yml`, or `compose.vpn.merged.yml` if you use that file, with the ones from the [canary](https://github.com/dev-marzahn/omnarr/releases/tag/canary) or [nightly](https://github.com/dev-marzahn/omnarr/releases/tag/nightly) release. Keep `.env`.
+3. Set `OMNARR_TAG=canary` or `OMNARR_TAG=nightly` in `.env`. Without it, these files run the stable release they name.
+4. Run `docker compose pull && docker compose up -d --remove-orphans`.
+
+**To update,** repeat steps 2 and 4. The release check doesn't work on a canary or nightly: System says "Up to date" even when a newer build or stable release is out. Watch the [releases page](https://github.com/dev-marzahn/omnarr/releases) instead.
+
+**To go back to older code,** restore the backup you made before you switched. Changing `OMNARR_TAG` alone isn't enough: the backend refuses to start if your data has a migration the older code lacks. You usually go back when you switch to the latest stable release, or from canary to nightly, because a nightly is usually built from an earlier commit than the latest canary. To restore on the same host:
+
+1. Check that your copy of the install folder has `volume-backups/` with a `.tgz` file for each volume. The next steps delete everything omnarr has stored since that backup, except the media.
+2. Run `docker compose down` in the install folder.
+3. List the install's volumes with `docker volume ls --filter 'name=^omnarr_'` and remove each one with `docker volume rm <name>`. The restore script stops without a message if one it needs to create still exists.
+4. Put the compose files, `.env`, `vpn/`, `definitions/` and `volume-backups/` from your copy back in the install folder. Leave the media folder (`data/` by default) in place.
+5. Run the script under "Restoring on a clean host" in [Backups](#backups).
+
+**To move to a stable release or a nightly without a restore,** wait until it contains your build's commit. A higher version number isn't enough, because a release can be cut from a commit older than your canary.
+
+1. Find your version on System, for example `100.0.2+5.8607361a`. The part after the last dot is the commit.
+2. Open `https://github.com/dev-marzahn/omnarr/commit/<commit>`. Below the commit message, GitHub lists the tags that contain the commit. Continue only if the tag you want is there: `vX.Y.Z` for a stable release, or `nightly`.
+3. For a stable release, remove `OMNARR_TAG` from `.env` and follow the steps under [Upgrades](#upgrades). While `OMNARR_TAG` is set, new compose files don't change which omnarr version runs. For a nightly, set `OMNARR_TAG=nightly` and repeat steps 2 and 4 of the switch above.
 
 ### Upgrading from a release that included Jellyfin
 

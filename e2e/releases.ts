@@ -49,17 +49,48 @@ async function releaseFile(version: string, name: string): Promise<string> {
   return response.text();
 }
 
+function imagesFrom(source: string, find: (name: string) => string | undefined): ProjectImages {
+  const image = (name: string): string => {
+    const found = find(name);
+    if (!found) throw new Error(`no ${name} image in ${source}`);
+    return found;
+  };
+  return { backend: image('omnarr-backend'), worker: image('omnarr-worker'), web: image('omnarr-web') };
+}
+
 export async function publishedRelease(version: string): Promise<Release> {
   const dir = mkdtempSync(join(tmpdir(), `omnarr-release-${version}-`));
   for (const file of ['compose.yml', 'compose.vpn.yml']) writeFileSync(join(dir, file), await releaseFile(version, file));
-  const pinned = (name: string) => readFileSync(join(dir, 'compose.yml'), 'utf8').match(new RegExp(`image:\\s*(\\S*/${name}:\\S+)`))![1]!;
-  return { version, dir, images: { backend: pinned('omnarr-backend'), worker: pinned('omnarr-worker'), web: pinned('omnarr-web') } };
+  const compose = readFileSync(join(dir, 'compose.yml'), 'utf8');
+  const images = imagesFrom(`release v${version}'s compose.yml`, (name) => new RegExp(`image:\\s*(\\S*/${name}:\\S+)`).exec(compose)?.[1]);
+  return { version, dir, images };
+}
+
+export function lastStableVersion(cwd: string): string {
+  const tags = execFileSync('git', ['tag', '--merged', 'HEAD', '--sort=-version:refname'], { cwd, encoding: 'utf8' }).split('\n');
+  const stable = tags.find((tag) => /^v\d+\.\d+\.\d+$/.test(tag));
+  if (!stable) throw new Error("this checkout's history has no tag of a stable release");
+  return stable.slice(1);
+}
+
+type PublishedImage = { image: string; digest: string };
+
+const isPublishedImage = (entry: Record<keyof PublishedImage, unknown>): entry is PublishedImage =>
+  typeof entry.image === 'string' && typeof entry.digest === 'string';
+
+export function publishedImages(list: string): ProjectImages {
+  const entries: Record<keyof PublishedImage, unknown>[] = JSON.parse(list);
+  const published = entries.filter(isPublishedImage);
+  return imagesFrom(`the published images ${list}`, (name) => {
+    const found = published.find(({ image }) => image.endsWith(`/${name}`));
+    return found && `${found.image}@${found.digest}`;
+  });
 }
 
 /** The release to upgrade from. */
 export async function fromRelease(defaultCommit: string): Promise<Release> {
   const published = process.env.E2E_FROM_VERSION;
-  if (published) return publishedRelease(published);
+  if (published) return publishedRelease(published === 'stable' ? lastStableVersion(root) : published);
   const version = process.env.E2E_FROM_LOCAL_VERSION || '0.1.0-p1';
   const dir = archive(process.env.E2E_FROM_COMMIT || defaultCommit, root);
   return { version, dir, images: buildAll(dir, version, version) };
@@ -68,9 +99,8 @@ export async function fromRelease(defaultCommit: string): Promise<Release> {
 /** This checkout, as the release under test. */
 export function toRelease(): Release {
   const version = process.env.E2E_TO_VERSION || '0.2.0-p2';
-  const given = { backend: process.env.E2E_TO_BACKEND_IMAGE, worker: process.env.E2E_TO_WORKER_IMAGE, web: process.env.E2E_TO_WEB_IMAGE };
-  const images = given.backend && given.worker && given.web ? (given as ProjectImages) : buildAll(root, version, 'to');
-  return { version, dir: root, images };
+  const published = process.env.E2E_TO_IMAGES;
+  return { version, dir: root, images: published === undefined ? buildAll(root, version, 'to') : publishedImages(published) };
 }
 
 export function rebuiltWebRelease(): Release {

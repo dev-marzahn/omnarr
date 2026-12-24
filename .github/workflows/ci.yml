@@ -1,88 +1,44 @@
 name: CI
 
 on:
-  push:
-    branches: [main]
   pull_request:
   merge_group:
-  workflow_dispatch:
+  push:
+    branches: [main]
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  group: check-${{ github.ref }}
   cancel-in-progress: true
 
-permissions:
-  contents: read
-
 jobs:
-  ready:
-    name: Build, check, unit tests
-    runs-on: ubuntu-latest
+  check:
     permissions:
       contents: read
       issues: write
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with:
-          fetch-depth: 0
-          persist-credentials: false
-      - uses: ./.github/actions/setup-workspace
-      - name: Install ffmpeg and unar
-        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends ffmpeg unar
-      - uses: dev-marzahn/conventions/.github/flaky-tests@107.0.0
-        with:
-          run: bun run ready --reporter=default --reporter="$FLAKY_TESTS_REPORTER"
-          packages: |
-            apps/web
-            apps/worker
-            e2e
-            packages/backend
-            packages/contracts
-            packages/parser
-            packages/scoring
-            scripts
-      - name: Verify the migrations against the base branch
-        if: github.event.pull_request || github.event.merge_group
-        working-directory: packages/backend
-        env:
-          MERGE_GROUP_BASE: ${{ github.event.merge_group.base_sha }}
-        run: bunx convex-release verify --base "${MERGE_GROUP_BASE:-origin/$GITHUB_BASE_REF}"
-
-  ports:
-    name: No client WebUI port published
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-      - uses: ./.github/actions/setup-workspace
-      - run: node scripts/check-ports.ts
-
-  android-changes:
-    name: Check Android changes
-    runs-on: ubuntu-latest
-    outputs:
-      changed: ${{ steps.diff.outputs.changed }}
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with:
-          fetch-depth: 0
-      - id: diff
-        env:
-          BASE: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || github.event.before }}
-          HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
-        run: |
-          if [ -n "$BASE" ] && git diff --quiet "$BASE...$HEAD" -- apps/android/; then
-            echo "changed=false" >> "$GITHUB_OUTPUT"
-          else
-            echo "changed=true" >> "$GITHUB_OUTPUT"
-          fi
+    uses: dev-marzahn/conventions/.github/workflows/command-check.yml@107.2.0
+    with:
+      bun-version: '1.4.4'
+      node-version: '24'
+      system-packages: ffmpeg unar
+      run: bun run ready --reporter=default --reporter="$FLAKY_TESTS_REPORTER"
+      packages: |
+        apps/web
+        apps/worker
+        e2e
+        packages/backend
+        packages/contracts
+        packages/parser
+        packages/scoring
+        scripts
+      run-after: |
+        node scripts/check-ports.ts
+        cd packages/backend
+        bunx convex-release verify --base "$BASE_SHA"
 
   android:
-    name: Android TV detekt and unit tests
-    needs: android-changes
-    if: needs.android-changes.outputs.changed == 'true'
     permissions:
       contents: read
       issues: write
-    uses: dev-marzahn/conventions/.github/workflows/gradle-check.yml@107.0.0
+    uses: dev-marzahn/conventions/.github/workflows/gradle-check.yml@107.2.0
     with:
       working-directory: apps/android

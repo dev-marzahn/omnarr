@@ -76,6 +76,8 @@ export function listScenarios(kind?: ScenarioKind, scenarios: Record<string, Sce
     .map(([scenario, spec]) => ({ scenario, kind: spec.kind, feature: spec.feature }));
 }
 
+export const junitFile = (scenario: string): string => `artifacts/${scenario}.junit.xml`;
+
 export type ParsedCli = { ok: true; mode: 'list'; kind?: ScenarioKind } | { ok: true; mode: 'run'; scenarios: string[] } | { ok: false; message: string };
 
 export function parseCliArgs(argv: readonly string[], scenarios: Record<string, ScenarioSpec> = SCENARIOS): ParsedCli {
@@ -153,7 +155,8 @@ async function main(argv: readonly string[]): Promise<number> {
   for (const name of parsed.scenarios) {
     console.log(`e2e: ${name}`);
     const started = Date.now();
-    const result = spawnSync(join(here, 'node_modules/.bin/vp'), ['test', '--config', 'vite.e2e.config.ts', '--reporter=verbose'], {
+    const reporters = ['--reporter=verbose', '--reporter=junit', `--outputFile.junit=${junitFile(name)}`];
+    const result = spawnSync(join(here, 'node_modules/.bin/vp'), ['test', '--config', 'vite.e2e.config.ts', ...reporters], {
       cwd: here,
       stdio: 'inherit',
       env: { ...env, E2E_SCENARIO: name, E2E_FILE: SCENARIOS[name]!.file },

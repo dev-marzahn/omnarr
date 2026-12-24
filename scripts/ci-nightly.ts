@@ -1,9 +1,6 @@
 import { execFileSync } from 'node:child_process';
-import { appendFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
-
-import { isScenarioKind, type ScenarioKind } from '../e2e/kinds.ts';
 
 export type WorkflowRun = {
   id: number;
@@ -17,35 +14,12 @@ export type WorkflowJob = {
   conclusion: string | null;
 };
 
-export type NightlyDecision = {
-  run: boolean;
-  reason: string;
-};
-
 export type NightlyVerification = { ok: true; runId: number } | { ok: false; reason: string };
 
-export type E2eScenarioEntry = {
-  scenario: string;
-  kind: ScenarioKind;
-};
-
 const NIGHTLY_PUBLISH_JOB_NAME = 'Publish nightly / Publish the nightly prerelease';
-const RELEASE_TAG_PATTERN = /^v\d+\.\d+\.\d+$/;
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
-}
-
-function parseReleaseTags(raw: unknown): string[] {
-  if (!Array.isArray(raw)) throw new Error('expected JSON array of releases');
-  const tags: string[] = [];
-  for (const item of raw) {
-    if (!isRecord(item) || typeof item.tagName !== 'string') {
-      throw new Error(`invalid release entry: ${JSON.stringify(item)}`);
-    }
-    tags.push(item.tagName);
-  }
-  return tags;
 }
 
 function parseWorkflowRuns(raw: unknown): WorkflowRun[] {
@@ -90,25 +64,6 @@ function parseWorkflowJobs(raw: unknown): WorkflowJob[] {
   return jobs;
 }
 
-export function selectPreviousRelease(tags: readonly string[], excludeTag?: string): string | undefined {
-  return tags.find((tag) => RELEASE_TAG_PATTERN.test(tag) && tag !== excludeTag);
-}
-
-export function shouldRunNightly(headSha: string, runs: readonly WorkflowRun[], options: { currentRunId?: number } = {}): NightlyDecision {
-  const last = runs.find((run) => run.id !== options.currentRunId && run.status === 'completed' && run.conclusion !== 'cancelled');
-  if (!last) return { run: true, reason: 'no prior completed nightly run on main' };
-  if (last.head_sha === headSha) {
-    return {
-      run: false,
-      reason: `main is still at ${headSha}, which the last nightly already ran on`,
-    };
-  }
-  return {
-    run: true,
-    reason: `main moved from ${last.head_sha} to ${headSha}`,
-  };
-}
-
 export function verifyGreenNightly(
   nightlySha: string,
   runs: readonly WorkflowRun[],
@@ -137,63 +92,9 @@ export function verifyGreenNightly(
   return { ok: false, reason: `no green nightly run found for ${nightlySha}` };
 }
 
-export function buildE2eMatrix(rawJson: string): E2eScenarioEntry[] {
-  const parsed: unknown = JSON.parse(rawJson);
-  if (!Array.isArray(parsed)) throw new Error('e2e --list output must be a JSON array');
-  const entries: E2eScenarioEntry[] = [];
-  for (const item of parsed) {
-    if (!isRecord(item) || typeof item.scenario !== 'string' || !isScenarioKind(item.kind)) {
-      throw new Error(`invalid e2e scenario entry: ${JSON.stringify(item)}`);
-    }
-    if (item.scenario === 'stackUpgrade') continue;
-    entries.push({ scenario: item.scenario, kind: item.kind });
-  }
-  if (entries.length === 0) throw new Error('e2e --list returned no scenarios');
-  return entries;
-}
-
 function ghJson<T>(args: string[], parse: (raw: unknown) => T): T {
   const out = execFileSync('gh', args, { encoding: 'utf8' });
   return parse(JSON.parse(out));
-}
-
-function writeOutput(file: string | undefined, key: string, value: string): void {
-  if (!file) return;
-  appendFileSync(file, `${key}=${value}\n`);
-}
-
-function runPreviousRelease(args: string[]): void {
-  const { values } = parseArgs({
-    args,
-    options: {
-      exclude: { type: 'string' },
-      'strip-v': { type: 'boolean', default: false },
-    },
-  });
-  const tags = ghJson(['release', 'list', '--exclude-drafts', '--exclude-pre-releases', '--limit', '100', '--json', 'tagName'], parseReleaseTags);
-  const selected = selectPreviousRelease(tags, values.exclude);
-  if (!selected) return;
-  console.log(values['strip-v'] ? selected.replace(/^v/, '') : selected);
-}
-
-function runShouldRunNightly(args: string[]): void {
-  const { values } = parseArgs({
-    args,
-    options: {
-      repo: { type: 'string' },
-      sha: { type: 'string' },
-      'run-id': { type: 'string' },
-      'github-output': { type: 'string' },
-    },
-  });
-  if (!values.repo || !values.sha) {
-    console.error('Usage: ci-nightly.ts should-run-nightly --repo <owner/repo> --sha <sha>');
-    process.exit(2);
-  }
-  const runs = ghJson(['api', `repos/${values.repo}/actions/workflows/nightly.yml/runs?branch=main&status=completed&per_page=20`], parseWorkflowRuns);
-  const decision = shouldRunNightly(values.sha, runs, values['run-id'] ? { currentRunId: Number(values['run-id']) } : {});
-  console.log(decision.reason);
-  writeOutput(values['github-output'], 'run', String(decision.run));
 }
 
 function runVerifyNightly(args: string[]): void {
@@ -226,34 +127,12 @@ function runVerifyNightly(args: string[]): void {
   console.log(`Verified green nightly run ${verdict.runId} for ${values.sha}.`);
 }
 
-function runE2eMatrix(args: string[]): void {
-  const { values } = parseArgs({
-    args,
-    options: {
-      'github-output': { type: 'string' },
-    },
-  });
-  const raw = execFileSync(process.execPath, ['e2e/run.ts', '--list'], { encoding: 'utf8' });
-  const matrix = JSON.stringify(buildE2eMatrix(raw));
-  console.log(matrix);
-  writeOutput(values['github-output'], 'matrix', matrix);
-}
-
-const COMMANDS: Record<string, (args: string[]) => void> = {
-  'previous-release': runPreviousRelease,
-  'should-run-nightly': runShouldRunNightly,
-  'verify-nightly': runVerifyNightly,
-  'e2e-matrix': runE2eMatrix,
-};
-
-function runCli(argv: string[]): void {
-  const [command, ...rest] = argv;
-  const handler = command ? COMMANDS[command] : undefined;
-  if (!handler) {
+function runCli([command, ...rest]: string[]): void {
+  if (command !== 'verify-nightly') {
     console.error(`Unknown command: ${command ?? '(none)'}`);
     process.exit(2);
   }
-  handler(rest);
+  runVerifyNightly(rest);
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {

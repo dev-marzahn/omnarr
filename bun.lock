@@ -161,7 +161,6 @@
       "name": "@omnarr/scripts",
       "dependencies": {
         "@omnarr/contracts": "workspace:*",
-        "fast-xml-parser": "catalog:",
         "yaml": "catalog:",
       },
       "devDependencies": {
@@ -181,7 +180,7 @@
     "@convex-dev/workflow": "0.5.1",
     "@convex-dev/workpool": "0.5.1",
     "@ctrl/video-filename-parser": "5.13.1",
-    "@dev-marzahn/convex-release": "100.2.1",
+    "@dev-marzahn/convex-release": "100.3.0",
     "@dev-marzahn/convex-workflow-migrations": "^101.0.0",
     "@edge-runtime/vm": "5.0.0",
     "@iconify-json/lucide": "1.2.168",
@@ -341,7 +340,7 @@
 
     "@ctrl/video-filename-parser": ["@ctrl/video-filename-parser@5.13.1", "", {}, "sha512-h9cKWOMVq17Kn0OkWWi6r+ljDIRYrfaNEFJqUXybxaOiTvSPhvWm0ZOtqhJqapjf40JjAuY9iHKV6J/hzCyz3Q=="],
 
-    "@dev-marzahn/convex-release": ["@dev-marzahn/convex-release@100.2.1", "", { "dependencies": { "@clack/prompts": "^1.9.0", "@faker-js/faker": "^10.6.0", "commander": "^15.1.0" }, "peerDependencies": { "@convex-dev/migrations": "^0.3.8", "convex": "^1.50.0" }, "bin": { "convex-release": "dist/cli.mjs" } }, "sha512-XMTrS7B1YQfz05nKXKcePhECF0PaH6O0v/54/cVpQ9zICKdGXRCSg3LUCJuF2uELyYEpFQy/+RtHC4zMTBCw5w=="],
+    "@dev-marzahn/convex-release": ["@dev-marzahn/convex-release@100.3.0", "", { "dependencies": { "@clack/prompts": "^1.9.0", "@faker-js/faker": "^10.6.0", "commander": "^15.1.0" }, "peerDependencies": { "@convex-dev/migrations": "^0.3.8", "convex": "^1.50.0" }, "bin": { "convex-release": "dist/cli.mjs" } }, "sha512-ZUxcg9Yq4WL8hDDNwB6p3S36FHzAQXVzMhG3prde9hVqDd59FBys6XCwvpR+HQpwM27IXK/owyQoayDrq5L3lw=="],
 
     "@dev-marzahn/convex-workflow-migrations": ["@dev-marzahn/convex-workflow-migrations@101.0.0", "", { "dependencies": { "async-channel": "^0.2.0" }, "peerDependencies": { "@convex-dev/workflow": "0.5.1", "@convex-dev/workpool": "^0.5.1", "convex": "^1.47.0", "convex-helpers": "^0.1.127", "convex-test": ">=0.0.60" }, "optionalPeers": ["convex-test"], "bin": { "convex-workflow-migrations": "dist/cli.js" } }, "sha512-QdkDrazQQ8LIpa7xjMrtVrEBwjEdjc9gJsoIZw0y2WUR6xVw+GUbtPIcyJxpADOmFN3LqT87xqbaiQwg55mRTw=="],
 
