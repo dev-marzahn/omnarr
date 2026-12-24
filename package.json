@@ -71,7 +71,7 @@
     "htmlparser2": "12.0.0",
     "nuxt": "^4.6.4",
     "playwright": "1.63.0",
-    "re2js": "2.10.0",
+    "re2js": "2.13.0",
     "tailwindcss": "^4.3.5",
     "typescript": "^7.0.2",
     "vite": "npm:@voidzero-dev/vite-plus-core@8.4.4001",
