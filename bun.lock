@@ -183,7 +183,7 @@
     "@dev-marzahn/convex-release": "100.3.0",
     "@dev-marzahn/convex-workflow-migrations": "^101.0.0",
     "@edge-runtime/vm": "5.0.0",
-    "@iconify-json/lucide": "1.2.168",
+    "@iconify-json/lucide": "1.2.169",
     "@nuxt/ui": "^4.12.2",
     "@types/node": "^26.6.6",
     "@vitest/coverage-v8": "5.1.2",
@@ -420,7 +420,7 @@
 
     "@floating-ui/vue": ["@floating-ui/vue@2.0.1", "", { "dependencies": { "@floating-ui/dom": "^1.8.0", "@floating-ui/utils": "^0.2.12" }, "peerDependencies": { "vue": ">=3.3.0" } }, "sha512-043dyEKD9TDSfz080YH2vobubgg+NIo/9Fw4RAl7sEMpD8Am1DNrrSTl/GpMBjyGHoD/FbJY2QLawY+HSQsEIA=="],
 
-    "@iconify-json/lucide": ["@iconify-json/lucide@1.2.168", "", { "dependencies": { "@iconify/types": "*" } }, "sha512-wxyPaFU/mjTz+3AKZN+bgXshr1bV/t+sHOz4F84NeKDB8w6zkVQPTTefnHuT08DaJL/xWbZGbXPjZ6jc8etIfA=="],
+    "@iconify-json/lucide": ["@iconify-json/lucide@1.2.169", "", { "dependencies": { "@iconify/types": "*" } }, "sha512-GnhLzCgHttslo1V6BpHHDVh12jlEoG0xkpSxrCjMU4k3iJBBeWrOudNNgc6xmfDZ3NDc8LSy2kOrsGmwNgI9TQ=="],
 
     "@iconify/collections": ["@iconify/collections@1.0.765", "", { "dependencies": { "@iconify/types": "*" } }, "sha512-tNn4orTF0GFTjtXbWXeX5K6lW3Fc0zmrVlyxdDw5ZUJ7R5IVOoX4H0V2ES8TtewEaQXwWGvMnCG469mLMMsaaQ=="],
 
