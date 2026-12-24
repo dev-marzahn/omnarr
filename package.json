@@ -57,7 +57,7 @@
     "@types/node": "^26.6.6",
     "@vitest/coverage-v8": "5.1.2",
     "auth": "1.7.31",
-    "better-auth": "1.7.31",
+    "better-auth": "1.7.32",
     "convex": "^1.50.0",
     "convex-helpers": "^0.1.135",
     "convex-test": "^0.0.76",
