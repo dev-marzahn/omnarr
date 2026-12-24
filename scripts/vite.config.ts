@@ -5,7 +5,6 @@ export default defineConfig({
     forceRerunTriggers: [
       ...configDefaults.forceRerunTriggers,
       '**/compose*.yml',
-      '**/.github/{workflows,actions}/**',
       '**/{scripts,e2e}/*.ts',
       '**/scripts/fast-tests/**',
       '**/packages/parser/test/golden/*.jsonl',
