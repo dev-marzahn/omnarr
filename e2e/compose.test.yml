@@ -60,7 +60,7 @@ services:
 
   tmdb:
     profiles: [test]
-    image: node:24-bookworm-slim
+    image: node:26-bookworm-slim
     command: ['node', '/fakes/tmdb/server.ts']
     working_dir: /fakes/tmdb
     environment:
@@ -72,7 +72,7 @@ services:
     expose: ['8000']
   newznab:
     profiles: [test]
-    image: node:24-bookworm-slim
+    image: node:26-bookworm-slim
     command: ['node', '/fakes/newznab/server.ts']
     working_dir: /fakes/newznab
     environment:
@@ -88,7 +88,7 @@ services:
   # A second indexer that answers every request with its API limit.
   newznab-limited:
     profiles: [test]
-    image: node:24-bookworm-slim
+    image: node:26-bookworm-slim
     command: ['node', '/fakes/newznab/server.ts']
     working_dir: /fakes/newznab
     environment:
@@ -103,7 +103,7 @@ services:
   # The torrents scenario's Torznab indexer: the web seed's torrents.
   torznab:
     profiles: [test]
-    image: node:24-bookworm-slim
+    image: node:26-bookworm-slim
     command: ['node', '/fakes/newznab/server.ts']
     working_dir: /fakes/newznab
     environment:
@@ -117,7 +117,7 @@ services:
   # The fake Nyaa, the backend's NYAA_URL. Its magnets name the web seed's tracker, which hands out the seed peer.
   nyaa:
     profiles: [test]
-    image: node:24-bookworm-slim
+    image: node:26-bookworm-slim
     command: ['node', '/fakes/nyaa/server.ts']
     working_dir: /fakes/nyaa
     environment:
@@ -130,7 +130,7 @@ services:
     expose: ['4140']
   sites:
     profiles: [test]
-    image: node:24-bookworm-slim
+    image: node:26-bookworm-slim
     command: ['node', '/fakes/sites/server.ts']
     working_dir: /fakes/sites
     environment:
@@ -147,7 +147,7 @@ services:
   # The fake of Sonarr's scene-mapping service, the backend's SCENE_MAPPINGS_URL.
   scenemapping:
     profiles: [test]
-    image: node:24-bookworm-slim
+    image: node:26-bookworm-slim
     command: ['node', '/fakes/scenemapping/server.ts']
     working_dir: /fakes/scenemapping
     environment:
@@ -159,7 +159,7 @@ services:
   # The torrents' content: a BEP 19 web seed (http://webseed:4130/files/) and a seed peer for magnets.
   webseed:
     profiles: [test]
-    image: node:24-bookworm-slim
+    image: node:26-bookworm-slim
     command: ['node', '/fakes/webseed/server.ts']
     working_dir: /fakes/webseed
     environment:
@@ -172,7 +172,7 @@ services:
     networks: [swarm]
   nntp:
     profiles: [test]
-    image: node:24-bookworm-slim
+    image: node:26-bookworm-slim
     command: ['node', '/fakes/nntp/server.ts']
     working_dir: /fakes/nntp
     environment:
@@ -187,7 +187,7 @@ services:
   # nothing missing, as a separate Usenet system.
   nntp-backup:
     profiles: [test]
-    image: node:24-bookworm-slim
+    image: node:26-bookworm-slim
     command: ['node', '/fakes/nntp/server.ts']
     working_dir: /fakes/nntp
     environment:

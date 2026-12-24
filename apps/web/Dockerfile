@@ -30,7 +30,7 @@ COPY scripts/notices.ts scripts/
 RUN mkdir licenses && cp LICENSE licenses/LICENSE \
   && bun scripts/notices.ts --workspace @omnarr/web --root /src --out licenses/THIRD_PARTY_NOTICES.md
 
-FROM node:24-trixie-slim
+FROM node:26-trixie-slim
 ARG OMNARR_VERSION=0.0.0-dev
 WORKDIR /app
 COPY --from=build /src/apps/web/.output ./.output

@@ -30,7 +30,7 @@ RUN mkdir licenses && cp LICENSE licenses/LICENSE \
 # Node runs the bundle; the worker runs Debian's ffmpeg 7.1 and The
 # Unarchiver's unar and lsar as child processes. Debian's ffmpeg is
 # built without nonfree parts, so it can be redistributed.
-FROM node:24-trixie-slim AS tools
+FROM node:26-trixie-slim AS tools
 RUN apt-get update \
   && apt-get install -y --no-install-recommends ffmpeg unar \
   && rm -rf /var/lib/apt/lists/*
