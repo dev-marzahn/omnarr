@@ -55,8 +55,8 @@ RUN { printf '%s\n' \
     '# The Debian packages in this image, with their exact versions (dpkg-query -W).' \
     '# Source offer: the source of each package at exactly this version is available from' \
     '# https://snapshot.debian.org/ (search by package name and version). The omnarr project' \
-    '# keeps this offer valid (GPLv3 section 6(d), GPLv2 section 3(c)); the release notes' \
-    '# record these versions too.' \
+    '# keeps this offer valid (GPLv3 section 6(d), GPLv2 section 3(c)). These versions' \
+    '# are recorded in the image itself, in /licenses/packages.txt.' \
     ''; dpkg-query -W -f='${Package} ${Version}\n'; } > /licenses/packages.txt \
   && ffmpeg -hide_banner -version | grep '^configuration:' > /licenses/ffmpeg-configure.txt
 # The compose file sets the user: PUID:PGID for the worker, 0:0 for `setup`.

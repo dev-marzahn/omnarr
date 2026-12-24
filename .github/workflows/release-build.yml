@@ -12,6 +12,6 @@ jobs:
   release:
     permissions:
       contents: read
-    uses: dev-marzahn/conventions/.github/workflows/release-build.yml@107.2.0
+    uses: dev-marzahn/conventions/.github/workflows/release-build.yml@107.3.0
     with:
       working-directory: apps/android

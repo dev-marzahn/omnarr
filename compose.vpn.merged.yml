@@ -11,7 +11,7 @@ services:
   # The one-shot setup container: secrets, the setup password, the /data tree and ./definitions, the
   # clients' control keys and the owners. It runs, as root, before everything else on every `up`.
   setup:
-    image: ghcr.io/dev-marzahn/omnarr-worker:${OMNARR_TAG:-100.0.2}
+    image: ghcr.io/dev-marzahn/omnarr-worker:${OMNARR_TAG:-100}
     command: ['setup']
     user: '0:0'
     restart: 'no'
@@ -44,7 +44,7 @@ services:
   # start it sets the deployment variables (pre-push hook), applies the release, runs the reference
   # seeds (post-apply hook), and only then reports healthy. The admin key never leaves it.
   backend:
-    image: ghcr.io/dev-marzahn/omnarr-backend:${OMNARR_TAG:-100.0.2}
+    image: ghcr.io/dev-marzahn/omnarr-backend:${OMNARR_TAG:-100}
     restart: unless-stopped
     environment:
       INSTANCE_NAME: omnarr
@@ -80,7 +80,7 @@ services:
       setup: {condition: service_completed_successfully}
 
   worker:
-    image: ghcr.io/dev-marzahn/omnarr-worker:${OMNARR_TAG:-100.0.2}
+    image: ghcr.io/dev-marzahn/omnarr-worker:${OMNARR_TAG:-100}
     restart: unless-stopped
     user: ${PUID:-1000}:${PGID:-1000}
     environment:
@@ -104,7 +104,7 @@ services:
       backend: {condition: service_healthy}
 
   stream:
-    image: ghcr.io/dev-marzahn/omnarr-worker:${OMNARR_TAG:-100.0.2}
+    image: ghcr.io/dev-marzahn/omnarr-worker:${OMNARR_TAG:-100}
     command: ['stream']
     restart: unless-stopped
     user: ${PUID:-1000}:${PGID:-1000}
@@ -132,7 +132,7 @@ services:
   # The web app: it reads the URLs from its environment when it starts. Unset, the browser
   # builds each from its own address and the port.
   web:
-    image: ghcr.io/dev-marzahn/omnarr-web:${OMNARR_TAG:-100.0.2}
+    image: ghcr.io/dev-marzahn/omnarr-web:${OMNARR_TAG:-100}
     restart: unless-stopped
     environment:
       NUXT_PUBLIC_WEB_URL: ${OMNARR_WEB_URL:-}

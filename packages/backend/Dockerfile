@@ -4,11 +4,6 @@
 # unchanged. Build from the repository root:
 #
 #   docker build -f packages/backend/Dockerfile -t omnarr-backend .
-#
-# The release workflow passes OMNARR_VERSION and, as the `tmdb_token` build
-# secret, the built-in TMDB token. The base image, by tag and digest, equals
-# the catalog's @dev-marzahn/convex-release version; `convex-release bundle`
-# refuses another. Bump all three together.
 
 FROM oven/bun:1.4.4 AS build
 WORKDIR /src
