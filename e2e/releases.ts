@@ -107,7 +107,7 @@ export function toRelease(): Release {
 
 export function rebuiltWebRelease(): Release {
   const version = '0.0.0-dev+rebuilt';
-  const web = build(root, 'web', version, `omnarr-web:${PROJECT}-rebuilt`, ['--no-cache-filter', 'build']);
+  const web = build(root, 'web', version, `omnarr-web:${PROJECT}-rebuilt`, ['--no-cache']);
   return { version, dir: root, images: { backend: BACKEND_IMAGE, worker: WORKER_IMAGE, web } };
 }
 

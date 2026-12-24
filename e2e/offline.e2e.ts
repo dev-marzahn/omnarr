@@ -47,6 +47,7 @@ const TWENTY_SECONDS_IN_TWENTY_MEGABYTES = [
   '-c:a aac -ac 2 -metadata:s:a:0 language=eng -c:s mov_text -metadata:s:s:0 language=eng -movflags +faststart',
 ].flatMap((group) => group.split(' '));
 const PHONE_BYTES_PER_SECOND = 2_000_000;
+const ALMOST_STANDING_STILL = 1;
 const UNLIMITED = -1;
 const CUT_FROM_PERCENT = 40;
 const SECOND_MISS_CONFIRMS_AFTER_MS = 1_000;
@@ -201,6 +202,12 @@ async function phoneWithMovie(viewer: Viewer): Promise<BrowserContext> {
 }
 
 const hasNewerBuildWaiting = (page: Page): Promise<boolean> => page.evaluate(async () => (await navigator.serviceWorker.ready).waiting !== null);
+
+const isDroppingOmnarr = (page: Page): Promise<boolean> =>
+  page.evaluate(async () => {
+    const kept = await navigator.serviceWorker.getRegistration();
+    return kept === undefined || kept.waiting !== null;
+  });
 
 const buildOf = (page: Page): Promise<string> => page.evaluate<string>('window.__NUXT__.config.app.buildId');
 
@@ -471,10 +478,12 @@ test(
     await limitDownload(network, PHONE_BYTES_PER_SECOND);
     await phone.goto(moviePage());
     await phone.getByRole('button', { name: /^Download/ }).click();
-    const progress = phone.getByRole('progressbar');
+    const progress = phone.getByRole('progressbar', { name: 'Downloading', exact: true });
     await expect.poll(async () => Number(await progress.getAttribute('aria-valuenow')), { timeout: PAGE_MS }).toBeGreaterThanOrEqual(CUT_FROM_PERCENT);
 
+    await limitDownload(network, ALMOST_STANDING_STILL);
     stopStreamService();
+    await limitDownload(network, UNLIMITED);
     await phone.getByText('Waiting for a connection', { exact: true }).waitFor();
     const keptLine = await phone.getByText(/^\d+% is on this phone\. The rest follows by itself\.$/).innerText();
     const keptPercent = Number.parseInt(keptLine, 10);
@@ -482,7 +491,6 @@ test(
     expect(keptPercent).toBeLessThan(99);
     const servedBeforeCut = served.length;
 
-    await limitDownload(network, UNLIMITED);
     startStreamService();
     await phone.getByRole('main').getByText('On this phone', { exact: true }).waitFor({ timeout: 90_000 });
     const resumed = served[servedBeforeCut]!;
@@ -590,7 +598,7 @@ test(
 
     await serveWeb(promotedWebRelease());
     const released = await coldStart(travellingPhone);
-    await expect.poll(() => hasNewerBuildWaiting(released), { timeout: PAGE_MS }).toBe(true);
+    await expect.poll(() => isDroppingOmnarr(released), { timeout: PAGE_MS }).toBe(true);
     await waitFor(
       'the phone to drop omnarr',
       async () => {
