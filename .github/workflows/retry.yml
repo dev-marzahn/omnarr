@@ -9,4 +9,4 @@ jobs:
     permissions:
       actions: write
       checks: read
-    uses: dev-marzahn/conventions/.github/workflows/retry-unacquired-jobs.yml@107.3.0
+    uses: dev-marzahn/conventions/.github/workflows/retry-unacquired-jobs.yml@107.4.0

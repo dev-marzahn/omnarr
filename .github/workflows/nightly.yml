@@ -17,7 +17,7 @@ jobs:
     permissions:
       actions: read
       contents: read
-    uses: dev-marzahn/conventions/.github/workflows/command-nightly.yml@107.3.0
+    uses: dev-marzahn/conventions/.github/workflows/command-nightly.yml@107.4.0
     with:
       bun-version: '1.4.4'
       node-version: '24'
@@ -28,7 +28,7 @@ jobs:
     permissions:
       actions: read
       contents: read
-    uses: dev-marzahn/conventions/.github/workflows/nightly.yml@107.3.0
+    uses: dev-marzahn/conventions/.github/workflows/nightly.yml@107.4.0
     with:
       heavy-test-task: testDebugUnitTest
       working-directory: apps/android
@@ -38,14 +38,14 @@ jobs:
     if: needs.suites.outputs.tested == 'true' && needs.tv-app.outputs.tested == 'true'
     permissions:
       contents: read
-    uses: dev-marzahn/conventions/.github/workflows/prerelease-version.yml@107.3.0
+    uses: dev-marzahn/conventions/.github/workflows/prerelease-version.yml@107.4.0
 
   walk:
     needs: [suites, tv-app]
     if: needs.suites.outputs.tested == 'true' && needs.tv-app.outputs.tested == 'true'
     permissions:
       contents: read
-    uses: dev-marzahn/conventions/.github/workflows/smoke.yml@107.3.0
+    uses: dev-marzahn/conventions/.github/workflows/smoke.yml@107.4.0
     with:
       channel: nightly
       application-id: dev.marzahn.omnarr.tv
@@ -58,7 +58,7 @@ jobs:
     permissions:
       contents: read
       packages: write
-    uses: dev-marzahn/conventions/.github/workflows/docker-images.yml@107.3.0
+    uses: dev-marzahn/conventions/.github/workflows/docker-images.yml@107.4.0
     with:
       version: ${{ needs.version.outputs.version }}
       channel: nightly
@@ -86,7 +86,7 @@ jobs:
     permissions:
       actions: read
       contents: read
-    uses: dev-marzahn/conventions/.github/workflows/command-nightly.yml@107.3.0
+    uses: dev-marzahn/conventions/.github/workflows/command-nightly.yml@107.4.0
     with:
       bun-version: '1.4.4'
       node-version: '24'
@@ -110,7 +110,7 @@ jobs:
     needs: version
     permissions:
       contents: read
-    uses: dev-marzahn/conventions/.github/workflows/android-apk.yml@107.3.0
+    uses: dev-marzahn/conventions/.github/workflows/android-apk.yml@107.4.0
     with:
       app-name: omnarr-tv
       version: ${{ needs.version.outputs.version }}
@@ -130,7 +130,7 @@ jobs:
     if: needs.upgrade.outputs.tested == 'true' && needs.apk.outputs.built == 'true'
     permissions:
       contents: write
-    uses: dev-marzahn/conventions/.github/workflows/publish-prerelease.yml@107.3.0
+    uses: dev-marzahn/conventions/.github/workflows/publish-prerelease.yml@107.4.0
     with:
       channel: nightly
       built-version: ${{ needs.version.outputs.version }}
@@ -147,6 +147,6 @@ jobs:
     permissions:
       contents: read
       packages: write
-    uses: dev-marzahn/conventions/.github/workflows/tag-docker-images.yml@107.3.0
+    uses: dev-marzahn/conventions/.github/workflows/tag-docker-images.yml@107.4.0
     with:
       channel: nightly
