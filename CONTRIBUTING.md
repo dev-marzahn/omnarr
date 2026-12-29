@@ -2,7 +2,7 @@
 
 ## Setup
 
-You need Bun 1.4.4, Node 22.18 or later, and Docker (codegen and the smoke test start a throwaway Convex backend).
+You need Bun 1.5.0, Node 22.18 or later, and Docker (codegen and the smoke test start a throwaway Convex backend).
 
 Before each code commit, run these from the repository root. After changing a Convex schema or function, run the codegen script below first.
 

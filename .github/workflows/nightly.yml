@@ -19,8 +19,8 @@ jobs:
       contents: read
     uses: dev-marzahn/conventions/.github/workflows/command-nightly.yml@108.1.0
     with:
-      bun-version: '1.4.4'
-      node-version: '24'
+      bun-version: '1.5.0'
+      node-version: '26'
       jobs-command: node e2e/nightly-jobs.ts
 
   tv-app:
@@ -88,8 +88,8 @@ jobs:
       contents: read
     uses: dev-marzahn/conventions/.github/workflows/command-nightly.yml@108.1.0
     with:
-      bun-version: '1.4.4'
-      node-version: '24'
+      bun-version: '1.5.0'
+      node-version: '26'
       jobs: |
         [
           {
