@@ -36,7 +36,7 @@
   "devEngines": {
     "packageManager": {
       "name": "bun",
-      "version": "1.4.4",
+      "version": "1.5.0",
       "onFail": "download"
     }
   },
@@ -52,12 +52,12 @@
     "@dev-marzahn/convex-release": "100.3.0",
     "@dev-marzahn/convex-workflow-migrations": "^101.0.0",
     "@edge-runtime/vm": "5.0.0",
-    "@iconify-json/lucide": "1.2.168",
+    "@iconify-json/lucide": "1.2.169",
     "@nuxt/ui": "^4.12.2",
     "@types/node": "^26.6.6",
     "@vitest/coverage-v8": "5.1.2",
-    "auth": "1.7.31",
-    "better-auth": "1.7.31",
+    "auth": "1.7.32",
+    "better-auth": "1.7.32",
     "convex": "^1.50.0",
     "convex-helpers": "^0.1.135",
     "convex-test": "^0.0.76",
@@ -70,8 +70,8 @@
     "fflate": "0.8.4",
     "htmlparser2": "12.0.0",
     "nuxt": "^4.6.4",
-    "playwright": "1.63.0",
-    "re2js": "2.10.0",
+    "playwright": "1.66.1",
+    "re2js": "2.13.1",
     "tailwindcss": "^4.3.5",
     "typescript": "^7.0.2",
     "vite": "npm:@voidzero-dev/vite-plus-core@8.4.4001",
