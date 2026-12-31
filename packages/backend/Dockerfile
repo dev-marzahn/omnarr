@@ -31,12 +31,12 @@ COPY scripts/notices.ts scripts/
 RUN mkdir licenses && cp LICENSE licenses/LICENSE \
   && bun scripts/notices.ts --workspace @omnarr/backend --root /src --out licenses/THIRD_PARTY_NOTICES.md
 
-FROM ghcr.io/dev-marzahn/convex-release:100.3.0-runtime@sha256:cab46c12487c96bcdf6a110fd9f9f2fb1da162c27bb90444974ed50e7011f383 AS bundle
+FROM ghcr.io/dev-marzahn/convex-release:100.4.0-runtime@sha256:37a1e516dc107a003eaada3a7923f019cea94cd547a52767fe04af8fabc3f43d AS bundle
 COPY --from=build /src /src
 WORKDIR /src/packages/backend
 RUN node_modules/.bin/convex-release bundle /convex/app
 
-FROM ghcr.io/dev-marzahn/convex-release:100.3.0-runtime@sha256:cab46c12487c96bcdf6a110fd9f9f2fb1da162c27bb90444974ed50e7011f383
+FROM ghcr.io/dev-marzahn/convex-release:100.4.0-runtime@sha256:37a1e516dc107a003eaada3a7923f019cea94cd547a52767fe04af8fabc3f43d
 ARG OMNARR_VERSION=0.0.0-dev
 COPY --from=bundle /convex/app/ /convex/app/
 COPY --from=build /src/packages/backend/dist/image/ /omnarr/
