@@ -1,5 +1,5 @@
 import type { CreateViewerResult, LibraryList, OfflineWatchEntry, ScanImportResponse, ScanRunState, ScanStatus, UnitState } from '@omnarr/contracts';
-import { chromium, devices, type Browser, type BrowserContext, type CDPSession, type Locator, type Page } from 'playwright';
+import { chromium, devices, type Browser, type BrowserContext, type Locator, type Page } from 'playwright';
 import { afterAll, beforeAll, beforeEach, expect, test } from 'vite-plus/test';
 
 import { promotedWebRelease, rebuiltWebRelease, type Release } from './releases.ts';
@@ -10,6 +10,7 @@ import {
   down,
   exec,
   finishSetup,
+  ports,
   runInternal,
   startStreamService,
   stopStreamService,
@@ -18,6 +19,7 @@ import {
   waitFor,
   type Deployment,
 } from './stack.ts';
+import { relayStream, type StreamRelay } from './streamRelay.ts';
 import {
   adminCalls,
   expectVideoFromPhone,
@@ -47,9 +49,7 @@ const TWENTY_SECONDS_IN_TWENTY_MEGABYTES = [
   '-c:v libx264 -preset ultrafast -pix_fmt yuv420p -b:v 8M -minrate 8M -maxrate 8M -bufsize 8M -x264-params nal-hrd=cbr',
   '-c:a aac -ac 2 -metadata:s:a:0 language=eng -c:s mov_text -metadata:s:s:0 language=eng -movflags +faststart',
 ].flatMap((group) => group.split(' '));
-const PHONE_BYTES_PER_SECOND = 2_000_000;
-const UNLIMITED = -1;
-const CUT_FROM_PERCENT = 40;
+const SLOW_FROM_PERCENT = 50;
 const NOTICES_CUT_MS = 60_000;
 const SECOND_MISS_CONFIRMS_AFTER_MS = 1_000;
 const MOST_TABS = 20;
@@ -62,6 +62,7 @@ const PLAYABLE_WITH_SUBTITLES_INSIDE: UnitState = 'notInTargetFormat';
 const MONITORED_WITH_ITS_FILE_MISSING: UnitState = 'failed';
 
 let d: Deployment;
+let stream: StreamRelay;
 let browser: Browser;
 let phone: Page;
 let travellingPhone: BrowserContext;
@@ -71,7 +72,8 @@ let movie: Published;
 
 beforeAll(async () => {
   d = await up({ limits: { fileMissingConfirmMs: SECOND_MISS_CONFIRMS_AFTER_MS } });
-  browser = await chromium.launch();
+  stream = await relayStream(ports.stream);
+  browser = await chromium.launch({ args: stream.browserArgs });
 }, 600_000);
 afterAll(async () => {
   await browser?.close();
@@ -89,6 +91,7 @@ async function saveOpenPages(testName: string): Promise<void> {
 }
 
 beforeEach(({ onTestFailed, task }) => {
+  stream.fullSpeed();
   onTestFailed(() => saveOpenPages(task.name));
 });
 
@@ -126,9 +129,6 @@ async function scannedMovie(): Promise<Published> {
   return { workId: work.workId, unitId: unit.unitId };
 }
 
-const limitDownload = (network: CDPSession, downloadThroughput: number) =>
-  network.send('Network.emulateNetworkConditions', { offline: false, latency: 0, downloadThroughput, uploadThroughput: UNLIMITED });
-
 type ServedRange = { start: number; totalBytes: number };
 
 function servedRanges(page: Page): ServedRange[] {
@@ -157,6 +157,7 @@ const usedStorage = (page: Page): Promise<number> =>
 
 const libraryFileSha256 = () => exec('worker', ['sha256sum', MOVIE_PATH]).split(' ')[0]!;
 const libraryFileBytes = () => Number(exec('worker', ['stat', '-c', '%s', MOVIE_PATH]));
+const slowDownloadPartway = () => stream.slowAfter((libraryFileBytes() * SLOW_FROM_PERCENT) / 100);
 
 async function playsFromPhone(page: Page): Promise<void> {
   await page.goto(playPage());
@@ -359,13 +360,12 @@ test(
     await deleteStoredFiles(page);
 
     await page.goto('/watch/downloads');
-    const network = await page.context().newCDPSession(page);
-    await limitDownload(network, PHONE_BYTES_PER_SECOND);
+    slowDownloadPartway();
     await tabTo(page.getByRole('button', { name: `Download again: ${MOVIE}` }));
     await page.keyboard.press('Enter');
     await expectFocusRing(entryUnder(page, 'Downloading'));
 
-    await limitDownload(network, UNLIMITED);
+    stream.fullSpeed();
     await expectFocusRing(entryUnder(page, 'Finished'));
 
     await askToRemoveWithKeys(page);
@@ -489,20 +489,19 @@ test(
   async (ctx) => {
     after(ctx, 'a movie is in the library');
     const served = servedRanges(phone);
-    const network = await phone.context().newCDPSession(phone);
-    await limitDownload(network, PHONE_BYTES_PER_SECOND);
+    slowDownloadPartway();
     await phone.goto(moviePage());
     await phone.getByRole('button', { name: /^Download/ }).click();
     const progress = phone.getByRole('progressbar', { name: 'Downloading', exact: true });
-    await expect.poll(async () => Number(await progress.getAttribute('aria-valuenow')), { timeout: PAGE_MS }).toBeGreaterThanOrEqual(CUT_FROM_PERCENT);
+    await expect.poll(async () => Number(await progress.getAttribute('aria-valuenow')), { timeout: PAGE_MS }).toBeGreaterThanOrEqual(SLOW_FROM_PERCENT);
 
-    await phone.context().setOffline(true);
     stopStreamService();
-    await phone.context().setOffline(false);
+    stream.cutConnections();
+    stream.fullSpeed();
     await phone.getByText('Waiting for a connection', { exact: true }).waitFor({ timeout: NOTICES_CUT_MS });
     const keptLine = await phone.getByText(/^\d+% is on this phone\. The rest follows by itself\.$/).innerText();
     const keptPercent = Number.parseInt(keptLine, 10);
-    expect(keptPercent).toBeGreaterThanOrEqual(CUT_FROM_PERCENT);
+    expect(keptPercent).toBeGreaterThanOrEqual(SLOW_FROM_PERCENT);
     expect(keptPercent).toBeLessThan(99);
     const servedBeforeCut = served.length;
 
