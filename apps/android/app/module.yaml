@@ -7,7 +7,7 @@ repositories:
   - https://dev-marzahn.github.io/conventions/maven
 
 test-dependencies:
-  - com.github.dev-marzahn.conventions:testing:111.0.0
+  - com.github.dev-marzahn.conventions:testing:111.1.0
 
 variants:
   debug:
