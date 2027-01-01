@@ -15,7 +15,7 @@ jobs:
     permissions:
       contents: read
       issues: write
-    uses: dev-marzahn/conventions/.github/workflows/command-check.yml@110.0.0
+    uses: dev-marzahn/conventions/.github/workflows/command-check.yml@111.1.0
     with:
       bun-version: '1.5.0'
       node-version: '26'
@@ -39,6 +39,6 @@ jobs:
     permissions:
       contents: read
       issues: write
-    uses: dev-marzahn/conventions/.github/workflows/gradle-check.yml@110.0.0
+    uses: dev-marzahn/conventions/.github/workflows/gradle-check.yml@111.1.0
     with:
       working-directory: apps/android
