@@ -45,28 +45,38 @@ Other scripts:
 
 For workspace-wide tests and optional coverage, see the `test` and `coverage` scripts in [package.json](package.json). Run a single test file with `bunx vp test run <file>` in its workspace.
 
-**Android TV app (`apps/android/`).** The Android build runs separately from `ready`. See [the Gradle settings](apps/android/settings.gradle.kts) for the shared conventions and [the wrapper properties](apps/android/gradle/wrapper/gradle-wrapper.properties) for the Gradle distribution. The build downloads the conventions from their signed Maven repository on GitHub Pages and fails on any conventions artifact that the release key in `apps/android/gradle/verification-keyring.keys` didn't sign. If Pages is down, use the [JitPack fallback](https://github.com/dev-marzahn/conventions/blob/110.0.0/docs/catalog.md#jitpack-fallback).
+**Android TV app (`apps/android/`).** The Android build runs separately from `ready`, with a [fork of the Kotlin Toolchain](https://github.com/dev-marzahn/kotlin-toolchain). Run its commands from `apps/android/`. The script `./kotlin` downloads the version of the fork that it names, and the fork downloads the JDK and the parts of the Android SDK that your machine lacks.
 
-When a file under `apps/android/` has changed, `bun run check-changed` runs `./gradlew affectedCheck` there, which needs the Android SDK. It covers the debug variant:
+[`project.yaml`](apps/android/project.yaml) lists the modules and the shared conventions' catalog and plugins. The build downloads the conventions from their signed Maven repository on GitHub Pages and refuses a catalog or plugin that the release key in `apps/android/trusted-keys/` didn't sign.
 
-- it compiles the app and its unit tests;
-- it runs every fast test your change can reach. A fast test is a unit test that isn't [marked heavy](https://github.com/dev-marzahn/conventions/blob/110.0.0/docs/quality.md#marking-a-test-heavy). A change to a build file runs them all;
-- it runs typed detekt on the Kotlin files you changed.
+`./kotlin build` builds the debug APK and compiles the unit tests and the [walk through the TV app](#the-walk-through-the-tv-app). To build every variant, name them:
 
-It also reports the p90 of the time its tests took in the latest runs on your machine: nine in ten runs took that long or less. Until enough runs count, it prints how many it needs and how many it has. [The p90 of the test time](https://github.com/dev-marzahn/conventions/blob/110.0.0/docs/quality.md#the-p90-of-the-test-time) says which runs count and what to do when the output warns that the tests are slow. Here, make a slow test faster instead of marking it heavy: no workflow of this repository runs tests marked heavy, only `./gradlew heavyTest` from `apps/android/` does. [Affected check](https://github.com/dev-marzahn/conventions/blob/110.0.0/docs/quality.md#affected-check) explains how it picks the tests and what it can't see.
+```sh
+./kotlin build -v debug -v release -v smoke
+```
 
-[GitHub's jobs](#test-tiers) check the rest. To see their findings earlier, run the same tasks from `apps/android/`:
+The command leaves each APK in `build/tasks/`, such as `build/tasks/_app_buildAndroidRelease/app-release.apk`. The app's version comes from the environment variable `CONVENTIONS_VERSION`, and the key of the release APK from [four more](https://github.com/dev-marzahn/conventions/blob/111.0.0/docs/toolchain/app-version.md#signing-the-release). Without them, the version is `0.0.0` and the release APK is unsigned.
 
-- **`./gradlew fastCheck`** before you push. CI's Android job runs it on the pull request: every fast test, typed detekt on the whole debug variant and its unit tests, the copy-paste check and `checkSmokeOffline`.
-- **`./gradlew assembleRelease detektNonDebug --continue`** before the merge. No pull request job compiles the release variant, the smoke variant or the [walk through the TV app](#the-walk-through-the-tv-app), so what this command finds otherwise shows after the merge, and the run that finds it publishes nothing:
-  - `assembleRelease` runs R8, Android Lint on the release variant (`lintRelease`) and `checkFakeServerInRelease`. Their findings fail the `apk` job of the next canary. Without a signing key in the environment, the APK is unsigned.
-  - `detektNonDebug` runs typed detekt on the release and smoke variants and the walk. Its findings fail the next nightly.
+When a file under `apps/android/` has changed, `bun run check-changed` runs `./kotlin do affected-check` there:
 
-The `smoke` variant is the app that the walk uses: the release build, shrunk by the same R8 rules, but signed with the debug key and with a fake server inside the app (`app/src/smoke/`). Two checks keep it apart from the app people install. `checkSmokeOffline` runs with `fastCheck` and `check` and before the smoke APK is packaged, and fails if the smoke variant could send a request off the device. `checkFakeServerInRelease` runs whenever the release APK is packaged, and fails if that APK holds any of the fake server.
+- it builds what `./kotlin build` does;
+- it runs every fast test your change can reach. A fast test is a unit test that isn't [marked heavy](https://github.com/dev-marzahn/conventions/blob/111.0.0/docs/quality.md#marking-a-test-heavy). A change to a build file runs them all.
 
-Both `fastCheck` and `check` run `cpdCheck`, the copy-paste check. It flags repeated blocks of at least 17 Kotlin tokens in the app's sources, those of each variant included, but not in imports, tests or generated code. To inspect all matches, run `./gradlew cpdReport` from `apps/android/` and open `app/build/reports/cpd/duplicates.txt`.
+It also reports the p90 of the time its tests took in the latest runs on your machine: nine in ten runs took that long or less. Until enough runs count, it prints how many it needs and how many it has. [The p90 of the test time](https://github.com/dev-marzahn/conventions/blob/111.0.0/docs/quality.md#the-p90-of-the-test-time) says which runs count and what to do when the output warns that the tests are slow. Here, make a slow test faster instead of marking it heavy: no workflow of this repository runs tests marked heavy, only `./kotlin do heavy-tests` does. [The affected check](https://github.com/dev-marzahn/conventions/blob/111.0.0/docs/toolchain/test-tiers.md#the-affected-check) explains how it picks the tests.
 
-Extract shared logic where you can. If a repeat belongs in both places, review all matches before running `./gradlew cpdBaseline` from `apps/android/`: it accepts every current match. Review the diff and commit [the baseline](apps/android/app/config/cpd/baseline.txt). A file rename can break a baseline match because it includes paths, not line numbers.
+To check the rest, run:
+
+- **`./kotlin do fast-check`** before you push. It builds the same and runs every fast test, typed detekt, the copy-paste check and `smokeOffline`. Detekt covers every module and every variant, the unit tests and the walk included.
+- **`./kotlin build -v release -v smoke`** and **`./kotlin check lint -v release`** before the merge. The first compiles and shrinks the two variants that `fast-check` doesn't build. The second runs Android Lint on the release variant.
+
+`./kotlin check` runs the fast tests, Android Lint on the debug variant and the other checks. To run one alone, name it: `./kotlin check detekt`, `copyPaste`, `smokeOffline`, `lint` or `tests`.
+
+The `smoke` variant is the app that the walk uses: the release build, shrunk by the same R8 rules, but signed with the debug key and with a fake server inside the app (the module `fake-server`). Two checks keep it apart from the app people install:
+
+- `smokeOffline` fails if the smoke variant could send a request off the device.
+- Every build of the release APK fails if the app depends on `fake-server`, also through another module. `forbiddenDependencies` in [the app's `module.yaml`](apps/android/app/module.yaml) says so.
+
+The copy-paste check flags repeated blocks of at least 17 Kotlin tokens in the sources of `app`, those of each variant included, and of `fake-server`. It leaves out imports, tests and generated code. Extract shared logic where you can. If a repeat belongs in both places, run `./kotlin do writeCopyPasteBaseline -m app`, which accepts every current match. Review the diff and commit [the baseline](apps/android/app/config/cpd/baseline.txt). A file rename can break a baseline match because it includes paths, not line numbers.
 
 **End-to-end scenarios (`e2e/`).** Run one yourself to reproduce a nightly failure or to try a scenario you are writing: `node e2e/run.ts <scenario>` runs it in Docker, and `bun run e2e` runs them all. The `vpn` scenario runs gluetun and a WireGuard test server, so its Docker host must allow `NET_ADMIN` and `/dev/net/tun`. For `ui` and `screenshot` scenarios, first run `e2e/node_modules/.bin/playwright install chromium` from the root with the browser's system libraries installed. `e2e/host.ts` derives the default Compose project from the normalized, truncated checkout folder name. Set distinct `E2E_PROJECT` values for concurrent runs if names collide.
 
@@ -116,7 +126,7 @@ More failures count in these cases:
 
 ### The walk through the TV app
 
-The walk ([`AppWalk.kt`](apps/android/smoke-test/src/main/kotlin/dev/marzahn/omnarr/tv/walk/AppWalk.kt)) is a test that uses the shrunk TV app on an emulator with the remote's keys. It fails if a screen doesn't show what it should, or if the app crashes or stops responding. It goes through:
+The walk ([`AppWalk.kt`](apps/android/smoke-test/src/dev/marzahn/omnarr/tv/walk/AppWalk.kt)) is a test that uses the shrunk TV app on an emulator with the remote's keys. It fails if a screen doesn't show what it should, or if the app crashes or stops responding. It goes through:
 
 - the address screen on a first start, with an address that isn't an omnarr server and then a right one;
 - a stand-in for the Player page, a video in full screen, and Back out of it;
@@ -126,7 +136,7 @@ The walk ([`AppWalk.kt`](apps/android/smoke-test/src/main/kotlin/dev/marzahn/omn
 
 The stand-in comes from the fake server, so the walk checks neither the web app's own pages nor the server. The [end-to-end scenarios](#test-tiers) do.
 
-**When you change a TV app screen**, check whether the walk or the fake server needs the same change. The walk finds the address field and the full-screen video by their view ids and everything else by its text, and moves between buttons in a fixed order. The fake server (`app/src/smoke/`) implements the app's `ServerAccess` interface, and its page calls the app's `window.OmnarrTV` bridge. No pull request check compiles the fake server or runs the walk, so a mismatch first fails canary, after the merge. `./gradlew detektNonDebug` from `apps/android/` compiles the fake server and the walk on your machine, which finds a mismatch that doesn't compile. To run the walk before the merge, push your branch and start canary on it:
+**When you change a TV app screen**, check whether the walk or the fake server needs the same change. The walk finds the address field and the full-screen video by their view ids and everything else by its text, and moves between buttons in a fixed order. The fake server is the module `apps/android/fake-server/`. `app/src@smoke/` plugs it into the app's `ServerAccess` interface, and its page calls the app's `window.OmnarrTV` bridge. No pull request check runs the walk, so a mismatch first fails canary, after the merge. `./kotlin build -v smoke` from `apps/android/` compiles the smoke variant, the fake server and the walk on your machine, which finds a mismatch that doesn't compile. To run the walk before the merge, push your branch and start canary on it:
 
 ```sh
 gh workflow run canary.yml --ref <branch>

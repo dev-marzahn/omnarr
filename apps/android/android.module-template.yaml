@@ -1,0 +1,12 @@
+apply:
+  - //common.module-template.yaml
+
+settings:
+  android:
+    minSdk: 24
+    targetSdk: 35
+    compileSdk:
+      apiLevel: 37
+      minorApiLevel: 1
+    lint:
+      warningsAsErrors: true
