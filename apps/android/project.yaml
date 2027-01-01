@@ -1,0 +1,23 @@
+modules:
+  - app
+  - fake-server
+  - smoke-offline
+  - smoke-test
+
+plugins:
+  - //smoke-offline
+
+catalogs:
+  conventions:
+    from: com.github.dev-marzahn.conventions:catalog:111.1.0
+    repository: https://dev-marzahn.github.io/conventions/maven
+
+publishedPlugins:
+  - from: com.github.dev-marzahn.conventions:app-version:111.1.0
+    repository: https://dev-marzahn.github.io/conventions/maven
+  - from: com.github.dev-marzahn.conventions:copy-paste:111.1.0
+    repository: https://dev-marzahn.github.io/conventions/maven
+  - from: com.github.dev-marzahn.conventions:detekt:111.1.0
+    repository: https://dev-marzahn.github.io/conventions/maven
+  - from: com.github.dev-marzahn.conventions:test-tiers:111.1.0
+    repository: https://dev-marzahn.github.io/conventions/maven

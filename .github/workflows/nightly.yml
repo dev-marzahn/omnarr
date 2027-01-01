@@ -17,7 +17,7 @@ jobs:
     permissions:
       actions: read
       contents: read
-    uses: dev-marzahn/conventions/.github/workflows/command-nightly.yml@110.0.0
+    uses: dev-marzahn/conventions/.github/workflows/command-nightly.yml@111.1.0
     with:
       bun-version: '1.5.0'
       node-version: '26'
@@ -28,28 +28,44 @@ jobs:
     permissions:
       actions: read
       contents: read
-    uses: dev-marzahn/conventions/.github/workflows/nightly.yml@110.0.0
+    uses: dev-marzahn/conventions/.github/workflows/kotlin-nightly.yml@111.1.0
     with:
-      heavy-test-task: testDebugUnitTest
+      heavy-tests: false
       working-directory: apps/android
+
+  release-lint:
+    name: Run Android Lint on the TV app's release variant
+    needs: tv-app
+    if: needs.tv-app.outputs.tested == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - run: ./kotlin check lint -v release
+        working-directory: apps/android
 
   version:
     needs: [suites, tv-app]
     if: needs.suites.outputs.tested == 'true' && needs.tv-app.outputs.tested == 'true'
     permissions:
       contents: read
-    uses: dev-marzahn/conventions/.github/workflows/prerelease-version.yml@110.0.0
+    uses: dev-marzahn/conventions/.github/workflows/prerelease-version.yml@111.1.0
 
   walk:
     needs: [suites, tv-app]
     if: needs.suites.outputs.tested == 'true' && needs.tv-app.outputs.tested == 'true'
     permissions:
       contents: read
-    uses: dev-marzahn/conventions/.github/workflows/smoke.yml@110.0.0
+    uses: dev-marzahn/conventions/.github/workflows/kotlin-smoke.yml@111.1.0
     with:
       channel: nightly
       application-id: dev.marzahn.omnarr.tv
-      smoke-task: ':smoke-test:connectedSmokeAndroidTest'
+      module: app
+      walk-module: smoke-test
       monkey-events: 500
       working-directory: apps/android
 
@@ -58,7 +74,7 @@ jobs:
     permissions:
       contents: read
       packages: write
-    uses: dev-marzahn/conventions/.github/workflows/docker-images.yml@110.0.0
+    uses: dev-marzahn/conventions/.github/workflows/docker-images.yml@111.1.0
     with:
       version: ${{ needs.version.outputs.version }}
       channel: nightly
@@ -86,7 +102,7 @@ jobs:
     permissions:
       actions: read
       contents: read
-    uses: dev-marzahn/conventions/.github/workflows/command-nightly.yml@110.0.0
+    uses: dev-marzahn/conventions/.github/workflows/command-nightly.yml@111.1.0
     with:
       bun-version: '1.5.0'
       node-version: '26'
@@ -110,13 +126,12 @@ jobs:
     needs: version
     permissions:
       contents: read
-    uses: dev-marzahn/conventions/.github/workflows/android-apk.yml@110.0.0
+    uses: dev-marzahn/conventions/.github/workflows/kotlin-android-apk.yml@111.1.0
     with:
       app-name: omnarr-tv
+      module: app
       version: ${{ needs.version.outputs.version }}
       channel: nightly
-      apk-task: ':app:assembleRelease'
-      app-directory: app
       working-directory: apps/android
     secrets:
       ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
@@ -126,11 +141,11 @@ jobs:
 
   publish:
     name: Publish nightly
-    needs: [version, walk, upgrade, apk]
+    needs: [version, release-lint, walk, upgrade, apk]
     if: needs.upgrade.outputs.tested == 'true' && needs.apk.outputs.built == 'true'
     permissions:
       contents: write
-    uses: dev-marzahn/conventions/.github/workflows/publish-prerelease.yml@110.0.0
+    uses: dev-marzahn/conventions/.github/workflows/publish-prerelease.yml@111.1.0
     with:
       channel: nightly
       built-version: ${{ needs.version.outputs.version }}
@@ -147,6 +162,6 @@ jobs:
     permissions:
       contents: read
       packages: write
-    uses: dev-marzahn/conventions/.github/workflows/tag-docker-images.yml@110.0.0
+    uses: dev-marzahn/conventions/.github/workflows/tag-docker-images.yml@111.1.0
     with:
       channel: nightly

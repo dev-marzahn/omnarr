@@ -1,0 +1,14 @@
+product: android/test
+testedApp: ../app
+
+apply:
+  - //android.module-template.yaml
+
+dependencies:
+  - $conventions.androidx.test.ext.junit
+  - $conventions.androidx.test.runner
+  - $conventions.androidx.test.uiautomator
+
+settings:
+  android:
+    namespace: dev.marzahn.omnarr.tv.walk

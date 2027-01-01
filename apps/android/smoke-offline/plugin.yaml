@@ -1,0 +1,8 @@
+tasks:
+  smokeOffline:
+    action: !dev.marzahn.omnarr.tv.toolchain.failIfSmokeCanGoOnline
+      projectFolder: ${project.rootDir}
+      appModule: ${module.name}
+
+checks:
+  - smokeOffline

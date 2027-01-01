@@ -1,0 +1,35 @@
+product: android/app
+
+apply:
+  - //android.module-template.yaml
+
+repositories:
+  - https://dev-marzahn.github.io/conventions/maven
+
+test-dependencies:
+  - com.github.dev-marzahn.conventions:testing:111.1.0
+
+variants:
+  debug:
+    dependencies:
+      - //fake-server: compile-only
+  release:
+    forbiddenDependencies:
+      - //fake-server
+  smoke:
+    basedOn: release
+    signing: debug
+    dependencies:
+      - //fake-server
+
+plugins:
+  app-version: enabled
+  copy-paste: enabled
+  smoke-offline: enabled
+  test-tiers: enabled
+
+settings:
+  junit: junit-4
+  android:
+    namespace: dev.marzahn.omnarr.tv
+    applicationId: dev.marzahn.omnarr.tv

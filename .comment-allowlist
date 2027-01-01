@@ -1,5 +1,4 @@
-apps/android/gradlew	*
-apps/android/gradlew.bat	*
+apps/android/kotlin	*
 apps/worker/src/sites/dates.ts	// Ported from Prowlarr's src/NzbDrone.Core/Parser/DateTimeUtil.cs and
 apps/worker/src/sites/dates.ts	// DateTimeRoutines.cs beside it (by Sergey Stoyan, public domain) at commit
 apps/worker/src/sites/dates.ts	// re-implemented for the specifiers below; the fuzzy reader applies a

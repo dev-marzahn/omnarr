@@ -1,0 +1,13 @@
+product:
+  type: kmp/lib
+  platforms: [android]
+
+apply:
+  - //android.module-template.yaml
+
+plugins:
+  copy-paste: enabled
+
+settings:
+  android:
+    namespace: dev.marzahn.omnarr.tv.fakeserver

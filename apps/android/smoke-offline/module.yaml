@@ -1,0 +1,6 @@
+product: jvm/amper-plugin
+
+description: Fails the check smokeOffline if the app's smoke variant could send a request off the device.
+
+apply:
+  - //common.module-template.yaml

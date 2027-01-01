@@ -16,16 +16,30 @@ jobs:
     if: github.ref == 'refs/heads/main'
     permissions:
       contents: read
-    uses: dev-marzahn/conventions/.github/workflows/prerelease-version.yml@110.0.0
+    uses: dev-marzahn/conventions/.github/workflows/prerelease-version.yml@111.1.0
+
+  smoke-offline:
+    name: Check that the TV app's smoke build stays offline
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - run: ./kotlin check smokeOffline
+        working-directory: apps/android
 
   walk:
     permissions:
       contents: read
-    uses: dev-marzahn/conventions/.github/workflows/smoke.yml@110.0.0
+    uses: dev-marzahn/conventions/.github/workflows/kotlin-smoke.yml@111.1.0
     with:
       channel: canary
       application-id: dev.marzahn.omnarr.tv
-      smoke-task: ':smoke-test:connectedSmokeAndroidTest'
+      module: app
+      walk-module: smoke-test
       working-directory: apps/android
 
   images:
@@ -33,7 +47,7 @@ jobs:
     permissions:
       contents: read
       packages: write
-    uses: dev-marzahn/conventions/.github/workflows/docker-images.yml@110.0.0
+    uses: dev-marzahn/conventions/.github/workflows/docker-images.yml@111.1.0
     with:
       version: ${{ needs.version.outputs.version }}
       channel: canary
@@ -60,13 +74,12 @@ jobs:
     needs: version
     permissions:
       contents: read
-    uses: dev-marzahn/conventions/.github/workflows/android-apk.yml@110.0.0
+    uses: dev-marzahn/conventions/.github/workflows/kotlin-android-apk.yml@111.1.0
     with:
       app-name: omnarr-tv
+      module: app
       version: ${{ needs.version.outputs.version }}
       channel: canary
-      apk-task: ':app:assembleRelease'
-      app-directory: app
       working-directory: apps/android
     secrets:
       ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
@@ -76,11 +89,11 @@ jobs:
 
   publish:
     name: Publish canary
-    needs: [version, walk, images, apk]
+    needs: [version, smoke-offline, walk, images, apk]
     if: needs.apk.outputs.built == 'true'
     permissions:
       contents: write
-    uses: dev-marzahn/conventions/.github/workflows/publish-prerelease.yml@110.0.0
+    uses: dev-marzahn/conventions/.github/workflows/publish-prerelease.yml@111.1.0
     with:
       channel: canary
       built-version: ${{ needs.version.outputs.version }}
@@ -97,6 +110,6 @@ jobs:
     permissions:
       contents: read
       packages: write
-    uses: dev-marzahn/conventions/.github/workflows/tag-docker-images.yml@110.0.0
+    uses: dev-marzahn/conventions/.github/workflows/tag-docker-images.yml@111.1.0
     with:
       channel: canary
