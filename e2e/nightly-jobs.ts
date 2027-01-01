@@ -5,6 +5,7 @@ import { junitFile, type ListedScenario, listScenarios } from './run.ts';
 type NightlyJob = {
   name: string;
   run: string;
+  'system-packages'?: string[];
   'timeout-minutes': number;
   junit?: string[];
   'failure-artifacts'?: string[];
@@ -13,6 +14,14 @@ type NightlyJob = {
 const RUNS_ON_THE_NIGHTLYS_IMAGES = 'stackUpgrade';
 
 const INSTALL_CHROMIUM = 'e2e/node_modules/.bin/playwright install --with-deps chromium';
+
+const CHECK: NightlyJob = {
+  name: 'Check',
+  run: ['bun run ready --reporter=default --reporter=junit --outputFile.junit=reports/junit.xml', 'node scripts/check-ports.ts'].join('\n'),
+  'system-packages': ['ffmpeg', 'unar'],
+  'timeout-minutes': 20,
+  junit: ['apps/*/reports/junit.xml', 'packages/*/reports/junit.xml', 'scripts/reports/junit.xml', 'e2e/reports/junit.xml'],
+};
 
 const WORKER_IMAGE_TESTS: NightlyJob = {
   name: 'Worker image and its tests',
@@ -43,7 +52,7 @@ function scenarioJob({ scenario, kind }: ListedScenario): NightlyJob {
 }
 
 export function nightlyJobs(scenarios: readonly ListedScenario[]): NightlyJob[] {
-  return [WORKER_IMAGE_TESTS, DEPLOY_SMOKE_TEST, ...scenarios.filter(({ scenario }) => scenario !== RUNS_ON_THE_NIGHTLYS_IMAGES).map(scenarioJob)];
+  return [CHECK, WORKER_IMAGE_TESTS, DEPLOY_SMOKE_TEST, ...scenarios.filter(({ scenario }) => scenario !== RUNS_ON_THE_NIGHTLYS_IMAGES).map(scenarioJob)];
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
